@@ -4,8 +4,8 @@
 
 > [!IMPORTANT]
 > 1. 本地 `main` 原本比 `origin/main` **领先 2 个提交**（`dd07a4b`、`98847da`），现已在此基础上追加 Stage 2 的提交。
-> 2. 0.22.0 的 5 个 PE 产物、22 份界面／演示／探针证据与发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略，推送源码不会备份它们。
-> 3. 云端 CI 需在推送后按实际 HEAD SHA 另行核对；本轮全部结论都来自本机。
+> 2. 0.22.0 的 5 个 PE 产物、22 份界面／演示／探针证据与发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分已归档进 `docs/github-ci-0.22.0-*`（7 份云端原件）**，其余只能在本机复现。
+> 3. 0.22.0 已推送并完成云端复核：`main` = `7f6d8da`，Actions 运行 `46295228019` success，见 [GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md)。后续新提交仍须按各自 HEAD SHA 另行核对。
 
 ## 一、仓库与环境
 
@@ -59,15 +59,16 @@
 | 预览图 | 92 张全量重生成并已替换 `docs/images/`；1120×760、1008×684、1568×1064 无裁切，矩阵下拉 68 项 |
 | 离线基准 | 与 0.21.0 同机 `git worktree` 交替 A/B 各 3 轮；两侧 `CHECKSUM` 一致（matrix `0.204156`、macros `0.039300`），矩阵 ±0.41%、宏三快一略慢 +1.10% |
 | 实机回调 | 8 场景 × 60 秒 × 3 轮 = 24 次采集、270,000 块全部 `valid`；新增 `matrix-extended`（32 路扩展目标 + 400 Hz audio-rate LFO）与 `matrix-fx`（32 路全局 FX 目标）**各 0 超预算**，最大单块 4.658 / 3.636 ms（预算 5.333 ms） |
-| 文档 | [VALIDATION-0.22.0.md](VALIDATION-0.22.0.md)、[REALTIME-0.22.0.md](REALTIME-0.22.0.md)、[MODULATION_TARGETS_V2.md](MODULATION_TARGETS_V2.md)；STATUS／README／BUILDING／TESTING／ROADMAP／ROUTE_PUBLICATION／USER_GUIDE／DEVELOPMENT_PLAN 全部改为 0.22.0 口径 |
+| 文档 | [VALIDATION-0.22.0.md](VALIDATION-0.22.0.md)、[REALTIME-0.22.0.md](REALTIME-0.22.0.md)、[MODULATION_TARGETS_V2.md](MODULATION_TARGETS_V2.md)、[GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md)；STATUS／README／BUILDING／TESTING／ROADMAP／ROUTE_PUBLICATION／USER_GUIDE／DEVELOPMENT_PLAN 全部改为 0.22.0 口径 |
 | 发行包 | `dist/Anyvoc-0.22.0-Windows-x64.zip`、`-Source.zip`、`-PackageVerification.json` 校验通过 |
+| 云端 CI | `main` = `7f6d8da`，运行 `46295228019` success（16 分 31 秒）：230 组（78/136/10/6，JUnit 225.176 秒）+ 20／12／7／27 项工具自检；7 成员附件 12,067 字节逐字节归档为 `docs/github-ci-0.22.0-*` |
 
 **与计划完成标准的差距，需如实保留：**
 
 - `matrix` 场景本轮有 **32** 次超预算（历史上 0.21.0 记录 15 次）。同机交替 A/B 显示 **0.21.0 自己的同一 EXE** 也漂到 54 次、均值只差 0.2%（2.705 vs 2.699 ms）、p99 区间完全重叠，因此判定为 Windows 11 WASAPI 共享模式下的调度抖动，**不是本版回归**；但该结论仍属推断，**没有内核/ETW 级别的抢占证据**。若要严格收口，仍需继续降低 32 路曲率矩阵的每采样 `std::pow` 成本，或补 ETW/xperf 证据。
 - 计划要求做一次真实的「独立版退出 → 移走素材 → 重启 → LOAD」验收，**仍未做原生操作**，只有自动化测试覆盖。
 - 96 kHz 实测无法完成：设备在共享模式下只开放 48 kHz。
-- G6 云端 CI 未执行，因为没有推送；VALIDATION-0.22.0.md 中 G6 写作「PASS（本地）」，仅指本地工具自检。
+- G6 已在推送后补齐云端证据：`main` = `7f6d8da`，运行 `46295228019`，230 组（78/136/10/6）+ 20／12／7／27 项工具自检全绿，7 成员附件逐字节归档为 `docs/github-ci-0.22.0-*` 并记入 `docs/GITHUB-CI-0.22.0.md`。
 - 真人听音、外接 MIDI/MPE、ASIO 独占、DAW（FL Studio）工程验收全部未做。
 
 ## 三、本轮踩到的坑与修正（供后续参考）

@@ -236,7 +236,7 @@ Git 默认忽略 `build/`、`dist/`、`tools/`。分发二进制时应提供对�
 
 [Windows workflow](../.github/workflows/windows.yml)检出固定 JUCE，构建 Release、四套 CTest 和可选探针，执行探针 `--help`、分析器、缓存比较器及无设备运行器检查；它不打开声卡，不运行 pluginval、原生演奏或 DAW，也不自动执行新的隔离 MIDI 分配比较。
 
-0.20.4 本地验收已通过；**最新推送 CI 须按实际 head 另核，暂停时未确认**。[旧 a956 运行](GITHUB-CI-0.20.3.md)的 220 组和工具 20／12／7 项成功只适用于该 head；[更早 63a8192 失败](GITHUB-CI-REALTIME-0.20.2.md)仍保留。诊断比较器的 27 项自检不并入生产 220 组，真实 before／after 的输入、EXE 和原件须另外归档。GitHub 尚未上传二进制 Release 附件。
+0.22.0 本地验收已通过；**云端 CI 也已在 `main` = `7f6d8da` 上跑通**（运行 `46295228019`，230 组 78／136／10／6 与工具 20／12／7／27 项，见 [GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md)）。[更早的 a956 运行](GITHUB-CI-0.20.3.md)的 220 组和工具 20／12／7 项成功只适用于该 head；[更早 63a8192 失败](GITHUB-CI-REALTIME-0.20.2.md)仍保留。诊断比较器的 27 项自检不并入生产 230 组，真实 before／after 的输入、EXE 和原件须另外归档。GitHub 尚未上传二进制 Release 附件。
 
 ## 7. 报告问题时提供什么
 

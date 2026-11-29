@@ -1,6 +1,6 @@
 # Anyvoc 路线图
 
-更新：2026-11-30。**当前源码 0.22.0 为 Stage 2 调制目标扩展版：可调制目标由 36 个增至 68 个，宿主参数 1,256→1,320、状态 schema 14→15，前 1,256 个参数与全部历史目标零重排；正式 Release、230 组 CTest、pluginval strictness 5、四演示与 27 份缓存回归字节对比、92 张界面预览、6+2 场景实机回调与候选包完整性校验均已通过。** 云端 CI 须按实际 HEAD SHA 另核；原生演奏、真人听音与外接 MIDI 仍须独立补齐。详见[0.22.0 验证](VALIDATION-0.22.0.md)与[目标合同](MODULATION_TARGETS_V2.md)。
+更新：2026-11-30。**当前源码 0.22.0 为 Stage 2 调制目标扩展版：可调制目标由 36 个增至 68 个，宿主参数 1,256→1,320、状态 schema 14→15，前 1,256 个参数与全部历史目标零重排；正式 Release、230 组 CTest、pluginval strictness 5、四演示与 27 份缓存回归字节对比、92 张界面预览、6+2 场景实机回调与候选包完整性校验均已通过，云端 CI 亦在 `7f6d8da` 上全绿。** 原生演奏、真人听音与外接 MIDI 仍须独立补齐。详见[0.22.0 验证](VALIDATION-0.22.0.md)、[云端 CI](GITHUB-CI-0.22.0.md)与[目标合同](MODULATION_TARGETS_V2.md)。
 
 优先让初学者在独立版中完成选音色、演奏、调音、撤销和保存，再扩展音色设计能力与 DAW 工作流程。
 
@@ -10,7 +10,7 @@
 
 Stage 2 把可调制目标从 36 个扩到 **68 个**：新增三个振荡器的 Level／Pan／Detune／Fine／颗粒 Size／Density／Spray、Sub 与 Noise 电平、双滤波 Key Track，以及 Drive／Chorus／Delay（Mix、Time、Feedback）／Reverb（Mix、Size）七个全局效果参数。宿主参数 1,256→**1,320**，`storedRouteFieldCount` 19→**21**，状态 schema 14→**15**，目标优先级为 **Ext > Macro > LfoPhase > Warp > DestBank > Dest**。前 1,256 个参数、25 个调制源与 0–35 号目标零重排，旧预设与旧音频逐字节不变；逐项 DSP 公式、钳位与全局 FX 复音聚合规则见[目标合同](MODULATION_TARGETS_V2.md)。
 
-正式无插桩 Release、**230 组 CTest（78／136／10／6）**、pluginval strictness 5（seed `0x53014f5`）、四演示与 27 份缓存回归对冻结 0.20.4 的逐字节对比、92 张界面预览、以及 6 种历史负载 + 2 种扩展满载负载各 60 秒 × 3 轮（共 270,000 块）的实机回调均已通过；离线基准 `CHECKSUM` 与 0.21.0 一致，同机交替 A/B 显示未配置扩展路由时零额外开销。权威包校验结果为包外 `dist/Anyvoc-0.22.0-PackageVerification.json`，云端 CI 须按实际 HEAD SHA 另核；原生演奏、真人听音与外接 MIDI／MPE 仍须独立补齐。这不代表全回调零分配、零锁或实时准时。
+正式无插桩 Release、**230 组 CTest（78／136／10／6）**、pluginval strictness 5（seed `0x53014f5`）、四演示与 27 份缓存回归对冻结 0.20.4 的逐字节对比、92 张界面预览、以及 6 种历史负载 + 2 种扩展满载负载各 60 秒 × 3 轮（共 270,000 块）的实机回调均已通过；离线基准 `CHECKSUM` 与 0.21.0 一致，同机交替 A/B 显示未配置扩展路由时零额外开销。权威包校验结果为包外 `dist/Anyvoc-0.22.0-PackageVerification.json`；云端 CI 已在 `7f6d8da` 上独立跑通 230 组与 20／12／7／27 项工具自检（[GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md)）。原生演奏、真人听音与外接 MIDI／MPE 仍须独立补齐。这不代表全回调零分配、零锁或实时准时。
 
 [0.21.0 的实时优化](VALIDATION-0.21.0.md)与 [0.20.4 的有界 MIDI 存储修复](VALIDATION-0.20.4.md)独立冻结在各自记录中；[a956 CI](GITHUB-CI-0.20.3.md) 等历史结论只适用于对应提交，不覆盖本版。
 

@@ -68,7 +68,7 @@ PLAY 集中常用控制，深入时再进入 **SYNTH / FILTER / MOD / FX**。所
 | 正式构建与测试 | 无插桩 Release、**230 组（78／136／10／6）全部通过**；pluginval strictness 5 及 92 张界面预览图通过。 |
 | 实机回调 | 6 种历史负载 + 2 种新增扩展目标满载负载 × 60 秒 × 3 轮，共 **270,000 块**；两组新负载各 **0 超预算**。 |
 | 离线基准 | `--benchmark-macros`／`--benchmark-matrix` 全部 `CHECKSUM` 与 `0.21.0` 一致；同机交替 A/B 显示矩阵四场景持平、宏场景三快一略慢（噪声内）。扩展目标在无路由时零额外开销。 |
-| 发行包 | 候选包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.22.0-PackageVerification.json` 为准，云端 CI 须按实际 HEAD SHA 另核。 |
+| 发行包 | 候选包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.22.0-PackageVerification.json` 为准。云端 CI 已在 `7f6d8da` 上全绿（230 组 + 20/12/7/27 项工具自检），见 [0.22.0 云端 CI](docs/GITHUB-CI-0.22.0.md)。 |
 | 人工与硬件边界 | **仍未验收**：独立版里手工走 COPY／`Remove all`／拖放／外环／Undo-Redo／SAVE→退出→重启→LOAD，以及真人听音、外接 MIDI／MPE 硬件、FL Studio 工程操作与 ASIO 独占，均未由自动化、离屏快照或静音探针冒充。 |
 
 **还在路上：**多采样／SFZ、频谱声源、效果总线、锁相 ARP、Clip、MPE 和其他平台。FL Studio 等 DAW、外接 MIDI、真人听音及高负载下的长期稳定性仍待分别验收。完整缺口和完成条件见[项目现状](docs/STATUS.md)与[路线图](docs/ROADMAP.md)。

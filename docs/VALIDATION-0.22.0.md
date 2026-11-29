@@ -29,7 +29,7 @@
 | **G3. 逐字节音频等价与独立分析** | **PASS** | 4 份核心 24-bit WAV（Legacy `3140a289...`、Motion `29a826a0...`、Chaos `4885d2a3...`、Macro `1d5e9aa5...`）与冻结 `0.20.4` 基线 **SHA-256 完全一致**；27 份 raw float32 缓存回归（9 组 fixture × 3 采样率 × 3 缓冲，`3,250,368` 字节）`audio_bytes_exact: true`、`manifest_fields_exact: true`、`failures: []`；`analyze-chaos-demo.py` 与 `analyze-macro-demo.py` 均 `PASS`。证据在 `build/g3-0.22.0-opt/`。 |
 | **G4. VST3 规范校验** | **PASS** | `pluginval.exe --strictness-level 5 --validate-in-process --skip-gui-tests` 退出码 0，末尾 `SUCCESS`，random seed `0x53014f5`；日志 [pluginval-0.22.0.txt](pluginval-0.22.0.txt)。 |
 | **G5. UI 静态布局回归** | **PASS** | 重新生成全部 **92 张** PNG（`build/previews-0.22.0/`，9,212,027 字节）；1120×760、1008×684、1568×1064 三种尺寸无裁切或重叠，底栏版本号显示 `ANYVOC / 0.22.0`；矩阵下拉实际条目数 **68**，36–67 每个目标都能被选中并回读。 |
-| **G6. 工具自检与 CI 说明** | **PASS（本地）** | `analyze_realtime_probe.py --self-test` 通过；`verify-release.py --self-test-paths` 报告 `4 canonical names, 21 rejected names, case alias rejection passed`；`AnyvocRealtimeProbe --list` 正确枚举 8 个场景。**云端 Actions 未运行**，需在推送后按实际 HEAD SHA 另核，本报告不借用历史 CI 结论。 |
+| **G6. 工具自检与 CI 说明** | **PASS** | 本地：`analyze_realtime_probe.py --self-test` 通过；`verify-release.py --self-test-paths` 报告 `4 canonical names, 21 rejected names, case alias rejection passed`；`AnyvocRealtimeProbe --list` 正确枚举 8 个场景。云端：提交 `7f6d8da3e00d7d76112e44772009841a92fc4baa` 的 Actions 运行 `46295228019` **success**，四套 CTest **230 组（78／136／10／6）**、分析器 20 项、缓存比较器 12 项、运行器 7 项、MIDI 分配比较器 27 项全部通过，7 成员附件逐字节归档于 [0.22.0 云端 CI](GITHUB-CI-0.22.0.md)。云端未开音频设备、未跑 pluginval，故本行不延伸为实时或宿主验收结论。 |
 | **G7. 发行包校验** | **PASS** | `dist/Anyvoc-0.22.0-Windows-x64.zip` 与 `dist/Anyvoc-0.22.0-Source.zip` 通过 `scripts/verify-release.py` 的路径安全唯一、CRC、精确文件集合、逐文件内容、PE 版本与必需演示／文档校验；包外权威报告为 `dist/Anyvoc-0.22.0-PackageVerification.json`。 |
 | **目标覆盖率（Stage 2 专项）** | **PASS** | 36–67 每个目标都有独立数学／音频参考测试（无调制 vs 正向 vs 负向 vs AUX 门控 vs 旁通），与「直接改写基础参数」的 oracle 比对，全部 `audioDifference < 1.0e-6`；不存在「菜单里有选项但声音没接通」的目标。 |
 | **离线基准对比** | **PASS** | 用 `git worktree` 检出 `98847da` 单独构建 0.21.0，与本版**交替各跑 3 轮**：两侧 `CHECKSUM` 完全一致（matrix `0.204156`、macros `0.039300`），证明执行的是同一条 DSP 指令流。矩阵四场景中位数 `0.062798→0.063093`、`0.085853→0.085597`、`0.180098→0.179602`、`0.461577→0.463447`（最大偏差 +0.41%）；宏四场景 `0.156436→0.152017`、`0.505365→0.510944`、`0.249743→0.242912`、`0.267933→0.258290`（三快一略慢 +1.10%）。 |
@@ -46,6 +46,8 @@
 | `AnyvocRealtimeProbe.exe` | `4578befefbd6b111fe0973f05d773f13439ee73555637b164c16296e14b2ec1a` | 0.22.0 |
 
 `AnyvocRealtimeProbe.exe` 的这一份哈希同时是 [REALTIME-0.22.0.md](REALTIME-0.22.0.md) 中 24 次正式采集的绑定身份。
+
+**云端复核**：提交 `7f6d8da3e00d7d76112e44772009841a92fc4baa`（`Merge feat/stage2-mod-targets (0.22.0)`）的 Actions 运行 [`46295228019`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46295228019) 于 2026-11-29 18:26:23–18:42:57 UTC 完整成功（16 分 31 秒）：Release 构建、四套 CTest **230 组（78／136／10／6，JUnit 计 225.176 秒）**、分析器 20 项、缓存比较器 12 项、运行器 7 项、MIDI 分配比较器 27 项全绿，7 成员附件（12,067 字节，`d85cb048…614d`）已逐字节归档到 [GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md)。云端与本地是**两套独立证据**：本机 230 组耗时 207.82 秒、由 `windows-2022` 之外的本地 MSVC 19.44 构建；两边组数一致但不等价，且云端未开音频设备、未跑 pluginval。
 
 ## 四、诚实披露与证据边界
 
