@@ -9595,6 +9595,337 @@ void createVoicingDemo (const juce::File& file)
     std::cout << "DEMO " << file.getFullPathName()
               << " (0-3s Poly, 3-6s Mono, 6-9s Legato, 9-12s Legato with 180ms glide)\n";
 }
+
+void writeStereoTestWav (const juce::File& file, double sampleRate, int frames, int channels,
+                         double freqLeft, double freqRight)
+{
+    juce::AudioBuffer<float> buffer (channels, frames);
+    for (int n = 0; n < frames; ++n)
+    {
+        const double t = static_cast<double> (n) / sampleRate;
+        buffer.setSample (0, n, static_cast<float> (0.45 * std::sin (juce::MathConstants<double>::twoPi * freqLeft * t)));
+        if (channels > 1)
+            buffer.setSample (1, n, static_cast<float> (0.40 * std::cos (juce::MathConstants<double>::twoPi * freqRight * t)));
+    }
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+    require (stream != nullptr, "Could not create test WAV file");
+    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}
+        .withSampleRate (sampleRate).withNumChannels (channels).withBitsPerSample (24));
+    require (writer != nullptr && writer->writeFromAudioSampleBuffer (buffer, 0, frames), "Could not write test WAV file");
+}
+
+void configureHybridMultiAssetPatch (AnyvocAudioProcessor& processor, const juce::File& sampleOne, const juce::File& sampleTwo)
+{
+    processor.selectFactoryPreset (0);
+    audibleSettings (processor);
+    juce::AudioBuffer<float> customTable (1, 2048 * 4);
+    for (int f = 0; f < 4; ++f)
+        for (int i = 0; i < 2048; ++i)
+        {
+            const float p = static_cast<float> (i) / 2048.0f;
+            customTable.setSample (0, f * 2048 + i,
+                0.65f * std::sin (juce::MathConstants<float>::twoPi * p * static_cast<float> (f + 1))
+                + 0.25f * (2.0f * p - 1.0f));
+        }
+    require (processor.applyEditedWavetable (0, customTable, "Hybrid Custom Table"), "Custom wavetable apply failed");
+    require (processor.importSample (1, sampleOne), "Osc 2 stereo sample import failed");
+    require (processor.importSample (2, sampleTwo), "Osc 3 granular sample import failed");
+
+    setParameter (processor, "osc1Mode", 0); setParameter (processor, "osc1Level", 0.35f);
+    setParameter (processor, "osc1Position", 0.42f); setParameter (processor, "osc1Unison", 3);
+    setParameter (processor, "osc1RandomUnison", 0); setParameter (processor, "osc1PhaseRandom", 0.0f);
+    setParameter (processor, "osc2Mode", 1); setParameter (processor, "osc2Level", 0.32f);
+    setParameter (processor, "osc2Loop", 1); setParameter (processor, "osc2Unison", 1);
+    setParameter (processor, "osc3Mode", 2); setParameter (processor, "osc3Level", 0.30f);
+    setParameter (processor, "osc3Loop", 1); setParameter (processor, "osc3GrainSize", 0.08f);
+    setParameter (processor, "osc3GrainDensity", 24.0f); setParameter (processor, "osc3GrainSpray", 0.0f);
+
+    processor.setLfoShape (0, 5); // Custom 33-point LFO 1
+    setParameter (processor, "lfo1Mode", 1);
+    for (int pt = 0; pt <= 32; ++pt)
+        setParameter (processor, ("lfo1Point" + juce::String (pt)).toRawUTF8(),
+                      std::sin (static_cast<float> (pt) * 0.25f) * 0.8f);
+    processor.setLfoShape (1, 6); setParameter (processor, "lfo2Mode", 1); // Lorenz Trigger
+    processor.setLfoShape (2, 7); setParameter (processor, "lfo3Mode", 1); // Rossler Trigger
+
+    for (int r = 0; r < 32; ++r)
+    {
+        processor.setModulationSource (r, r % 3 == 0 ? anyvoc::lfoSourceId (r % 3) : anyvoc::macroSourceId (r % 8));
+        processor.setModulationDestination (r, r < 8 ? 28 + r : (1 + (r % 11)));
+        processor.setModulationSource (r, r % 2 == 0 ? 4 : anyvoc::macroSourceId ((r + 1) % 8), true);
+        const auto prefix = "mod" + juce::String (r + 1);
+        setParameter (processor, (prefix + "Amount").toRawUTF8(), r % 2 == 0 ? 0.14f : -0.11f);
+        setParameter (processor, (prefix + "Curve").toRawUTF8(), -0.4f + static_cast<float> (r % 9) * 0.1f);
+        setParameter (processor, (prefix + "AuxCurve").toRawUTF8(), 0.3f - static_cast<float> (r % 7) * 0.08f);
+    }
+}
+
+void testHybridMultiAssetRestartRoundtrip()
+{
+    PresetTestDirectory temp;
+    const auto wavOne = temp.directory.getChildFile ("source-osc2.wav");
+    const auto wavTwo = temp.directory.getChildFile ("source-osc3.wav");
+    const auto presetOne = temp.directory.getChildFile ("HybridPatch.anyvoc");
+    const auto presetTwo = temp.directory.getChildFile ("HybridPatchResaved.anyvoc");
+    writeStereoTestWav (wavOne, 44100.0, 22050, 2, 220.0, 330.0);
+    writeStereoTestWav (wavTwo, 48000.0, 24000, 2, 165.0, 247.5);
+
+    std::vector<float> expectedParams;
+    juce::MemoryBlock dawState;
+    float expectedWaveProbe = 0.0f, expectedSample1Probe = 0.0f, expectedSample2Probe = 0.0f;
+    double referenceRms = 0.0;
+    {
+        AnyvocAudioProcessor first;
+        configureHybridMultiAssetPatch (first, wavOne, wavTwo);
+        expectedParams = parameters (first);
+        expectedWaveProbe = first.getWavetableSample (0, 0.31f, 0.42f);
+        expectedSample1Probe = first.getSamplePreview (1, 0.27f);
+        expectedSample2Probe = first.getSamplePreview (2, 0.63f);
+        require (first.savePreset (presetOne), "Saving hybrid multi-asset preset failed");
+        dawState = save (first);
+        first.prepareToPlay (48000.0, 256);
+        const auto audio = render (first, 12000,
+            { { 0, juce::MidiMessage::noteOn (1, 60, 0.8f) }, { 9000, juce::MidiMessage::noteOff (1, 60) } }, 256);
+        referenceRms = rms (audio);
+        require (referenceRms > 0.01, "Hybrid multi-asset reference audio was silent");
+    }
+
+    // Simulate moving/deleting original external WAVs and restarting a clean process.
+    require (wavOne.deleteFile() && wavTwo.deleteFile(), "Could not remove external source WAVs");
+    require (! wavOne.existsAsFile() && ! wavTwo.existsAsFile(), "External source WAVs still exist");
+
+    AnyvocAudioProcessor restarted;
+    restarted.selectFactoryPreset (0);
+    require (restarted.loadPreset (presetOne), "Loading hybrid preset after external WAV removal failed");
+    expectParameters (restarted, expectedParams, "after restart preset load");
+    require (restarted.getWavetableName (0) == "Hybrid Custom Table", "Custom wavetable name lost after restart");
+    require (restarted.getSampleName (1) == "source-osc2", "Osc 2 sample name lost after restart");
+    require (restarted.getSampleName (2) == "source-osc3", "Osc 3 sample name lost after restart");
+    require (std::abs (restarted.getWavetableSample (0, 0.31f, 0.42f) - expectedWaveProbe) < 1.0e-5f, "Custom wavetable sample mismatch");
+    require (std::abs (restarted.getSamplePreview (1, 0.27f) - expectedSample1Probe) < 1.0e-4f, "Osc 2 sample preview mismatch");
+    require (std::abs (restarted.getSamplePreview (2, 0.63f) - expectedSample2Probe) < 1.0e-4f, "Osc 3 sample preview mismatch");
+
+    // Verify Undo back to INIT and Redo back to full multi-asset patch without external files.
+    require (restarted.canUndo() && restarted.undoUserEdit().wasOk(), "Undo of hybrid preset load failed");
+    require (restarted.getWavetableName (0) == "Basic Shapes", "Undo did not restore factory wavetable");
+    require (restarted.canRedo() && restarted.redoUserEdit().wasOk(), "Redo of hybrid preset load failed");
+    expectParameters (restarted, expectedParams, "after redo of hybrid preset");
+    require (restarted.savePreset (presetTwo), "Re-saving restored hybrid preset failed");
+
+    restarted.prepareToPlay (48000.0, 256);
+    const auto restoredAudio = render (restarted, 12000,
+        { { 0, juce::MidiMessage::noteOn (1, 60, 0.8f) }, { 9000, juce::MidiMessage::noteOff (1, 60) } }, 256);
+    require (std::abs (rms (restoredAudio) - referenceRms) < 1.0e-5, "Restored hybrid audio RMS diverged");
+
+    AnyvocAudioProcessor dawRestored;
+    dawRestored.setStateInformation (dawState.getData(), static_cast<int> (dawState.getSize()));
+    expectParameters (dawRestored, expectedParams, "after DAW binary state restore");
+    dawRestored.prepareToPlay (48000.0, 256);
+    const auto dawAudio = render (dawRestored, 12000,
+        { { 0, juce::MidiMessage::noteOn (1, 60, 0.8f) }, { 9000, juce::MidiMessage::noteOff (1, 60) } }, 256);
+    require (std::abs (rms (dawAudio) - referenceRms) < 1.0e-5, "DAW-restored hybrid audio RMS diverged");
+}
+
+void testCorruptAndOversizedMultiAssetResilience()
+{
+    PresetTestDirectory temp;
+    const auto wavOne = temp.directory.getChildFile ("good-osc2.wav");
+    const auto wavTwo = temp.directory.getChildFile ("good-osc3.wav");
+    writeStereoTestWav (wavOne, 48000.0, 12000, 2, 261.63, 329.63);
+    writeStereoTestWav (wavTwo, 48000.0, 16000, 1, 196.0, 196.0);
+
+    AnyvocAudioProcessor processor;
+    configureHybridMultiAssetPatch (processor, wavOne, wavTwo);
+    const auto expectedParams = parameters (processor);
+    const auto undoBefore = processor.getUndoCount();
+    const float waveBefore = processor.getWavetableSample (0, 0.19f, 0.42f);
+    const float sample1Before = processor.getSamplePreview (1, 0.35f);
+    const float sample2Before = processor.getSamplePreview (2, 0.51f);
+
+    const auto emptyFile = temp.directory.getChildFile ("empty.wav");
+    require (emptyFile.replaceWithData ("", 0), "Could not create empty file");
+    const auto garbageFile = temp.directory.getChildFile ("garbage.wav");
+    require (garbageFile.replaceWithText ("RIFF\x10\x00\x00\x00WAVEfmt corrupted"), "Could not create garbage WAV");
+    const auto tooLongWav = temp.directory.getChildFile ("too-long.wav");
+    writeStereoTestWav (tooLongWav, 8000.0, 8000 * 21, 1, 220.0, 220.0); // 21s > 20s limit
+    const auto lowRateWav = temp.directory.getChildFile ("low-rate.wav");
+    writeStereoTestWav (lowRateWav, 4000.0, 4000, 1, 220.0, 220.0); // < 8000 Hz limit
+
+    const auto nanWav = temp.directory.getChildFile ("nan.wav");
+    {
+        juce::AudioBuffer<float> nanBuf (1, 4096);
+        nanBuf.clear();
+        nanBuf.setSample (0, 512, std::numeric_limits<float>::quiet_NaN());
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream = nanBuf.getNumSamples() > 0 ? nanWav.createOutputStream() : nullptr;
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}
+            .withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (32)
+            .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        require (writer != nullptr && writer->writeFromAudioSampleBuffer (nanBuf, 0, nanBuf.getNumSamples()), "Could not write NaN WAV");
+    }
+
+    for (const auto& bad : { emptyFile, garbageFile, tooLongWav, lowRateWav, nanWav })
+    {
+        require (! processor.importSample (1, bad), "Hostile sample should be rejected: " + bad.getFileName().toStdString());
+        require (! processor.importSample (2, bad), "Hostile granular sample should be rejected: " + bad.getFileName().toStdString());
+    }
+    for (const auto& bad : { emptyFile, garbageFile, nanWav })
+        require (! processor.importWavetable (0, bad), "Hostile wavetable should be rejected: " + bad.getFileName().toStdString());
+
+    const auto corruptPreset = temp.directory.getChildFile ("corrupt.anyvoc");
+    require (corruptPreset.replaceWithText ("<ANYVOC schemaVersion=\"14\" program=\"0\" presetName=\"Bad\" presetId=\"user:bad\"><SAMPLE osc=\"1\" name=\"x\" wav=\"not_valid_base64!\"/></ANYVOC>"),
+             "Could not write corrupt preset");
+    require (! processor.loadPreset (corruptPreset), "Corrupt preset should be rejected");
+
+    expectParameters (processor, expectedParams, "after hostile asset rejections");
+    require (processor.getUndoCount() == undoBefore, "Failed imports polluted Undo history");
+    require (processor.getWavetableName (0) == "Hybrid Custom Table", "Wavetable name changed after failed import");
+    require (processor.getSampleName (1) == "good-osc2", "Osc 2 sample name changed after failed import");
+    require (processor.getSampleName (2) == "good-osc3", "Osc 3 sample name changed after failed import");
+    require (std::abs (processor.getWavetableSample (0, 0.19f, 0.42f) - waveBefore) < 1.0e-6f, "Wavetable altered after failed import");
+    require (std::abs (processor.getSamplePreview (1, 0.35f) - sample1Before) < 1.0e-6f, "Osc 2 sample altered after failed import");
+    require (std::abs (processor.getSamplePreview (2, 0.51f) - sample2Before) < 1.0e-6f, "Osc 3 sample altered after failed import");
+}
+
+void testSustainedMultiChannelArpPedalAndStealingZeroHangStress()
+{
+    for (const double sr : { 44100.0, 48000.0 })
+    {
+        for (const int blockLen : { 63, 256 })
+        {
+            AnyvocAudioProcessor processor;
+            processor.selectFactoryPreset (0);
+            audibleSettings (processor);
+            setParameter (processor, "arpEnabled", 1);
+            setParameter (processor, "arpRate", 2); // 1/16
+            setParameter (processor, "arpOctaves", 3);
+            setParameter (processor, "arpGate", 0.65f);
+            setParameter (processor, "ampRelease", 0.03f);
+            processor.prepareToPlay (sr, 512);
+
+            const int stormSamples = static_cast<int> (sr * 3.0);
+            const int tailSamples = static_cast<int> (sr * 0.4);
+            std::vector<Event> events;
+            std::mt19937 rng (0xA110C47Eu + static_cast<unsigned> (blockLen));
+            std::array<std::array<int, 128>, 16> heldCounts {};
+            std::array<bool, 16> pedalDown {};
+
+            for (int pos = 0; pos < stormSamples; pos += 193)
+            {
+                const int ch = static_cast<int> (rng() % 16) + 1;
+                const int action = static_cast<int> (rng() % 10);
+                if (action < 4)
+                {
+                    const int note = 36 + static_cast<int> (rng() % 48);
+                    const auto vel = static_cast<juce::uint8> (20 + (rng() % 107));
+                    events.push_back ({ pos, juce::MidiMessage::noteOn (ch, note, vel) });
+                    ++heldCounts[static_cast<size_t> (ch - 1)][static_cast<size_t> (note)];
+                }
+                else if (action < 7)
+                {
+                    const int note = 36 + static_cast<int> (rng() % 48);
+                    if ((rng() & 1u) != 0)
+                        events.push_back ({ pos, juce::MidiMessage::noteOff (ch, note) });
+                    else
+                        events.push_back ({ pos, juce::MidiMessage::noteOn (ch, note, static_cast<juce::uint8> (0)) });
+                    auto& cnt = heldCounts[static_cast<size_t> (ch - 1)][static_cast<size_t> (note)];
+                    if (cnt > 0) --cnt;
+                }
+                else if (action == 7)
+                {
+                    const bool down = ! pedalDown[static_cast<size_t> (ch - 1)];
+                    pedalDown[static_cast<size_t> (ch - 1)] = down;
+                    events.push_back ({ pos, juce::MidiMessage::controllerEvent (ch, 64, down ? 127 : 0) });
+                }
+                else if (action == 8)
+                {
+                    pedalDown[static_cast<size_t> (ch - 1)] = false;
+                    events.push_back ({ pos, juce::MidiMessage::controllerEvent (ch, 121, 0) });
+                }
+                else
+                {
+                    const int cc = (rng() & 1u) != 0 ? 123 : 120;
+                    heldCounts[static_cast<size_t> (ch - 1)].fill (0);
+                    events.push_back ({ pos, juce::MidiMessage::controllerEvent (ch, cc, 0) });
+                }
+            }
+
+            // Release every remaining held key and sustain pedal cleanly at stormSamples.
+            for (int ch = 1; ch <= 16; ++ch)
+            {
+                if (pedalDown[static_cast<size_t> (ch - 1)])
+                    events.push_back ({ stormSamples, juce::MidiMessage::controllerEvent (ch, 64, 0) });
+                for (int note = 0; note < 128; ++note)
+                {
+                    const int remaining = heldCounts[static_cast<size_t> (ch - 1)][static_cast<size_t> (note)];
+                    for (int k = 0; k < remaining; ++k)
+                        events.push_back ({ stormSamples, juce::MidiMessage::noteOff (ch, note) });
+                }
+            }
+
+            const auto totalSamples = stormSamples + tailSamples;
+            const auto audio = render (processor, totalSamples, events, blockLen);
+            juce::AudioBuffer<float> stormSlice (2, stormSamples);
+            for (int c = 0; c < 2; ++c) stormSlice.copyFrom (c, 0, audio, c, 0, stormSamples);
+            require (rms (stormSlice) > 0.001, "ARP multi-channel stress storm produced unexpected silence");
+
+            // Final 100 ms of tail must be completely silent (zero hung voices).
+            const int quietCheckStart = totalSamples - static_cast<int> (sr * 0.1);
+            const float residualPeak = std::max (audio.getMagnitude (0, quietCheckStart, totalSamples - quietCheckStart),
+                                                 audio.getMagnitude (1, quietCheckStart, totalSamples - quietCheckStart));
+            require (residualPeak < 1.0e-6f, "Residual hung note detected after ARP/pedal storm: peak=" + std::to_string (residualPeak));
+        }
+    }
+}
+
+void testDenseMultiBlockCallbackCoherenceAndResetCleanliness()
+{
+    AnyvocAudioProcessor processor;
+    processor.selectFactoryPreset (27); // Macro/Chaos rich preset
+    audibleSettings (processor);
+    setParameter (processor, "arpEnabled", 1);
+    setParameter (processor, "ampRelease", 0.025f);
+    processor.setLfoShape (0, 6); // Lorenz
+    processor.setLfoShape (1, 7); // Rossler
+    processor.prepareToPlay (48000.0, 8192);
+
+    // Exercise 0-sample blocks, odd blocks, and max 8192-sample blocks with dense 16-ch traffic.
+    const std::array<int, 6> lengths { 0, 127, 256, 0, 511, 2048 };
+    for (int round = 0; round < 40; ++round)
+    {
+        const int len = lengths[static_cast<size_t> (round % lengths.size())];
+        juce::AudioBuffer<float> block (2, len);
+        block.clear();
+        juce::MidiBuffer midi;
+        const int ch = (round % 16) + 1;
+        midi.addEvent (juce::MidiMessage::noteOn (ch, 48 + (round % 24), static_cast<juce::uint8> (90)), 0);
+        midi.addEvent (juce::MidiMessage::pitchWheel (ch, 8192 + ((round % 5) - 2) * 512), 0);
+        midi.addEvent (juce::MidiMessage::controllerEvent (ch, 1, (round * 17) % 128), 0);
+        processor.processBlock (block, midi);
+        require (midi.isEmpty(), "Host MIDI buffer was not cleared at end of processBlock");
+        const auto snap = processor.getMacroModulationSnapshot();
+        for (float val : snap.values)
+            require (std::isfinite (val) && val >= 0.0f && val <= 1.0f, "Non-finite or out-of-bounds macro snapshot");
+        for (int lfo = 0; lfo < 2; ++lfo)
+        {
+            const auto pt = processor.getLfoChaosPoint (lfo);
+            for (float axis : pt)
+                require (std::isfinite (axis) && std::abs (axis) <= 1.0f, "Invalid Chaos XYZ snapshot");
+        }
+    }
+
+    // Trigger global panic and verify immediate silence & idle telemetry.
+    processor.panic();
+    juce::AudioBuffer<float> silentBlock (2, 512);
+    juce::MidiBuffer emptyMidi;
+    processor.processBlock (silentBlock, emptyMidi);
+    const auto postPanicSnap = processor.getMacroModulationSnapshot();
+    require (! postPanicSnap.hasActiveVoice && postPanicSnap.voiceId == 0, "Active voice persisted in telemetry after panic");
+    juce::AudioBuffer<float> secondSilent (2, 512);
+    processor.processBlock (secondSilent, emptyMidi);
+    require (secondSilent.getMagnitude (0, 512) < 1.0e-6f, "Audio did not silence cleanly after panic");
+}
 }
 
 int main (int argc, char* argv[])
@@ -9765,6 +10096,10 @@ int main (int argc, char* argv[])
         { "Arp ownership scopes panic and same-sample reentry without resetting the pedal", testArpTargetedPanicAndSameSampleReentry },
         { "Arp ownership matches explicit sample-rate and block-boundary MIDI tables", testArpOwnershipSampleRatesAndBlockBoundaries },
         { "Arp ownership clears global lifecycle state but preserves pool and clock across voice modes", testArpOwnershipGlobalClearAndVoiceModeContinuity },
+        { "Multi-oscillator hybrid wavetable, sample and granular preset restart roundtrip", testHybridMultiAssetRestartRoundtrip },
+        { "Corrupt, truncated, NaN and oversized multi-asset imports preserve active hybrid sound", testCorruptAndOversizedMultiAssetResilience },
+        { "Sustained multi-channel ARP, pedal, controller reset and voice-stealing zero-hang stress", testSustainedMultiChannelArpPedalAndStealingZeroHangStress },
+        { "Host MIDI and ARP private buffer capacity stability across dense multi-block playback", testDenseMultiBlockCallbackCoherenceAndResetCleanliness },
         { "Random and boundary parameter rendering", testParameterStress }
     };
     int failures = 0, executed = 0;

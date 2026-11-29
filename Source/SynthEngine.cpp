@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <mutex>
 #include <tuple>
@@ -21,6 +22,19 @@ constexpr int maxGrains = 48;
 constexpr size_t modulationDestinations = modulationDestinationCount;
 enum VoiceControlGroup : unsigned { pitchControl = 1, panControl = 2, filterAControl = 4,
                                    filterBControl = 8, warpMipControl = 16, allVoiceControls = 31 };
+
+#ifdef _MSC_VER
+ #define ANYVOC_NOINLINE __declspec(noinline)
+#else
+ #define ANYVOC_NOINLINE __attribute__((noinline))
+#endif
+
+inline uint32_t floatToBits (float value) noexcept
+{
+    uint32_t bits = 0;
+    std::memcpy (&bits, &value, sizeof (bits));
+    return bits;
+}
 constexpr std::array<double, 12> lfoBeats { 16.0, 8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125,
                                           1.0 / 3.0, 1.0 / 6.0, 0.75, 0.375 };
 constexpr std::array<uint32_t, lfoCount> lfoRandomSeeds {
@@ -836,6 +850,7 @@ public:
     void reset()
     {
         for (auto& voice : voices) voice = Voice {};
+        oscControlCache = {};
         for (auto& route : modulationRoutes)
         {
             route.primary.invalidate();
@@ -925,6 +940,18 @@ public:
         filterFadeRemaining = filterFadeLength;
     }
 
+    void refreshCrossModActivity()
+    {
+        anyCrossModConfigured = false;
+        for (size_t o = 0; o < 3; ++o)
+            for (size_t bank = 0; bank < 2; ++bank)
+            {
+                if (bank != warpBank[o] && warpFadeRemaining[o] == 0) continue;
+                for (size_t slot = 0; slot < 2; ++slot)
+                    if (crossModes[o][bank][slot] != 0) anyCrossModConfigured = true;
+            }
+    }
+
     void snapWarpModes()
     {
         for (size_t oscillator = 0; oscillator < 3; ++oscillator)
@@ -938,10 +965,12 @@ public:
         warpFadeLength = juce::jmax (1, static_cast<int> (sampleRate * 0.005));
         warpDcPole = std::exp (-twoPi * 10.0f / static_cast<float> (sampleRate));
         warpDcFadeStep = 1.0f / static_cast<float> (warpFadeLength);
+        refreshCrossModActivity();
     }
 
     void updateWarpModes()
     {
+        bool changed = false;
         for (size_t oscillator = 0; oscillator < 3; ++oscillator)
         {
             const auto& settings = target.osc[oscillator];
@@ -965,7 +994,9 @@ public:
                 voice.warpMip[oscillator][warpBank[oscillator]].valid = false;
             }
             warpFadeRemaining[oscillator] = warpFadeLength;
+            changed = true;
         }
+        if (changed) refreshCrossModActivity();
     }
 
     float randomBipolar()
@@ -1224,6 +1255,7 @@ public:
     void prepareModulationRoutes()
     {
         activeModulationRoutes = 0;
+        lfoReferencedInRoutes.fill (false);
         for (size_t index = 0; index < modulationRouteCount; ++index)
         {
             const auto& route = target.routes[index];
@@ -1232,6 +1264,10 @@ public:
             auto& preparedRoute = modulationRoutes[index];
             preparedRoute.primary.prepare (route.source, route.polarity, route.curve);
             preparedRoute.auxiliary.prepare (route.auxSource, route.auxPolarity, route.auxCurve);
+            const int primaryLfo = lfoIndexForSource (route.source);
+            if (primaryLfo >= 0) lfoReferencedInRoutes[static_cast<size_t> (primaryLfo)] = true;
+            const int auxLfo = lfoIndexForSource (route.auxSource);
+            if (auxLfo >= 0) lfoReferencedInRoutes[static_cast<size_t> (auxLfo)] = true;
         }
         prepareLfoDependencies();
     }
@@ -1494,7 +1530,7 @@ public:
         }
     }
 
-    std::array<float, lfoCount> nextLfos()
+    std::array<float, lfoCount> nextLfos (bool captureTelemetry)
     {
         std::array<float, lfoCount> values {};
         for (size_t i = 0; i < lfoCount; ++i)
@@ -1506,8 +1542,13 @@ public:
                 lastLfoReadPosition[i] = 0.0f; // A chaotic path has no curve position.
                 if (target.lfoMode[i] == 0)
                 {
-                    lastLfoChaosPoint[i] = chaosLfos[i].point();
-                    values[i] = lastLfoChaosPoint[i][0];
+                    if (captureTelemetry)
+                    {
+                        lastLfoChaosPoint[i] = chaosLfos[i].point();
+                        values[i] = lastLfoChaosPoint[i][0];
+                    }
+                    else if (lfoReferencedInRoutes[i])
+                        values[i] = chaosLfos[i].pointX();
                     chaosLfos[i].advance (sampleLfoIncrement[i]);
                 }
                 // Retain the underlying legacy clock; no chaos integration for
@@ -1515,15 +1556,19 @@ public:
                 advanceLfo (lfoPhase[i], lfoCycle[i], heldRandom[i], sampleLfoIncrement[i], false, lfoRandomSeeds[i]);
                 continue;
             }
-            const double read = readLfoPhase (i, lfoPhase[i]);
-            lastLfoReadPosition[i] = static_cast<float> (read);
-            values[i] = evaluateLfo (i, read, heldRandom[i]);
+            const bool needGlobalEval = (target.lfoMode[i] == 0 && lfoReferencedInRoutes[i]);
+            if (needGlobalEval || captureTelemetry)
+            {
+                const double read = readLfoPhase (i, lfoPhase[i]);
+                lastLfoReadPosition[i] = static_cast<float> (read);
+                if (needGlobalEval) values[i] = evaluateLfo (i, read, heldRandom[i]);
+            }
             advanceLfo (lfoPhase[i], lfoCycle[i], heldRandom[i], sampleLfoIncrement[i], false, lfoRandomSeeds[i]);
         }
         return values;
     }
 
-    std::array<float, lfoCount> voiceLfos (Voice& voice, const std::array<float, lfoCount>& global)
+    std::array<float, lfoCount> voiceLfos (Voice& voice, const std::array<float, lfoCount>& global, bool captureTelemetry)
     {
         auto values = global;
         for (size_t i = 0; i < lfoCount; ++i)
@@ -1543,13 +1588,20 @@ public:
             {
                 voice.lfoReadPosition[i] = 0.0f;
                 if (target.lfoMode[i] == 0)
-                    voice.lfoChaosReadPoint[i] = lastLfoChaosPoint[i];
+                {
+                    if (captureTelemetry) voice.lfoChaosReadPoint[i] = lastLfoChaosPoint[i];
+                }
                 else
                 {
                     auto& chaos = voice.chaosLfos[i];
                     if (chaos.getShape() != target.lfoShape[i]) chaos.reset (target.lfoShape[i], static_cast<int> (i));
-                    voice.lfoChaosReadPoint[i] = chaos.point();
-                    values[i] = voice.lfoChaosReadPoint[i][0];
+                    if (captureTelemetry)
+                    {
+                        voice.lfoChaosReadPoint[i] = chaos.point();
+                        values[i] = voice.lfoChaosReadPoint[i][0];
+                    }
+                    else if (lfoReferencedInRoutes[i])
+                        values[i] = chaos.pointX();
                     chaos.advance (sampleLfoIncrement[i], target.lfoMode[i] == 2);
                     // The remembered periodic/random mode continues behind
                     // Chaos, so returning to it preserves its trigger clock,
@@ -1563,17 +1615,23 @@ public:
             {
                 if (voice.lfoPhaseMod[i] == 0.0f || target.lfoShape[i] == 4)
                 {
-                    voice.lfoReadPosition[i] = lastLfoReadPosition[i];
+                    if (captureTelemetry) voice.lfoReadPosition[i] = lastLfoReadPosition[i];
                     continue;
                 }
-                const double read = readLfoPhase (i, sampleLfoPhase[i], voice.lfoPhaseMod[i]);
-                voice.lfoReadPosition[i] = static_cast<float> (read);
-                values[i] = evaluateLfo (i, read, heldRandom[i]);
+                if (lfoReferencedInRoutes[i] || captureTelemetry)
+                {
+                    const double read = readLfoPhase (i, sampleLfoPhase[i], voice.lfoPhaseMod[i]);
+                    voice.lfoReadPosition[i] = static_cast<float> (read);
+                    if (lfoReferencedInRoutes[i]) values[i] = evaluateLfo (i, read, heldRandom[i]);
+                }
                 continue;
             }
-            const double read = readLfoPhase (i, voice.lfoPhase[i], voice.lfoPhaseMod[i]);
-            voice.lfoReadPosition[i] = static_cast<float> (read);
-            values[i] = evaluateLfo (i, read, voice.lfoRandom[i]);
+            if (lfoReferencedInRoutes[i] || captureTelemetry)
+            {
+                const double read = readLfoPhase (i, voice.lfoPhase[i], voice.lfoPhaseMod[i]);
+                voice.lfoReadPosition[i] = static_cast<float> (read);
+                if (lfoReferencedInRoutes[i]) values[i] = evaluateLfo (i, read, voice.lfoRandom[i]);
+            }
             advanceLfo (voice.lfoPhase[i], voice.lfoCycle[i], voice.lfoRandom[i], sampleLfoIncrement[i],
                         target.lfoMode[i] == 2, seed);
         }
@@ -1619,15 +1677,64 @@ public:
                                  latest != nullptr, latest != nullptr ? latest->age : 0);
     }
 
-    void updateVoiceControl (Voice& v, const std::array<float, modulationDestinations>& mod, float filterEnvelope,
+    struct PersistentOscControl
+    {
+        bool valid = false;
+        int unison = -1, mode = -1;
+        float semitone = 0.0f, fine = 0.0f, detune = 0.0f, pan = -99.0f;
+        float semitoneScale = 1.0f, normalisation = 1.0f;
+        std::array<float, maxUnison> spread {}, detuneFloat {}, zeroModGainLeft {}, zeroModGainRight {};
+        std::array<double, maxUnison> detuneDouble {};
+
+        void refresh (const OscSettings& s) noexcept
+        {
+            const bool unisonOrDetuneChanged = ! valid || unison != s.unison || detune != s.detune || mode != s.mode;
+            const bool tuningChanged = ! valid || semitone != s.semitone || fine != s.fine;
+            const bool panChanged = ! valid || pan != s.pan || unison != s.unison;
+            if (! unisonOrDetuneChanged && ! tuningChanged && ! panChanged) return;
+            unison = s.unison; mode = s.mode;
+            semitone = s.semitone; fine = s.fine; detune = s.detune; pan = s.pan;
+            if (tuningChanged) semitoneScale = std::exp2 ((s.semitone + s.fine * 0.01f) / 12.0f);
+            if (unisonOrDetuneChanged)
+            {
+                normalisation = s.unison == 1 ? 1.0f : 1.0f / std::sqrt (static_cast<float> (s.unison));
+                for (int u = 0; u < s.unison; ++u)
+                {
+                    const auto idx = static_cast<size_t> (u);
+                    const float sp = s.unison == 1 ? 0.0f
+                        : 2.0f * static_cast<float> (u) / static_cast<float> (s.unison - 1) - 1.0f;
+                    spread[idx] = sp;
+                    if (s.mode == 0)
+                        detuneFloat[idx] = std::exp2 (sp * s.detune / 1200.0f);
+                    else
+                        detuneDouble[idx] = std::exp2 (static_cast<double> (sp * s.detune) / 1200.0);
+                }
+            }
+            if (panChanged)
+            {
+                for (int u = 0; u < s.unison; ++u)
+                {
+                    const auto idx = static_cast<size_t> (u);
+                    const float pos = juce::jlimit (-1.0f, 1.0f, s.pan + spread[idx] * 0.75f + 0.0f);
+                    zeroModGainLeft[idx] = std::cos ((pos + 1.0f) * pi * 0.25f) * normalisation;
+                    zeroModGainRight[idx] = std::sin ((pos + 1.0f) * pi * 0.25f) * normalisation;
+                }
+            }
+            valid = true;
+        }
+    };
+
+    ANYVOC_NOINLINE void updateVoiceControl (Voice& v, const std::array<float, modulationDestinations>& mod, float filterEnvelope,
                              unsigned groups = allVoiceControls)
     {
         const bool pitch = (groups & pitchControl) != 0, pan = (groups & panControl) != 0;
         const float pitchScale = pitch ? std::exp2 ((smoothBend[static_cast<size_t> (v.channel)] + mod[5] * 12.0f) / 12.0f) : 1.0f;
         const float sr = static_cast<float> (sampleRate);
+        const bool fastTickOnly = (groups != allVoiceControls);
         for (size_t o = 0; o < 3; ++o)
         {
             const auto& settings = smooth.osc[o];
+            if (fastTickOnly && ! anyCrossModConfigured && settings.level < 0.00001f) continue;
             if ((groups & warpMipControl) != 0 && settings.mode == 0)
             {
                 const WarpAmounts amounts {
@@ -1637,34 +1744,60 @@ public:
                     v.warpMip[o][bank].set (crossMipOffset (o, bank, amounts));
             }
             if (! pitch && ! pan) continue;
-            const auto& table = *activeTables[o];
-            const float fundamental = pitch ? v.noteHz * pitchScale * std::exp2 ((settings.semitone + settings.fine * 0.01f) / 12.0f) : 0.0f;
-            const float normalisation = pan ? 1.0f / std::sqrt (static_cast<float> (settings.unison)) : 1.0f;
-            const double sourceRate = activeSamples[o] != nullptr ? activeSamples[o]->sampleRate : sampleRate;
-            const double sourceNote = target.voiceMode == 0 ? static_cast<double> (v.note) : v.currentNote;
-            const double sourceRatio = pitch ? sourceRate / sampleRate * std::exp2 (
-                (sourceNote - static_cast<double> (settings.rootNote) + settings.semitone + settings.fine * 0.01) / 12.0) * pitchScale : 1.0;
-            for (int u = 0; u < settings.unison; ++u)
+            const auto& cached = oscControlCache[o];
+            if (pitch)
             {
-                const auto index = static_cast<size_t> (u);
-                const float spread = settings.unison == 1 ? 0.0f
-                    : 2.0f * static_cast<float> (u) / static_cast<float> (settings.unison - 1) - 1.0f;
-                if (pitch)
+                if (settings.mode == 0)
                 {
-                    const float frequency = juce::jlimit (0.1f, sr * 0.45f,
-                        fundamental * std::exp2 (spread * settings.detune / 1200.0f));
-                    v.increment[o][index] = frequency / sr;
-                    v.sampleOsc[o].increment[index] = juce::jlimit (0.000001, 65536.0,
-                        sourceRatio * std::exp2 (static_cast<double> (spread * settings.detune) / 1200.0))
-                        * (settings.sampleReverse ? -1.0 : 1.0);
-                    const float lod = std::log2 (static_cast<float> (table.frameLength / 2) * frequency / (sr * 0.45f));
-                    v.mip[o][index] = juce::jlimit (0, table.levels - 1, static_cast<int> (std::ceil (lod)));
+                    const auto& table = *activeTables[o];
+                    const float fundamental = v.noteHz * pitchScale * cached.semitoneScale;
+                    for (int u = 0; u < settings.unison; ++u)
+                    {
+                        const auto index = static_cast<size_t> (u);
+                        const float frequency = juce::jlimit (0.1f, sr * 0.45f,
+                            fundamental * cached.detuneFloat[index]);
+                        v.increment[o][index] = frequency / sr;
+                        const float lod = std::log2 (static_cast<float> (table.frameLength / 2) * frequency / (sr * 0.45f));
+                        v.mip[o][index] = juce::jlimit (0, table.levels - 1, static_cast<int> (std::ceil (lod)));
+                    }
                 }
-                if (pan)
+                else
                 {
-                    const float position = juce::jlimit (-1.0f, 1.0f, settings.pan + spread * 0.75f + mod[7]);
-                    v.gainLeft[o][index] = std::cos ((position + 1.0f) * pi * 0.25f) * normalisation;
-                    v.gainRight[o][index] = std::sin ((position + 1.0f) * pi * 0.25f) * normalisation;
+                    const double sourceRate = activeSamples[o] != nullptr ? activeSamples[o]->sampleRate : sampleRate;
+                    const double sourceNote = target.voiceMode == 0 ? static_cast<double> (v.note) : v.currentNote;
+                    const double sourceRatio = sourceRate / sampleRate * std::exp2 (
+                        (sourceNote - static_cast<double> (settings.rootNote) + settings.semitone + settings.fine * 0.01) / 12.0) * pitchScale;
+                    const double direction = settings.sampleReverse ? -1.0 : 1.0;
+                    for (int u = 0; u < settings.unison; ++u)
+                    {
+                        const auto index = static_cast<size_t> (u);
+                        v.sampleOsc[o].increment[index] = juce::jlimit (0.000001, 65536.0,
+                            sourceRatio * cached.detuneDouble[index]) * direction;
+                    }
+                }
+            }
+            if (pan)
+            {
+                const float panMod = mod[7];
+                if (panMod == 0.0f)
+                {
+                    for (int u = 0; u < settings.unison; ++u)
+                    {
+                        const auto index = static_cast<size_t> (u);
+                        v.gainLeft[o][index] = cached.zeroModGainLeft[index];
+                        v.gainRight[o][index] = cached.zeroModGainRight[index];
+                    }
+                }
+                else
+                {
+                    const float normalisation = cached.normalisation;
+                    for (int u = 0; u < settings.unison; ++u)
+                    {
+                        const auto index = static_cast<size_t> (u);
+                        const float position = juce::jlimit (-1.0f, 1.0f, settings.pan + cached.spread[index] * 0.75f + panMod);
+                        v.gainLeft[o][index] = std::cos ((position + 1.0f) * pi * 0.25f) * normalisation;
+                        v.gainRight[o][index] = std::sin ((position + 1.0f) * pi * 0.25f) * normalisation;
+                    }
                 }
             }
         }
@@ -1713,7 +1846,7 @@ public:
         voice.controlCounter = 0;
     }
 
-    void sampleOscillator (Voice& voice, size_t oscillator, bool audible, float& left, float& right, float* tap)
+    ANYVOC_NOINLINE void sampleOscillator (Voice& voice, size_t oscillator, bool audible, float& left, float& right, float* tap)
     {
         const auto* source = activeSamples[oscillator].get();
         if (source == nullptr) return;
@@ -1771,7 +1904,7 @@ public:
         grain.rightGain = voice.gainRight[oscillator][unisonIndex] * unisonCompensation;
     }
 
-    void granularOscillator (Voice& voice, size_t oscillator, float position, float& left, float& right, float* tap)
+    ANYVOC_NOINLINE void granularOscillator (Voice& voice, size_t oscillator, float position, float& left, float& right, float* tap)
     {
         const auto* source = activeSamples[oscillator].get();
         if (source == nullptr) return;
@@ -1783,33 +1916,62 @@ public:
             state.grainCountdown += sampleRate / settings.grainDensity;
         }
         --state.grainCountdown;
-        const double last = static_cast<double> (source->audio.getNumSamples() - 1);
+        const int numSamples = source->audio.getNumSamples();
+        const int maxSampleIdx = numSamples - 1;
+        const double last = static_cast<double> (maxSampleIdx);
         const double fadeWidth = loopFadeLength (*source, 0.0, last);
+        const double width = juce::jmax (1.0, fadeWidth);
+        const double interiorUpper = last - width;
+        const bool loop = settings.sampleLoop, reverse = settings.sampleReverse;
+        const bool loopActive = loop && last > 4.0;
+        const double loopLength = last - fadeWidth;
+        const bool polyMode = (target.voiceMode == 0);
+        const float* srcL = source->audio.getReadPointer (0);
+        const float* srcR = source->audio.getNumChannels() > 1 ? source->audio.getReadPointer (1) : srcL;
+        float accL = left, accR = right, accTap = tap != nullptr ? *tap : 0.0f;
         for (int i = 0; i < state.activeGrains;)
         {
             auto& grain = state.grains[static_cast<size_t> (i)];
+            const double pos = grain.position;
             float l = 0.0f, r = 0.0f;
-            readPlayback (*source, grain.position, 0.0, last, settings.sampleLoop, settings.sampleReverse, l, r);
-            const float window = static_cast<float> (0.5 - 0.5 * juce::jlimit (-1.0, 1.0, grain.windowCos));
-            left += l * window * grain.leftGain;
-            right += r * window * grain.rightGain;
-            if (tap != nullptr) *tap += (l + r) * 0.5f * window;
-            const double nextCos = grain.windowCos * grain.stepCos - grain.windowSin * grain.stepSin;
-            grain.windowSin = grain.windowSin * grain.stepCos + grain.windowCos * grain.stepSin;
+            if (pos >= width && pos <= interiorUpper)
+            {
+                const int a = static_cast<int> (pos);
+                const float blend = static_cast<float> (pos - a);
+                l = srcL[a] + blend * (srcL[a + 1] - srcL[a]);
+                r = srcR[a] + blend * (srcR[a + 1] - srcR[a]);
+            }
+            else
+                readPlayback (*source, pos, 0.0, last, loop, reverse, l, r);
+            const double wCos = grain.windowCos;
+            const float window = static_cast<float> (0.5 - 0.5 * (wCos < -1.0 ? -1.0 : (wCos > 1.0 ? 1.0 : wCos)));
+            accL += l * window * grain.leftGain;
+            accR += r * window * grain.rightGain;
+            if (tap != nullptr) accTap += (l + r) * 0.5f * window;
+            const double nextCos = wCos * grain.stepCos - grain.windowSin * grain.stepSin;
+            grain.windowSin = grain.windowSin * grain.stepCos + wCos * grain.stepSin;
             grain.windowCos = nextCos;
             // Legato retunes existing windows instead of replacing them. The Poly
             // path deliberately retains its original pitch-at-spawn behaviour.
-            const double increment = target.voiceMode == 0 ? grain.increment
+            const double increment = polyMode ? grain.increment
                 : state.increment[static_cast<size_t> (juce::jmin (settings.unison - 1, grain.unisonIndex))];
-            grain.position = advancePlayback (grain.position, increment, 0.0, last, settings.sampleLoop, fadeWidth);
+            double nextPos = pos + increment;
+            if (loopActive)
+            {
+                if (nextPos > last)
+                    nextPos = fadeWidth + std::fmod (nextPos - last, loopLength);
+                else if (nextPos < 0.0)
+                    nextPos = last - fadeWidth - std::fmod (-nextPos, loopLength);
+            }
+            grain.position = nextPos;
             if (++grain.age >= grain.length)
                 grain = state.grains[static_cast<size_t> (--state.activeGrains)];
             else
                 ++i;
         }
         const float normalisation = 1.0f / juce::jmax (1.0f, settings.grainDensity * settings.grainSize * 0.5f);
-        left *= normalisation; right *= normalisation;
-        if (tap != nullptr) *tap *= normalisation;
+        left = accL * normalisation; right = accR * normalisation;
+        if (tap != nullptr) *tap = accTap * normalisation;
     }
 
     float crossMipOffset (size_t oscillator, size_t bank, const WarpAmounts& amounts) const
@@ -1971,12 +2133,32 @@ public:
         if (tap != nullptr) *tap = currentTap;
     }
 
-    void synthSample (float& left, float& right)
+    ANYVOC_NOINLINE void evaluateModulationMatrix (size_t voiceIndex,
+                                                   const std::array<float, modulationSourceCount>& sources,
+                                                   std::array<float, modulationDestinations>& mod) noexcept
+    {
+        const size_t count = activeModulationRoutes;
+        for (size_t r = 0; r < count; ++r)
+        {
+            const auto index = modulationRouteOrder[r];
+            const float amount = smooth.routes[index].amount;
+            if (amount == 0.0f) continue;
+            auto& preparedRoute = modulationRoutes[index];
+            const auto& route = target.routes[index];
+            float value = preparedRoute.primary.value (sources[static_cast<size_t> (route.source)], voiceIndex);
+            if (route.auxSource != 0)
+                value *= preparedRoute.auxiliary.value (sources[static_cast<size_t> (route.auxSource)], voiceIndex);
+            mod[static_cast<size_t> (route.destination)] += value * amount;
+        }
+    }
+
+    void synthSample (float& left, float& right, bool captureTelemetry)
     {
         updateFilterTopology();
         updateWarpModes();
         smoothParameters();
-        const auto globalLfo = nextLfos();
+        for (size_t o = 0; o < 3; ++o) oscControlCache[o].refresh (smooth.osc[o]);
+        const auto globalLfo = nextLfos (captureTelemetry);
         left = right = 0.0f;
         for (size_t voiceIndex = 0; voiceIndex < voices.size(); ++voiceIndex)
         {
@@ -2004,7 +2186,7 @@ public:
             const float amplitude = v.amp.next (smooth.amp, ampAttack, ampDecay, envelopeRates[0]);
             const float filterEnvelope = v.filter.next (smooth.filter, filterAttack, filterDecay, envelopeRates[1]);
             if (v.amp.stage == Envelope::idle) { v.active = false; continue; }
-            const auto lfo = voiceLfos (v, globalLfo);
+            const auto lfo = voiceLfos (v, globalLfo, captureTelemetry);
             std::array<float, modulationSourceCount> sources { 0.0f, lfo[0], lfo[1], filterEnvelope, v.velocity,
                 smoothWheel[static_cast<size_t> (v.channel)], smooth.macros[0], smooth.macros[1], smooth.macros[2], smooth.macros[3] };
             for (size_t i = 2; i < lfoCount; ++i) sources[static_cast<size_t> (lfoSourceId (static_cast<int> (i)))] = lfo[i];
@@ -2025,18 +2207,8 @@ public:
             }
             v.macroReadValid = true;
             std::array<float, modulationDestinations> mod {};
-            for (size_t r = 0; r < activeModulationRoutes; ++r)
-            {
-                const auto index = modulationRouteOrder[r];
-                auto& preparedRoute = modulationRoutes[index];
-                const auto& route = target.routes[index];
-                const float amount = smooth.routes[index].amount;
-                if (amount == 0.0f) continue;
-                float value = preparedRoute.primary.value (sources[static_cast<size_t> (route.source)], voiceIndex);
-                if (route.auxSource != 0)
-                    value *= preparedRoute.auxiliary.value (sources[static_cast<size_t> (route.auxSource)], voiceIndex);
-                mod[static_cast<size_t> (route.destination)] += value * amount;
-            }
+            if (activeModulationRoutes != 0)
+                evaluateModulationMatrix (voiceIndex, sources, mod);
             // All sources above read the preceding sample's phase offsets.
             // Publish this sample's sums only after the entire matrix has run.
             for (size_t i = 0; i < lfoCount; ++i)
@@ -2068,31 +2240,35 @@ public:
             // connections. A disconnected muted route must not start grains/RNG.
             std::array<bool, 5> required {};
             for (size_t o = 0; o < 3; ++o) required[o] = smooth.osc[o].level >= 0.00001f;
-            for (int pass = 0; pass < 3; ++pass)
-                for (size_t o = 0; o < 3; ++o)
-                {
-                    if (! required[o] || smooth.osc[o].mode != 0) continue;
-                    for (size_t bank = 0; bank < 2; ++bank)
+            if (anyCrossModConfigured)
+            {
+                for (int pass = 0; pass < 3; ++pass)
+                    for (size_t o = 0; o < 3; ++o)
                     {
-                        if (bank != warpBank[o] && warpFadeRemaining[o] == 0) continue;
-                        for (size_t slot = 0; slot < 2; ++slot)
-                            if (crossModes[o][bank][slot] != 0
-                                && smooth.osc[o].warpAmount[slot] + mod[12 + o * 2 + slot] > 0.0f)
-                            {
-                                const auto source = static_cast<size_t> (crossSources[o][bank][slot]);
-                                required[source] = true;
-                            }
+                        if (! required[o] || smooth.osc[o].mode != 0) continue;
+                        for (size_t bank = 0; bank < 2; ++bank)
+                        {
+                            if (bank != warpBank[o] && warpFadeRemaining[o] == 0) continue;
+                            for (size_t slot = 0; slot < 2; ++slot)
+                                if (crossModes[o][bank][slot] != 0
+                                    && smooth.osc[o].warpAmount[slot] + mod[12 + o * 2 + slot] > 0.0f)
+                                {
+                                    const auto source = static_cast<size_t> (crossSources[o][bank][slot]);
+                                    required[source] = true;
+                                }
+                        }
                     }
-                }
+            }
             std::array<float, 5> nextTaps {};
             std::array<StereoSignal, 5> oscillatorSignals {};
+            const bool needCrossTaps = (anyCrossModConfigured || captureTelemetry);
             for (size_t o = 0; o < 3; ++o)
             {
                 const auto& settings = smooth.osc[o];
                 const float position = juce::jlimit (0.0f, 1.0f, settings.position + mod[o + 2]);
                 const bool audible = required[o];
                 float oscLeft = 0.0f, oscRight = 0.0f;
-                float* tap = required[o] ? &nextTaps[o] : nullptr;
+                float* tap = (required[o] && needCrossTaps) ? &nextTaps[o] : nullptr;
                 if (! required[o]) v.warpTapDc[o] = {};
                 if (settings.mode == 1)
                     sampleOscillator (v, o, audible, oscLeft, oscRight, tap);
@@ -2121,7 +2297,8 @@ public:
             }
             v.subPhase += v.subIncrement;
             if (v.subPhase >= 1.0f) v.subPhase -= 1.0f;
-            const float subRaw = std::sin (twoPi * v.subPhase);
+            const bool needSubWave = (smooth.sub != 0.0f || anyCrossModConfigured || captureTelemetry);
+            const float subRaw = needSubWave ? std::sin (twoPi * v.subPhase) : 0.0f;
             const float sub = subRaw * smooth.sub * 0.70710678f;
             oscillatorSignals[3] = { sub, sub };
             const float noiseLeft = randomBipolar(), noiseRight = randomBipolar();
@@ -2129,8 +2306,9 @@ public:
                                      noiseRight * smooth.noise * 0.35f };
             nextTaps[3] = subRaw;
             nextTaps[4] = (noiseLeft + noiseRight) * 0.5f;
-            for (size_t source = 0; source < 5; ++source)
-                v.crossTaps[source] = finiteClamp (nextTaps[source], -1.0f, 1.0f);
+            if (needCrossTaps)
+                for (size_t source = 0; source < 5; ++source)
+                    v.crossTaps[source] = finiteClamp (nextTaps[source], -1.0f, 1.0f);
             const float gain = amplitude * (0.25f + 0.75f * v.velocity) * juce::jlimit (0.0f, 2.0f, 1.0f + mod[6]) * 0.23f;
             const float balance = juce::jlimit (0.0f, 1.0f, smooth.filterBalance + mod[11]);
             auto filtered = v.filterBanks[filterBank].process (oscillatorSignals, filterTopologies[filterBank], balance);
@@ -2152,7 +2330,10 @@ public:
             left += vl; right += vr;
         }
         if (filterFadeRemaining > 0) --filterFadeRemaining;
-        for (auto& remaining : warpFadeRemaining) if (remaining > 0) --remaining;
+        bool warpFadeFinished = false;
+        for (auto& remaining : warpFadeRemaining)
+            if (remaining > 0 && --remaining == 0) warpFadeFinished = true;
+        if (warpFadeFinished) refreshCrossModActivity();
         if (modeTailRemaining > 0)
         {
             const float fade = static_cast<float> (modeTailRemaining--) / 64.0f;
@@ -2166,7 +2347,7 @@ public:
         if (renderPpq >= 1.0) renderPpq -= std::floor (renderPpq);
     }
 
-    void renderRange (juce::AudioBuffer<float>& output, int start, int length)
+    void renderRange (juce::AudioBuffer<float>& output, int start, int length, int totalOutputSamples)
     {
         while (length > 0)
         {
@@ -2179,7 +2360,7 @@ public:
             auto* delayFeedback = controlScratch.getWritePointer (3);
             for (int i = 0; i < count; ++i)
             {
-                synthSample (left[i], right[i]);
+                synthSample (left[i], right[i], start + i + 1 == totalOutputSamples);
                 masterGain[i] = smooth.master;
                 delayTime[i] = smooth.delayTime;
                 delayMix[i] = smooth.delayMix;
@@ -2310,8 +2491,11 @@ public:
                    <= sizeof (std::array<SharedOnlyModulationCacheLayout, modulationRouteCount>) + 16 * 1024,
                    "Exact per-voice modulation caching must add at most 16 KiB");
     size_t activeModulationRoutes = 0;
+    std::array<bool, lfoCount> lfoReferencedInRoutes {};
     std::array<bool, lfoCount> phaseModulatedLfos {};
     std::array<bool, macroCount> modulatedMacros {};
+    bool anyCrossModConfigured = false;
+    std::array<PersistentOscControl, 3> oscControlCache {};
     unsigned fastControlMask = 0;
     unsigned macroFastControlMask = 0;
     std::array<FilterTopology, 2> filterTopologies;
@@ -2435,10 +2619,15 @@ void SynthEngine::reset() { impl->reset(); }
 void SynthEngine::setSettings (const SynthSettings& settings)
 {
     const int previousVoiceMode = impl->target.voiceMode;
+    const auto previousOsc = impl->target.osc;
     const auto previousShapes = impl->target.lfoShape, previousModes = impl->target.lfoMode;
     const auto previousRoutes = impl->target.routes;
     impl->target = sanitise (settings);
     impl->preserveMacroRoutePermutation (previousRoutes);
+    for (size_t o = 0; o < 3; ++o)
+        if (previousOsc[o].mode != impl->target.osc[o].mode
+            || (previousOsc[o].level == 0.0f && impl->target.osc[o].level > 0.0f))
+            for (auto& voice : impl->voices) voice.controlCounter = 0;
     for (size_t i = 0; i < lfoCount; ++i)
         if ((previousShapes[i] != impl->target.lfoShape[i] || previousModes[i] != impl->target.lfoMode[i])
             && (isChaosLfoShape (previousShapes[i]) || isChaosLfoShape (impl->target.lfoShape[i])))
@@ -2535,15 +2724,16 @@ void SynthEngine::render (juce::AudioBuffer<float>& output, juce::MidiBuffer& mi
     rp.dryLevel = 0.5f - impl->target.reverb * 0.09f;
     rp.freezeMode = 0.0f;
     impl->reverb.setParameters (rp);
+    const int totalSamples = output.getNumSamples();
     int cursor = 0;
     for (const auto metadata : midi)
     {
-        const int position = juce::jlimit (cursor, output.getNumSamples(), metadata.samplePosition);
-        impl->renderRange (output, cursor, position - cursor);
+        const int position = juce::jlimit (cursor, totalSamples, metadata.samplePosition);
+        impl->renderRange (output, cursor, position - cursor, totalSamples);
         impl->midi (metadata.data, metadata.numBytes);
         cursor = position;
     }
-    impl->renderRange (output, cursor, output.getNumSamples() - cursor);
+    impl->renderRange (output, cursor, totalSamples - cursor, totalSamples);
     impl->publishLfoPhases();
     impl->publishMacroSnapshot();
 }
