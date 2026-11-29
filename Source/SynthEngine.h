@@ -23,6 +23,12 @@ struct OscSettings
     int rootNote = 60;
     bool sampleLoop = false, sampleReverse = false;
     float grainSize = 0.08f, grainDensity = 16.0f, grainSpray = 0.1f;
+    // Traditional keeps every released 0.19..0.22 render byte-identical: it is
+    // linear interpolation in wavetable phase and in sample position. High
+    // quality swaps in a four-point Catmull-Rom kernel for the same two reads,
+    // which is where detune, transposition and Warp aliasing actually come
+    // from. Off by default, so old projects and the frozen demos do not move.
+    bool highQuality = false;
     // Wavetable-only slots: Off, Bend+, Bend-, Pulse Width, Sync, Mirror, Fold.
     std::array<int, 2> warpMode {};
     std::array<float, 2> warpAmount {};

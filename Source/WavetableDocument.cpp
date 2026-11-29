@@ -1,4 +1,5 @@
 #include "WavetableDocument.h"
+#include "WavetableFormula.h"
 
 #include <algorithm>
 #include <cmath>
@@ -294,6 +295,121 @@ bool WavetableDocument::generate (int frame, int shape)
     const bool success = impl->commit (std::move (candidate));
     if (success && shape == 4) impl->noiseSeed = seed;
     return success;
+}
+
+bool WavetableDocument::validateFormula (const juce::String& expression, juce::String& error)
+{
+    return FormulaExpression::validate (expression, error);
+}
+
+bool WavetableDocument::generateFromFormula (int frame, const juce::String& expression, juce::String& error)
+{
+    if (! impl->validFrame (frame))
+    {
+        error = "Select a frame first.";
+        return false;
+    }
+
+    if (! FormulaExpression::validate (expression, error))
+        return false;
+
+    juce::AudioBuffer<float> candidate (impl->audio);
+    auto* destination = candidate.getWritePointer (0, frame * n);
+    for (int i = 0; i < n; ++i)
+    {
+        double value = 0.0;
+        if (! FormulaExpression::evaluate (expression, static_cast<double> (i) / n, value, error))
+        {
+            error = "Sample " + juce::String (i) + ": " + error;
+            return false;
+        }
+
+        // The document ceiling is 128 full scale; a formula that lands outside it
+        // would be rejected by commit() with no explanation, so it is named here.
+        if (! std::isfinite (value) || std::abs (value) > 128.0)
+        {
+            error = "Sample " + juce::String (i) + " is " + juce::String (value)
+                    + ", outside the +/-128 range a frame can store.";
+            return false;
+        }
+
+        destination[i] = static_cast<float> (value);
+    }
+
+    return impl->commit (std::move (candidate));
+}
+
+bool WavetableDocument::phaseAlign (int frame)
+{
+    if (! impl->validFrame (frame)) return false;
+    juce::AudioBuffer<float> candidate (impl->audio);
+    auto* destination = candidate.getWritePointer (0, frame * n);
+    const auto* source = impl->audio.getReadPointer (0, frame * n);
+
+    Spectrum frequency {}, result {};
+    for (size_t i = 0; i < frequency.size(); ++i) frequency[i] = { source[i], 0.0f };
+    impl->fft.perform (frequency.data(), result.data(), false);
+
+    // Rotate every harmonic so its starting angle is zero. The rotation is in the
+    // complex plane, so magnitudes survive exactly and only the phase changes.
+    // The target angle is sine phase (-i for the positive bin) rather than cosine
+    // phase, so an aligned table starts at a zero crossing on a rising slope: that
+    // is what stops frame-to-frame crossfades from clicking at the loop point.
+    Spectrum rotated {};
+    rotated[0] = { result[0].real(), 0.0f };
+    rotated[n / 2] = { result[n / 2].real(), 0.0f };
+    for (size_t harmonic = 1; harmonic <= maximumHarmonics; ++harmonic)
+    {
+        const auto value = result[harmonic];
+        const float magnitude = std::abs (value);
+        rotated[harmonic] = { 0.0f, -magnitude };
+        rotated[n - harmonic] = { 0.0f, magnitude };
+    }
+
+    impl->fft.perform (rotated.data(), frequency.data(), true);
+    for (int i = 0; i < n; ++i) destination[i] = frequency[static_cast<size_t> (i)].real();
+    return impl->commit (std::move (candidate));
+}
+
+bool WavetableDocument::spectralFilter (int frame, int keepHarmonics)
+{
+    if (! impl->validFrame (frame) || keepHarmonics < 1 || keepHarmonics > maximumHarmonics) return false;
+    juce::AudioBuffer<float> candidate (impl->audio);
+    auto* destination = candidate.getWritePointer (0, frame * n);
+    const auto* source = impl->audio.getReadPointer (0, frame * n);
+
+    Spectrum frequency {}, result {};
+    for (size_t i = 0; i < frequency.size(); ++i) frequency[i] = { source[i], 0.0f };
+    impl->fft.perform (frequency.data(), result.data(), false);
+
+    for (size_t harmonic = static_cast<size_t> (keepHarmonics) + 1; harmonic <= maximumHarmonics; ++harmonic)
+    {
+        result[harmonic] = {};
+        result[n - harmonic] = {};
+    }
+
+    impl->fft.perform (result.data(), frequency.data(), true);
+    for (int i = 0; i < n; ++i) destination[i] = frequency[static_cast<size_t> (i)].real();
+    return impl->commit (std::move (candidate));
+}
+
+bool WavetableDocument::crossfadeFrames (int first, int second, float mix)
+{
+    if (! impl->validFrame (first) || ! impl->validFrame (second) || first == second) return false;
+    if (! std::isfinite (mix)) return false;
+    const float amount = juce::jlimit (0.0f, 1.0f, mix);
+    if (amount <= 0.0f) return true;  // Nothing to do, and no empty history entry.
+
+    juce::AudioBuffer<float> candidate (impl->audio);
+    auto* destination = candidate.getWritePointer (0, second * n);
+    const auto* source = impl->audio.getReadPointer (0, first * n);
+    for (int i = 0; i < n; ++i)
+    {
+        const double blended = static_cast<double> (destination[i])
+                               + static_cast<double> (amount) * (source[i] - destination[i]);
+        destination[i] = static_cast<float> (blended);
+    }
+    return impl->commit (std::move (candidate));
 }
 
 bool WavetableDocument::duplicateFrame (int frame)

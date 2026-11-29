@@ -125,6 +125,20 @@ FEATURE_POLICIES = {
                     "Source/SynthEngine.cpp", "Tests/EngineTests.cpp",
                     "Tests/ProcessorTests.cpp", "docs/MODULATION_TARGETS_V2.md"),
     },
+    "0.23.0": {
+        "demos": (MOTION_DEMO, CHAOS_DEMO, MACRO_DEMO),
+        "headers": ("Source/ModulationRoute.h", "Source/ModulationView.h",
+                    "Source/WavetableFormula.h", "Source/WavetableFormula.cpp",
+                    "Source/WavetableDocument.h", "Source/WavetableDocument.cpp",
+                    "Source/SynthEngine.h", "Source/EnvelopeModel.h",
+                    "Source/LfoModel.h", "Source/ChaosLfoModel.h",
+                    "Source/LfoCurveDocument.h", "Source/LfoCurveDocument.cpp",
+                    "Source/PluginProcessor.h", "Source/PluginProcessor.cpp",
+                    "Source/PluginEditor.cpp", "Source/SynthEngine.cpp",
+                    "Tests/EngineTests.cpp", "Tests/ProcessorTests.cpp",
+                    "Tests/WavetableTests.cpp",
+                    "docs/MODULATION_TARGETS_V2.md", "docs/AUDIO_QUALITY.md"),
+    },
 }
 CHUNK_SIZE = 1024 * 1024
 

@@ -1,0 +1,164 @@
+{
+  "report_version": 1,
+  "generated_by": "AnyvocEngineTests --aliasing-report",
+  "anyvoc_version": "0.23.0",
+  "method": "Hann-windowed 16384-point FFT of the steady part of one note at 48 kHz; energy outside a five-bin notch around every partial up to 20 kHz, relative to the total energy from 20 Hz to 20 kHz; single-tone cases also get a least-squares sine fit whose residual is reported in the fit_* fields",
+  "scope": "Quantifies interpolation and warped-read aliasing only; it is not a listening test and it says nothing about filter drive or the FX section",
+  "note_hz": "Wavetable cases use MIDI note 60 = 261.6255653 Hz; sample cases use the recorded content multiplied by the transposition ratio, confirmed by a zero-crossing count",
+  "reading": "A negative improvement means high quality measured slightly worse. That happens where the number is dominated by something other than the read kernel: for the wavetable cases the mip level already band-limits the table, for Sync and Fold the nonlinear warp generates its own harmonics, and for the multi-partial sample cases the source's own partials fold past the new Nyquist. The single-tone sample cases are the ones where the kernel is the only error source, and there the gain is large.",
+  "cases": [
+    {
+      "case": "wavetable saw C5",
+      "family": "wavetable-saw",
+      "note": 72,
+      "fundamental_hz": 523.25113060000001,
+      "traditional_aliasing_db": -53.76245286840345,
+      "high_quality_aliasing_db": -53.763277700785828,
+      "improvement_db": 0.000824832382378,
+      "single_tone_fixture": false
+    },
+    {
+      "case": "wavetable saw C6",
+      "family": "wavetable-saw",
+      "note": 84,
+      "fundamental_hz": 1046.502261200000021,
+      "traditional_aliasing_db": -55.552235390329898,
+      "high_quality_aliasing_db": -55.552327626662077,
+      "improvement_db": 0.000092236332179,
+      "single_tone_fixture": false
+    },
+    {
+      "case": "wavetable saw C7",
+      "family": "wavetable-saw",
+      "note": 96,
+      "fundamental_hz": 2093.004522400000042,
+      "traditional_aliasing_db": -53.560300405041517,
+      "high_quality_aliasing_db": -53.56031563913249,
+      "improvement_db": 0.000015234090974,
+      "single_tone_fixture": false
+    },
+    {
+      "case": "sync 0.5 C6",
+      "family": "sync",
+      "note": 84,
+      "fundamental_hz": 1046.502261200000021,
+      "traditional_aliasing_db": -35.487306103826086,
+      "high_quality_aliasing_db": -35.487279963682703,
+      "improvement_db": -0.000026140143383,
+      "single_tone_fixture": false
+    },
+    {
+      "case": "fold 0.5 C6",
+      "family": "fold",
+      "note": 84,
+      "fundamental_hz": 1046.502261200000021,
+      "traditional_aliasing_db": -34.184468380437671,
+      "high_quality_aliasing_db": -34.184472865359261,
+      "improvement_db": 4.484921589664737e-6,
+      "single_tone_fixture": false
+    },
+    {
+      "case": "sync 0.9 C6",
+      "family": "sync",
+      "note": 84,
+      "fundamental_hz": 1046.502261200000021,
+      "traditional_aliasing_db": -26.466378858937244,
+      "high_quality_aliasing_db": -26.466382663085479,
+      "improvement_db": 3.804148235531102e-6,
+      "single_tone_fixture": false
+    },
+    {
+      "case": "fold 0.9 C6",
+      "family": "fold",
+      "note": 84,
+      "fundamental_hz": 1046.502261200000021,
+      "traditional_aliasing_db": -28.299344347125547,
+      "high_quality_aliasing_db": -28.299274869253349,
+      "improvement_db": -0.000069477872199,
+      "single_tone_fixture": false
+    },
+    {
+      "case": "sample 24 kHz at x1.498 (220 Hz tone)",
+      "family": "sample-transposed",
+      "note": 67,
+      "fundamental_hz": 329.625999999999976,
+      "traditional_aliasing_db": -52.170874837429565,
+      "high_quality_aliasing_db": -52.178237864435495,
+      "improvement_db": 0.00736302700593,
+      "single_tone_fixture": true,
+      "measured_hz": 329.627559013468726,
+      "traditional_fit_db": -58.005777134581756,
+      "high_quality_fit_db": -58.034588447341555,
+      "fit_improvement_db": 0.0288113127598
+    },
+    {
+      "case": "sample 24 kHz at x1.498 (6 kHz tone)",
+      "family": "sample-transposed",
+      "note": 67,
+      "fundamental_hz": 8989.799999999999272,
+      "traditional_aliasing_db": -26.388500504002323,
+      "high_quality_aliasing_db": -42.840286090330352,
+      "improvement_db": 16.451785586328029,
+      "single_tone_fixture": true,
+      "expected_minimum_gain_db": 12.0,
+      "measured_hz": 8989.826751607653932,
+      "traditional_fit_db": -24.060010889396271,
+      "high_quality_fit_db": -28.664411043454248,
+      "fit_improvement_db": 4.604400154057977
+    },
+    {
+      "case": "sample 24 kHz at x1.498 (10 partials)",
+      "family": "sample-transposed",
+      "note": 67,
+      "fundamental_hz": 329.625999999999976,
+      "traditional_aliasing_db": -17.023533510557414,
+      "high_quality_aliasing_db": -17.013073151584873,
+      "improvement_db": -0.010460358972541,
+      "single_tone_fixture": false
+    },
+    {
+      "case": "sample 24 kHz at x2.119 (10 partials)",
+      "family": "sample-transposed",
+      "note": 73,
+      "fundamental_hz": 466.158000000000015,
+      "traditional_aliasing_db": -18.775126572669247,
+      "high_quality_aliasing_db": -18.770260257951918,
+      "improvement_db": -0.004866314717329,
+      "single_tone_fixture": false
+    },
+    {
+      "case": "sample 24 kHz at x2.670 (10 partials)",
+      "family": "sample-transposed",
+      "note": 77,
+      "fundamental_hz": 587.33400000000006,
+      "traditional_aliasing_db": -19.648980964980684,
+      "high_quality_aliasing_db": -19.638932223660824,
+      "improvement_db": -0.01004874131986,
+      "single_tone_fixture": false
+    },
+    {
+      "case": "sample 24 kHz at x1.498 (50 partials)",
+      "family": "sample-transposed",
+      "note": 67,
+      "fundamental_hz": 329.625999999999976,
+      "traditional_aliasing_db": -16.858909209872412,
+      "high_quality_aliasing_db": -16.832591676583984,
+      "improvement_db": -0.026317533288427,
+      "single_tone_fixture": false
+    },
+    {
+      "case": "sample 24 kHz at x2.119 (50 partials)",
+      "family": "sample-transposed",
+      "note": 73,
+      "fundamental_hz": 466.158000000000015,
+      "traditional_aliasing_db": -18.551956254965468,
+      "high_quality_aliasing_db": -18.557713999327984,
+      "improvement_db": 0.005757744362516,
+      "single_tone_fixture": false
+    }
+  ],
+  "worst_improvement_db": -0.026317533288427,
+  "best_improvement_db": 16.451785586328029,
+  "worst_single_tone_improvement_db": 0.00736302700593,
+  "worst_gated_improvement_db": 16.451785586328029
+}

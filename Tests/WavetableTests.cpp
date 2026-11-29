@@ -1,4 +1,5 @@
 #include "WavetableDocument.h"
+#include "WavetableFormula.h"
 
 #include <algorithm>
 #include <cmath>
@@ -511,6 +512,183 @@ void testSpectralMorphAndLegacyPath()
     require (! spectral.morph (0, 2, 1) && ! spectral.canUndo(), "An overflowing spectral morph was clipped or partially committed");
     expectAudio (spectral.data(), dispersed, 0);
 }
+// The formula generator is a user-facing parser, so the interesting cases are
+// the ones a person will actually type: a plain sine, a phase-shifted partial,
+// and every kind of mistake that must be rejected without touching the frame.
+void testFormulaGenerationAndValidation()
+{
+    juce::String error;
+
+    // Syntax: reject with a message, never with a crash or a silent success.
+    const std::vector<juce::String> rejected {
+        "",
+        "   ",
+        "sin(",
+        "sin(t",
+        "sin(t))",
+        "1 +",
+        "* 2",
+        "2 +* 3",
+        "(1 + 2",
+        "t $ 2",
+        "unknownname(t)",
+        "sin()",
+        "min(1)",
+        "clamp(1, 2)",
+        "pow(2)",
+        "1 / 0",
+        "1 % 0",
+        juce::String::repeatedString ("(", 40) + "t" + juce::String::repeatedString (")", 40),
+        juce::String::repeatedString ("t+", 300) + "t",
+    };
+    for (const auto& expression : rejected)
+        require (! anyvoc::FormulaExpression::validate (expression, error),
+                 "A malformed formula was accepted: " + expression.toStdString());
+    require (error.isNotEmpty(), "A rejected formula left no message for the user");
+
+    require (! anyvoc::FormulaExpression::validate ("exp(700) * exp(700)", error),
+             "An overflowing formula was accepted");
+    require (! anyvoc::FormulaExpression::validate ("pow(10, 400)", error),
+             "An overflowing power was accepted");
+
+    // Accepted grammar: constants, precedence, right-associative power, the
+    // unary sign, scientific notation and the two- and three-argument forms.
+    struct Accepted { juce::String text; double at, expected; };
+    const std::vector<Accepted> accepted {
+        { "t", 0.25, 0.25 },
+        { "2 * t + 1", 0.25, 1.5 },
+        { "2 + 3 * 4", 0.0, 14.0 },
+        { "(2 + 3) * 4", 0.0, 20.0 },
+        { "2 ^ 3 ^ 2", 0.0, 512.0 },
+        // Unary minus binds looser than ^, matching ordinary mathematical
+        // notation: -2 ^ 2 is -(2 ^ 2).
+        { "-2 ^ 2", 0.0, -4.0 },
+        { "pi", 0.0, juce::MathConstants<double>::pi },
+        { "tau", 0.0, juce::MathConstants<double>::twoPi },
+        { "e", 0.0, juce::MathConstants<double>::euler },
+        { "1e-3", 0.0, 0.001 },
+        { "1.5E2", 0.0, 150.0 },
+        { "min(3, 5)", 0.0, 3.0 },
+        { "max(3, 5)", 0.0, 5.0 },
+        { "clamp(9, 1, 4)", 0.0, 4.0 },
+        { "abs(-7)", 0.0, 7.0 },
+        { "floor(-1.5)", 0.0, -2.0 },
+        { "sign(-3) + fract(2.25)", 0.0, -0.75 },
+        { "sin(2*pi*t)", 0.25, 1.0 },
+        { "sin ( tau * t )", 0.25, 1.0 },
+    };
+    for (const auto& item : accepted)
+    {
+        require (anyvoc::FormulaExpression::validate (item.text, error),
+                 "A valid formula was rejected: " + item.text.toStdString() + " (" + error.toStdString() + ")");
+        double value = 0.0;
+        require (anyvoc::FormulaExpression::evaluate (item.text, item.at, value, error)
+                     && std::abs (value - item.expected) < 1.0e-9,
+                 "A formula evaluated to the wrong value: " + item.text.toStdString());
+    }
+
+    // Rendering: a sine formula must reproduce the built-in sine frame, and
+    // undo must restore the previous content byte for byte.
+    WavetableDocument document;
+    require (document.load (sineFrames (2)), "The formula test document did not load");
+    require (document.generate (0, 0), "The built-in sine frame was not generated");
+
+    juce::AudioBuffer<float> before (document.data());
+    require (document.generateFromFormula (0, "sin(2*pi*t)", error),
+             "A sine formula was rejected: " + error.toStdString());
+    expectAudio (document.data(), before, 1.0e-6);
+    // Undo restores the previous committed state, which is this formula render
+    // rather than the built-in sine; the two differ only inside that tolerance.
+    juce::AudioBuffer<float> afterFormula (document.data());
+
+    require (document.generateFromFormula (0, "0.5", error), "A constant formula was rejected");
+    for (int sample = 0; sample < length; ++sample)
+        require (std::abs (document.frameData (0)[sample] - 0.5f) < 1.0e-6f,
+                 "A constant formula did not fill the frame");
+    require (document.canUndo(), "A formula render did not enter the table history");
+    require (document.undo(), "A formula render could not be undone");
+    expectAudio (document.data(), afterFormula, 0.0);
+
+    // A frame outside the document ceiling is rejected and reported with the
+    // offending sample, and the frame keeps its previous content.
+    require (! document.generateFromFormula (0, "200", error), "An out-of-range formula was committed");
+    require (error.contains ("outside"), "An out-of-range formula did not explain itself");
+    expectAudio (document.data(), afterFormula, 0.0);
+
+    require (! document.generateFromFormula (5, "sin(t)", error), "A formula was accepted for a missing frame");
+    require (! document.generate (0, 9), "An unknown built-in shape was accepted");
+}
+
+// Phase alignment, spectral filtering and crossfade are the three frame tools
+// this stage adds. Each is checked against a direct projection so the test does
+// not merely re-assert the implementation.
+void testSpectralFrameTools()
+{
+    WavetableDocument document;
+    juce::AudioBuffer<float> source (1, length * 2);
+    auto* first = source.getWritePointer (0, 0);
+    auto* second = source.getWritePointer (0, length);
+
+    for (int sample = 0; sample < length; ++sample)
+    {
+        const double phase = juce::MathConstants<double>::twoPi * sample / length;
+        first[sample] = static_cast<float> (0.5 * std::sin (phase + 0.3)
+                                            + 0.25 * std::sin (2.0 * phase - 0.9)
+                                            + 0.125 * std::sin (3.0 * phase + 1.7));
+        second[sample] = static_cast<float> (0.4 * std::sin (phase));
+    }
+    require (document.load (source), "The frame-tool test document did not load");
+
+    // phaseAlign: magnitudes survive, harmonic 1 starts at sine phase.
+    require (document.phaseAlign (0), "Phase alignment was rejected");
+    const auto* aligned = document.frameData (0);
+    const auto h1 = partial (aligned, 1);
+    require (std::abs (h1.cosine) < 1.0e-3, "Phase alignment left a cosine component in harmonic 1");
+    require (std::abs (h1.sine - 0.5) < 1.0e-3, "Phase alignment changed harmonic 1's amplitude");
+    const auto h2 = partial (aligned, 2);
+    require (std::abs (std::sqrt (h2.sine * h2.sine + h2.cosine * h2.cosine) - 0.25) < 1.0e-3,
+             "Phase alignment changed harmonic 2's amplitude");
+    const auto h4 = partial (aligned, 4);
+    require (std::abs (std::sqrt (h4.sine * h4.sine + h4.cosine * h4.cosine)) < 1.0e-3,
+             "Phase alignment invented a partial that was not there");
+    require (document.undo(), "Phase alignment could not be undone");
+
+    // spectralFilter: keep one harmonic, nothing above it may survive.
+    require (document.spectralFilter (0, 1), "Spectral filtering was rejected");
+    const auto* filtered = document.frameData (0);
+    const auto kept = partial (filtered, 1);
+    require (std::abs (std::sqrt (kept.sine * kept.sine + kept.cosine * kept.cosine) - 0.5) < 1.0e-3,
+             "Spectral filtering changed the harmonic it was told to keep");
+    const auto dropped = partial (filtered, 2);
+    require (std::sqrt (dropped.sine * dropped.sine + dropped.cosine * dropped.cosine) < 1.0e-3,
+             "Spectral filtering left a harmonic above the cutoff");
+    require (! document.spectralFilter (0, 0) && ! document.spectralFilter (0, 1024),
+             "Spectral filtering accepted an out-of-range cutoff");
+    require (document.undo(), "Spectral filtering could not be undone");
+
+    // crossfadeFrames: a zero mix is a true no-op, a full mix copies the
+    // source, and undo restores the destination frame exactly.
+    juce::AudioBuffer<float> beforeFade (document.data());
+    require (document.crossfadeFrames (0, 1, 0.0f), "A zero crossfade was rejected");
+    expectAudio (document.data(), beforeFade, 0.0);
+
+    require (document.crossfadeFrames (0, 1, 1.0f), "A full crossfade was rejected");
+    const auto* blended = document.frameData (1);
+    const auto* original = document.frameData (0);
+    for (int sample = 0; sample < length; ++sample)
+        require (std::abs (blended[sample] - original[sample]) < 1.0e-6f,
+                 "A full crossfade did not copy the source frame");
+    require (document.undo(), "A full crossfade could not be undone");
+    const auto* restored = document.frameData (1);
+    for (int sample = 0; sample < length; ++sample)
+        require (std::abs (restored[sample] - second[sample]) < 1.0e-6f,
+                 "Undo after a crossfade did not restore the destination frame");
+
+    require (! document.crossfadeFrames (0, 0, 0.5f), "A frame was crossfaded with itself");
+    require (! document.crossfadeFrames (0, 9, 0.5f), "A missing frame was crossfaded");
+    require (! document.crossfadeFrames (0, 1, std::numeric_limits<float>::quiet_NaN()),
+             "A non-finite crossfade was accepted");
+}
 }
 
 int main()
@@ -526,7 +704,9 @@ int main()
         { "Full-spectrum amplitude/phase batches and untouched-bin preservation", testFullSpectrumBatchAndPreservation },
         { "Spectral batch validation, no-ops, bounded peaks and grouped history", testSpectralBatchAtomicityAndNoOps },
         { "Silent phase policy and large signed phase wrapping", testSilentPhaseAndWrappedPhase },
-        { "Spectral shortest-arc morph and unchanged legacy waveform path", testSpectralMorphAndLegacyPath }
+        { "Spectral shortest-arc morph and unchanged legacy waveform path", testSpectralMorphAndLegacyPath },
+        { "Formula generation, grammar rejection and undo", testFormulaGenerationAndValidation },
+        { "Phase alignment, spectral filtering and crossfade frame tools", testSpectralFrameTools }
     };
     int failures = 0;
     for (const auto& test : tests)

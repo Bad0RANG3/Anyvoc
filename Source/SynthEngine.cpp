@@ -78,6 +78,44 @@ float readTable (const Wavetable& table, float phase, float position, int mip)
     return va + frameBlend * (vb - va);
 }
 
+// Catmull-Rom through y1..y2 with t in [0,1). The four-point kernel is the
+// cheapest interpolator that removes the linear-interpolator's first-order
+// imaging without changing the storage format or the phase step.
+float cubicBlend (float y0, float y1, float y2, float y3, float t)
+{
+    const float a = 0.5f * (3.0f * (y1 - y2) + y3 - y0);
+    const float b = 0.5f * (2.0f * y0 - 5.0f * y1 + 4.0f * y2 - y3);
+    const float c = 0.5f * (y2 - y0);
+    return ((a * t + b) * t + c) * t + y1;
+}
+
+// A mip level stores frameLength samples plus one duplicate of sample zero, so
+// the last tap wraps into the periodic cycle rather than clamping.
+float periodicCubic (const float* cycle, int length, int index, float fraction)
+{
+    const int i0 = index == 0 ? length - 1 : index - 1;
+    const int i2 = index + 1;
+    const int i3 = index + 2 > length ? index + 2 - length : index + 2;
+    return cubicBlend (cycle[i0], cycle[index], cycle[i2], cycle[i3], fraction);
+}
+
+float readTableHigh (const Wavetable& table, float phase, float position, int mip)
+{
+    const float frame = juce::jlimit (0.0f, 1.0f, position) * static_cast<float> (table.frameCount - 1);
+    const int frameA = static_cast<int> (frame);
+    const int frameB = juce::jmin (table.frameCount - 1, frameA + 1);
+    const float frameBlend = frame - static_cast<float> (frameA);
+    const float sample = phase * static_cast<float> (table.frameLength);
+    const int index = juce::jlimit (0, table.frameLength - 1, static_cast<int> (sample));
+    const float fraction = sample - static_cast<float> (index);
+    const auto stride = static_cast<size_t> (table.frameLength + 1);
+    const auto* a = table.samples.data() + (static_cast<size_t> (frameA * table.levels + mip) * stride);
+    const auto* b = table.samples.data() + (static_cast<size_t> (frameB * table.levels + mip) * stride);
+    const float va = periodicCubic (a, table.frameLength, index, fraction);
+    const float vb = periodicCubic (b, table.frameLength, index, fraction);
+    return va + frameBlend * (vb - va);
+}
+
 using WarpModes = std::array<int, 2>;
 using WarpAmounts = std::array<float, 2>;
 
@@ -143,7 +181,7 @@ float foldSample (float sample, float amount)
 }
 
 float readWarpedTable (const Wavetable& table, float phase, float position, float mip,
-                       const WarpModes& modes, const WarpAmounts& amounts)
+                       const WarpModes& modes, const WarpAmounts& amounts, bool highQuality = false)
 {
     // Audible operator order is slot 1, then slot 2: W2(W1(f))(p).
     // Phase maps therefore compose as f(g1(g2(p))). Pointwise folds commute
@@ -153,9 +191,10 @@ float readWarpedTable (const Wavetable& table, float phase, float position, floa
     mip = juce::jlimit (0.0f, static_cast<float> (table.levels - 1), mip);
     const int lower = static_cast<int> (mip);
     const float fraction = mip - static_cast<float> (lower);
-    float sample = readTable (table, phase, position, lower);
+    auto read = highQuality ? readTableHigh : readTable;
+    float sample = read (table, phase, position, lower);
     if (fraction > 0.0f)
-        sample += fraction * (readTable (table, phase, position, juce::jmin (table.levels - 1, lower + 1)) - sample);
+        sample += fraction * (read (table, phase, position, juce::jmin (table.levels - 1, lower + 1)) - sample);
     for (size_t slot = 0; slot < 2; ++slot)
         if (modes[slot] == 6) sample = foldSample (sample, amounts[slot]);
     return sample;
@@ -164,7 +203,7 @@ float readWarpedTable (const Wavetable& table, float phase, float position, floa
 float readCrossWarpedTable (const Wavetable& table, float phase, float position, float mip,
                            const WarpModes& modes, const WarpModes& crossModes,
                            const WarpModes& crossSources, const WarpAmounts& amounts,
-                           const std::array<float, 5>& taps)
+                           const std::array<float, 5>& taps, bool highQuality = false)
 {
     for (int slot = 1; slot >= 0; --slot)
     {
@@ -177,9 +216,10 @@ float readCrossWarpedTable (const Wavetable& table, float phase, float position,
     mip = juce::jlimit (0.0f, static_cast<float> (table.levels - 1), mip);
     const int lower = static_cast<int> (mip);
     const float fraction = mip - static_cast<float> (lower);
-    float sample = readTable (table, phase, position, lower);
+    auto read = highQuality ? readTableHigh : readTable;
+    float sample = read (table, phase, position, lower);
     if (fraction > 0.0f)
-        sample += fraction * (readTable (table, phase, position, juce::jmin (table.levels - 1, lower + 1)) - sample);
+        sample += fraction * (read (table, phase, position, juce::jmin (table.levels - 1, lower + 1)) - sample);
     for (size_t slot = 0; slot < 2; ++slot)
     {
         const float source = taps[static_cast<size_t> (crossSources[slot])];
@@ -250,15 +290,41 @@ void readAudio (const SampleData& sample, double position, float& left, float& r
     right = r[a] + blend * (r[b] - r[a]);
 }
 
+// High-quality playback reads the same sample data through a Catmull-Rom
+// kernel. Taps are clamped at the buffer ends rather than wrapped, because an
+// imported sample is not a periodic cycle; a zero-order edge is what a
+// resampler's transient should see. The one-sample guard below keeps the read
+// inside the buffer for the shortest legal sample.
+void readAudioHigh (const SampleData& sample, double position, float& left, float& right)
+{
+    const int length = sample.audio.getNumSamples();
+    if (position < 0.0 || position > static_cast<double> (length - 1))
+    {
+        left = right = 0.0f;
+        return;
+    }
+    const int index = static_cast<int> (position);
+    const float fraction = static_cast<float> (position - static_cast<double> (index));
+    const int i0 = juce::jmax (0, index - 1);
+    const int i1 = index;
+    const int i2 = juce::jmin (length - 1, index + 1);
+    const int i3 = juce::jmin (length - 1, index + 2);
+    const auto* l = sample.audio.getReadPointer (0);
+    const auto* r = sample.audio.getReadPointer (sample.audio.getNumChannels() > 1 ? 1 : 0);
+    left = cubicBlend (l[i0], l[i1], l[i2], l[i3], fraction);
+    right = cubicBlend (r[i0], r[i1], r[i2], r[i3], fraction);
+}
+
 double loopFadeLength (const SampleData& sample, double lower, double upper)
 {
     return juce::jmin (sample.sampleRate * 0.005, (upper - lower) * 0.25);
 }
 
 void readPlayback (const SampleData& sample, double position, double lower, double upper,
-                   bool loop, bool reverse, float& left, float& right)
+                   bool loop, bool reverse, float& left, float& right, bool highQuality = false)
 {
-    readAudio (sample, position, left, right);
+    auto read = highQuality ? readAudioHigh : readAudio;
+    read (sample, position, left, right);
     if (position < lower || position > upper) { left = right = 0.0f; return; }
     const double width = juce::jmax (1.0, loopFadeLength (sample, lower, upper));
     const double distance = reverse ? position - lower : upper - position;
@@ -266,7 +332,7 @@ void readPlayback (const SampleData& sample, double position, double lower, doub
     {
         float nextL = 0.0f, nextR = 0.0f;
         const double nextPosition = reverse ? upper - (width - distance) : lower + (width - distance);
-        readAudio (sample, nextPosition, nextL, nextR);
+        read (sample, nextPosition, nextL, nextR);
         const float blend = static_cast<float> (1.0 - distance / width);
         left += blend * (nextL - left);
         right += blend * (nextR - right);
@@ -1454,6 +1520,7 @@ public:
             a.unison = b.unison;
             a.mode = b.mode; a.rootNote = b.rootNote;
             a.sampleLoop = b.sampleLoop; a.sampleReverse = b.sampleReverse;
+            a.highQuality = b.highQuality;
             approach (a.grainSize, b.grainSize); approach (a.grainDensity, b.grainDensity);
             approach (a.grainSpray, b.grainSpray);
             for (size_t slot = 0; slot < 2; ++slot) approach (a.warpAmount[slot], b.warpAmount[slot]);
@@ -1941,7 +2008,7 @@ public:
             float l = 0.0f, r = 0.0f;
             if (audible)
                 readPlayback (*source, state.position[index], state.lower, state.upper,
-                              settings.sampleLoop, settings.sampleReverse, l, r);
+                              settings.sampleLoop, settings.sampleReverse, l, r, settings.highQuality);
             const float attack = juce::jmin (1.0f, static_cast<float> (state.age[index]) / 64.0f);
             if (state.age[index] < 64) ++state.age[index];
             left += l * voice.gainLeft[oscillator][index] * attack;
@@ -2020,11 +2087,26 @@ public:
             {
                 const int a = static_cast<int> (pos);
                 const float blend = static_cast<float> (pos - a);
-                l = srcL[a] + blend * (srcL[a + 1] - srcL[a]);
-                r = srcR[a] + blend * (srcR[a + 1] - srcR[a]);
+                if (settings.highQuality)
+                {
+                    // Interior grains are the transposed ones, so this is where
+                    // granular pitch shifting aliases hardest. The kernels clamp
+                    // rather than wrap: a grain window reads an isolated slice of
+                    // an imported sample, and wrapping would pull in the far end
+                    // of the buffer as an audible click.
+                    const int c0 = juce::jmax (0, a - 1), c2 = juce::jmin (maxSampleIdx, a + 1);
+                    const int c3 = juce::jmin (maxSampleIdx, a + 2);
+                    l = cubicBlend (srcL[c0], srcL[a], srcL[c2], srcL[c3], blend);
+                    r = cubicBlend (srcR[c0], srcR[a], srcR[c2], srcR[c3], blend);
+                }
+                else
+                {
+                    l = srcL[a] + blend * (srcL[a + 1] - srcL[a]);
+                    r = srcR[a] + blend * (srcR[a + 1] - srcR[a]);
+                }
             }
             else
-                readPlayback (*source, pos, 0.0, last, loop, reverse, l, r);
+                readPlayback (*source, pos, 0.0, last, loop, reverse, l, r, settings.highQuality);
             const double wCos = grain.windowCos;
             const float window = static_cast<float> (0.5 - 0.5 * (wCos < -1.0 ? -1.0 : (wCos > 1.0 ? 1.0 : wCos)));
             accL += l * window * grain.leftGain;
@@ -2089,6 +2171,7 @@ public:
         {
             voice.warpMip[oscillator][bank].value = voice.warpMip[oscillator][bank].target = 0.0f;
             // Keep the original no-warp loop, including its sum and RNG-independent order.
+            auto read = settings.highQuality ? readTableHigh : readTable;
             for (int unison = 0; unison < settings.unison; ++unison)
             {
                 const auto index = static_cast<size_t> (unison);
@@ -2096,7 +2179,7 @@ public:
                 if (phase >= 1.0f) phase -= 1.0f;
                 voice.phase[oscillator][index] = phase;
                 if (! audible) continue;
-                const float sample = readTable (table, phase, position, voice.mip[oscillator][index]);
+                const float sample = read (table, phase, position, voice.mip[oscillator][index]);
                 left += sample * voice.gainLeft[oscillator][index];
                 right += sample * voice.gainRight[oscillator][index];
                 if (tap != nullptr) *tap += sample / static_cast<float> (settings.unison);
@@ -2119,7 +2202,7 @@ public:
         {
             if (! crossActive)
                 return { readWarpedTable (table, phase, position, static_cast<float> (baseMip) + offset,
-                                         warpModes[oscillator][bankIndex], amounts), raw };
+                                         warpModes[oscillator][bankIndex], amounts, settings.highQuality), raw };
             const auto& modes = crossModes[oscillator][bankIndex];
             const auto& sources = crossSources[oscillator][bankIndex];
             float fmSum = 0.0f, fmDepth = 0.0f;
@@ -2139,27 +2222,28 @@ public:
                 phase = wrapPhase (phase + phaseOffset);
             }
             const float sample = readCrossWarpedTable (table, phase, position, static_cast<float> (baseMip) + offset,
-                warpModes[oscillator][bankIndex], modes, sources, amounts, voice.crossTaps);
+                warpModes[oscillator][bankIndex], modes, sources, amounts, voice.crossTaps, settings.highQuality);
             const bool classicActive = hasWarp (warpModes[oscillator][bankIndex], amounts);
             // Correct only DC introduced by classic operations. Using a plain
             // dry reference here would reintroduce the carrier into silent AM/RM.
             const float crossReference = classicActive
                 ? readCrossWarpedTable (table, phase, position, static_cast<float> (baseMip) + offset,
-                                       {}, modes, sources, amounts, voice.crossTaps) : sample;
+                                       {}, modes, sources, amounts, voice.crossTaps, settings.highQuality) : sample;
             // FM remembers an integrated phase offset. Over the final 1% depth,
             // fade it back to the dry phase so returning to zero never snaps phase.
             const float fmWet = juce::jmin (1.0f, fmDepth * 100.0f);
             if (fmDepth > 0.0f && fmWet < 1.0f)
             {
                 const float dry = readCrossWarpedTable (table, dryPhase, position, static_cast<float> (baseMip) + offset,
-                    warpModes[oscillator][bankIndex], modes, sources, amounts, voice.crossTaps);
+                    warpModes[oscillator][bankIndex], modes, sources, amounts, voice.crossTaps, settings.highQuality);
                 const float dryReference = classicActive
                     ? readCrossWarpedTable (table, dryPhase, position, static_cast<float> (baseMip) + offset,
-                                           {}, modes, sources, amounts, voice.crossTaps) : dry;
+                                           {}, modes, sources, amounts, voice.crossTaps, settings.highQuality) : dry;
                 return { dry + fmWet * (sample - dry), dryReference + fmWet * (crossReference - dryReference) };
             }
             return { sample, crossReference };
         };
+        auto readBase = settings.highQuality ? readTableHigh : readTable;
         for (int unison = 0; unison < settings.unison; ++unison)
         {
             const auto index = static_cast<size_t> (unison);
@@ -2168,7 +2252,7 @@ public:
             voice.phase[oscillator][index] = phase;
             if (! audible) continue;
             const int baseMip = voice.mip[oscillator][index];
-            const float raw = readTable (table, phase, position, baseMip);
+            const float raw = readBase (table, phase, position, baseMip);
             const auto value = currentActive
                 ? readBank (bank, index, phase, baseMip, currentOffset, currentCross, raw)
                 : std::pair<float, float> { raw, raw };
