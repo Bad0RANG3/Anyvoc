@@ -12,6 +12,10 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+DEFAULT_CASES = ['baseline', 'unison', 'matrix', 'chaos', 'chaos-rossler', 'granular']
+KNOWN_CASES = DEFAULT_CASES + ['matrix-extended', 'matrix-fx']
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path, required=True)
@@ -21,11 +25,19 @@ def main():
     parser.add_argument('--seconds', type=int, default=60)
     parser.add_argument('--warmup', type=int, default=3)
     parser.add_argument('--rounds', type=int, default=3)
+    parser.add_argument('--cases', default=','.join(DEFAULT_CASES),
+                        help='comma-separated case names; default is the historical six-case matrix')
     args = parser.parse_args()
     if not 1 <= args.seconds <= 3600 or not 0 <= args.warmup <= 60 or not 1 <= args.rounds <= 20:
         parser.error('seconds must be 1..3600, warmup 0..60, rounds 1..20')
     if not 8000 <= args.sample_rate <= 192000 or not 16 <= args.buffer_size <= 8192:
         parser.error('use an explicit supported sample rate and buffer size from --list')
+    cases = [name.strip() for name in args.cases.split(',') if name.strip()]
+    if not cases or len(set(cases)) != len(cases):
+        parser.error('--cases needs distinct, non-empty case names')
+    unknown = sorted(set(cases) - set(KNOWN_CASES))
+    if unknown:
+        parser.error('unknown case names: ' + ', '.join(unknown))
     args.exe = args.exe.resolve(strict=True)
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -37,7 +49,6 @@ def main():
     source_paths = [Path('Tests/RealtimeProbe.cpp'), Path('CMakeLists.txt')]
     source_paths.extend(sorted(p.relative_to(repo) for p in (repo / 'Source').glob('*.cpp')))
     source_paths.extend(sorted(p.relative_to(repo) for p in (repo / 'Source').glob('*.h')))
-    cases = ['baseline', 'unison', 'matrix', 'chaos', 'chaos-rossler', 'granular']
     manifest = {
         'started_utc': datetime.now(timezone.utc).isoformat(),
         'source_base_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip(),

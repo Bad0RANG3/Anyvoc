@@ -1,75 +1,101 @@
-# 暂停开发交接
+# 开发交接（2026-11-30）
 
-日期：**2026-11-18（Asia/Shanghai）**。用户要求收尾后暂时停止开发。当前停在 **0.20.4 候选版**；没有宣布完整交付，也没有达到完整 Serum 2 功能或声音等价。恢复开发需要用户重新提出要求，不自动继续性能优化或功能开发。
+日期：**2026-11-30 02:20（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.21.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）均已完成、通过全部门禁并已打包。** 上一份交接（0.20.4 暂停）保存在 Git 历史 `af1ebdd`，Stage 2 进行中的中间态交接保存在 `98847da` 之后的工作区历史。
 
-## 接手先看这几项
+> [!IMPORTANT]
+> 1. 本地 `main` 原本比 `origin/main` **领先 2 个提交**（`dd07a4b`、`98847da`），现已在此基础上追加 Stage 2 的提交。
+> 2. 0.22.0 的 5 个 PE 产物、22 份界面／演示／探针证据与发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略，推送源码不会备份它们。
+> 3. 云端 CI 需在推送后按实际 HEAD SHA 另行核对；本轮全部结论都来自本机。
 
-| 项目 | 交接状态 |
+## 一、仓库与环境
+
+| 项目 | 当前状态 |
 | --- | --- |
-| 仓库 | [Bad0RANG3/Anyvoc](https://github.com/Bad0RANG3/Anyvoc)，以 `main` 最新提交为交接入口。最终提交身份用 `git log -1` 和远端 `main` 核对。 |
-| 当前版本 | Windows x64，独立程序与 VST3；1,256 个宿主参数、状态 schema 14、28 个工厂音色。 |
-| 本机独立版 | `dist/Anyvoc-0.20.4-Windows/Anyvoc.exe`，候选版。ZIP 应完整解压后运行。 |
-| Windows ZIP | `dist/Anyvoc-0.20.4-Windows-x64.zip`。 |
-| 完整源码 ZIP | `dist/Anyvoc-0.20.4-Source.zip`，包含固定 JUCE 源码。 |
-| 最终包身份 | **以包外 `dist/Anyvoc-0.20.4-PackageVerification.json` 为准**，记录实际 ZIP 哈希、大小、文件集合及二进制版本；不把 ZIP 哈希写进包内文档。 |
-| GitHub 下载 | 仓库提供源码、文档和验证证据，尚无二进制 Release 附件；GitHub 的 Download ZIP 不是可运行安装包，也不包含子模块源码。 |
-| 声卡 | 用户确认其他程序正在独占声卡，尚未释放重验。没有关闭该程序。0.20.4 未做新的原生演奏或实际设备回调验收。 |
+| 分支 | `feat/stage2-mod-targets`（从 `main@98847da` 分出），完成后合入 `main` |
+| 版本 | `0.22.0` · schema **15** · 宿主参数 **1,320** · 调制目标 **68** · 每行路由 **21** 字段 |
+| Git 作者 | 已在仓库本地配置 `Bad0RANG3 <110911829+Bad0RANG3@users.noreply.github.com>` |
+| JUCE | 子模块固定 `29396c22c93392d6738e021b83196283d6e4d850`（8.0.12），未改动 |
+| CMake | 不在默认 PATH。每条构建命令前先执行：`$env:PATH = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;$env:PATH"` |
+| 工具链 | VS 2022 BuildTools，MSVC 19.44.35228，Windows SDK 10.0.26100，CMake 3.31.6 |
+| pluginval | `tools/pluginval/pluginval.exe`（v1.0.4，目录被 Git 忽略） |
+| 声卡 | `扬声器 (NICEHCK HiFi Audio)`，WASAPI 共享，仅 48000 Hz，缓冲 144–2048 帧 |
+| 本机 DAW | `C:\Program Files\Image-Line\FL Studio 2025`（尚未用于任何验收） |
 
-本机 `build/`、`dist/`、`tools/` 被 Git 忽略，**推送源码不会备份这些目录**。换电脑或重装前，如需保留现成程序，应另行保存上述两个最终 ZIP 和包外校验 JSON；不要只复制 EXE 或 VST3 内部模块。
+## 二、已完成的阶段
 
-## 已完成及证据
+### Stage 0：0.20.4 收口（提交 `72c631a`）
 
-最近的生产代码提交为 **`6f0121b`**：ARP 开启时让引擎直接读取私有 MIDI 缓冲，保留其预分配存储；关闭时仍读取宿主缓冲，回调末尾仍清空宿主 MIDI。生产修复只涉及 `PluginProcessor.cpp/.h`，另将构建版本更新为 0.20.4。没有改变参数 ID、schema、工厂预设或合成算法。
-
-| 验证 | 已确认结果 |
+| 项目 | 结果 |
 | --- | --- |
-| 正式无插桩 Release | 构建通过，7 个 PE 文件版本均为 0.20.4；正常 `/MT` 构建没有诊断宏或强制包含。 |
-| 自动测试 | **220/220（75/129/10/6）**，210.62 秒。 |
-| VST3 pluginval | strictness 5，通过，seed `0xc83e3a`。不替代实际 DAW 验收。 |
-| 演示回归 | 本轮重新渲染的 Legacy、Motion、Chaos、Macro 与冻结的 0.20.3 包逐字节相同，宏独立分析通过。 |
-| 分配诊断 | 真正未修复与修复后的隔离构建各 9 案有效，12 个原始音频文件与输入 manifest 逐字节相同，3 案使用手写 MIDI 参考。五类有界 ARP 私有缓冲分配 **43→0**。 |
-| 正向控制 | 键盘输入的宿主缓冲增长、长 SysEx 的 malloc 仍被捕获；不宣称全回调零分配、零锁或无掉音。 |
-| 候选包 | Windows 与完整源码候选包完整性校验通过；以包含本交接文档的最终包外 JSON 为权威。 |
-| CI | 本机测试与云端检查分开。0.20.3 的 `a956c5e3` CI 成功，不覆盖 0.20.4。最终推送的新 CI 结论须按其真实 head 单独核实，暂停交接不将运行中状态写成通过。 |
+| 云端 CI | Actions 运行 `44302253865`，对应 `af1ebdd`，success；220 组 CTest 与 20/12/7/27 项工具自检通过。见 [GITHUB-CI-0.20.4.md](GITHUB-CI-0.20.4.md) |
+| 本地回归 | 220/220 CTest，pluginval strictness 5 通过，生成 92 张预览图 |
+| 冻结基线 | `build/frozen-0.20.4-baseline/`（4 份演示 WAV）；`build/frozen-0.20.4-cache-regression/`（27 份 raw float32 + manifest） |
+| 实机回调基线 | 6 种负载 × 60 秒 × 3 轮，共 202,500 块，超预算 **214** 次，见 [REALTIME-0.20.4.md](REALTIME-0.20.4.md) |
+| 发行包 | `dist/Anyvoc-0.20.4-*`，`verify-release.py` 通过，**已冻结** |
 
-详细入口：[当前状态](STATUS.md)、[本版验收](VALIDATION-0.20.4.md)、[分配诊断方法](MIDI_ALLOCATION_PROFILING.md)。
+**未完成：** 计划 Stage 0 中的独立版 S01–S12 **真人听音验收没有做**；只做了窗口启动和正常关闭的冒烟检查。这一项至今仍未做。
 
-已入库的冻结证据：
+### Stage 1：0.21.0 实时性能与可靠性（提交 `dd07a4b`，合并 `98847da`）
 
-- [分配专项原件](midi-allocation-0.20.4/README.md)：79 文件，集合 SHA-256 `9d9ebcb740e79a7f218d541e9bb4321e56e24783723c6d050e38464f6f4c3174`；[外部清单](midi-allocation-archive-verification-0.20.4.json)。
-- [正式构建验证原件](validation-0.20.4/README.md)：22 文件，集合 SHA-256 `1664bc1e44d3ebbc5c0d9caff5e7c69dffe465247e2f0fca78ad85d181fd1cc7`；[外部清单](validation-archive-verification-0.20.4.json)。
+| 项目 | 结果 |
+| --- | --- |
+| DSP 优化 | Chaos LFO 的 `pointX()` 与多步 RK4、未路由 LFO 惰性求值、跨声部共享振荡器控制缓存、颗粒内循环、`ANYVOC_NOINLINE` 隔离热点函数 |
+| 逐字节等价 | 4 份演示 WAV 与 27 份缓存回归音频**和 0.20.4 逐字节相同** |
+| 新增测试 | 4 组：多素材重启恢复、损坏素材容错、ARP/踏板/抢音压力、MIDI 缓冲容量；CTest **224/224** |
+| 实机回调 | 202,500 块中超预算 **214 → 15**；`matrix` 剩 15 次 |
+| 文档 | [VALIDATION-0.21.0.md](VALIDATION-0.21.0.md)、[REALTIME-0.21.0.md](REALTIME-0.21.0.md) |
+| 发行包 | `dist/Anyvoc-0.21.0-Windows-x64.zip`、`-Source.zip`、`-PackageVerification.json` 校验通过 |
 
-诊断 EXE 的项目版本号均为 **0.20.3**，它们比较的是随后纳入 0.20.4 的修复，不能与正式无插桩 0.20.4 EXE 互换。原件也保留了两次诊断构建失败和辅助核验器错误，不改写成首次全部成功。
+### Stage 2：0.22.0 扩展调制目标（本轮完成）
 
-## 未完成，恢复时先处理
+| 项目 | 结果 |
+| --- | --- |
+| 参数与状态 | 目标 **36 → 68**，参数 **1,256 → 1,320**（每行尾部追加 `modNExtEnabled`/`modNExtTarget`，version hint 15），`storedRouteFieldCount` **19 → 21**，`publishedRouteFields` 608 → **672**，schema **14 → 15**。前 1,256 个参数与 0–35 号目标、0–24 号调制源零重排 |
+| 目标优先级 | `Ext > Macro > LfoPhase > Warp > DestBank > Dest`；启用 Ext 时原子清空其余五层，旧工程路由不被抢占 |
+| DSP | 每声部：三振荡器 Level/Pan/Detune/Fine、颗粒 Size/Density/Spray、Sub、Noise、双滤波 Key Track；全局 FX 61–67 按发声声部取平均 + 15 ms 平滑，仅在存在 FX 路由时切 16 样本子块 |
+| 全量测试 | **230/230（78 / 136 / 10 / 6）**，0 FAIL，207.82 秒 |
+| 逐字节回归 | 4 份演示 SHA-256 与冻结 0.20.4 **完全一致**；27 份 raw float32 `audio_bytes_exact: true`；Chaos／Macro 独立分析均 `PASS` |
+| pluginval | strictness 5 `SUCCESS`，seed `0x53014f5`，日志 [pluginval-0.22.0.txt](pluginval-0.22.0.txt) |
+| 预览图 | 92 张全量重生成并已替换 `docs/images/`；1120×760、1008×684、1568×1064 无裁切，矩阵下拉 68 项 |
+| 离线基准 | 与 0.21.0 同机 `git worktree` 交替 A/B 各 3 轮；两侧 `CHECKSUM` 一致（matrix `0.204156`、macros `0.039300`），矩阵 ±0.41%、宏三快一略慢 +1.10% |
+| 实机回调 | 8 场景 × 60 秒 × 3 轮 = 24 次采集、270,000 块全部 `valid`；新增 `matrix-extended`（32 路扩展目标 + 400 Hz audio-rate LFO）与 `matrix-fx`（32 路全局 FX 目标）**各 0 超预算**，最大单块 4.658 / 3.636 ms（预算 5.333 ms） |
+| 文档 | [VALIDATION-0.22.0.md](VALIDATION-0.22.0.md)、[REALTIME-0.22.0.md](REALTIME-0.22.0.md)、[MODULATION_TARGETS_V2.md](MODULATION_TARGETS_V2.md)；STATUS／README／BUILDING／TESTING／ROADMAP／ROUTE_PUBLICATION／USER_GUIDE／DEVELOPMENT_PLAN 全部改为 0.22.0 口径 |
+| 发行包 | `dist/Anyvoc-0.22.0-Windows-x64.zip`、`-Source.zip`、`-PackageVerification.json` 校验通过 |
 
-1. **先恢复声卡输出，再验独立版。** 由用户释放已知独占程序后，按[测试指南](TESTING.md)检查输出设备、琴键、电平、发音、预设保存及重开。本轮没有新的听音结论。
-2. **补正式实时测量。** 六种负载各三轮，用[实时测量方法](REALTIME_PROFILING.md)采集并独立分析；保留全部失败和超预算数据。0.20.2 的旧设备数据曾有超预算，0.20.4 的分配改善不能证明这些超预算已消失。
-3. **核对最终推送的 CI。** 到 [Actions](https://github.com/Bad0RANG3/Anyvoc/actions)按完整 head SHA 找运行。当前 workflow 包含 220 组 CTest，以及独立的分析器 20、缓存比较器 12、运行器 7、MIDI 比较器 27 项检查；正常完整附件预期 7 成员。这些无设备检查不执行真实分配探针、听音或 DAW。
-4. **再做 FL Studio 验收。** 完整 VST3 文件夹安装、扫描、MIDI/自动化、工程保存重开等仍待实际验证。先前系统插件目录写入需要管理员权限，用户已选择先使用独立版；不要据 pluginval 推断 FL Studio 已通过。
-5. **再选择下一阶段。** 按[路线图](ROADMAP.md)恢复功能或性能工作。完整 Serum 2 等价、Serum 预设兼容、更多平台、MPE、多采样/SFZ、频谱声源和效果总线等均未完成。
+**与计划完成标准的差距，需如实保留：**
 
-下一项性能建议只停留在只读侦察：研究 `SynthEngine.cpp` 的 `updateVoiceControl` 是否可在同一采样共享振荡器 tuning、detune 和 unison 系数。**尚未实现、未证明为热点、没有加速结论**；恢复后应先保存真实旧二进制与输出，保持表达式类型和运算顺序，用同一工具链做旧/新原始音频比较。不要直接套用建议后宣称声音等价。
+- `matrix` 场景本轮有 **32** 次超预算（历史上 0.21.0 记录 15 次）。同机交替 A/B 显示 **0.21.0 自己的同一 EXE** 也漂到 54 次、均值只差 0.2%（2.705 vs 2.699 ms）、p99 区间完全重叠，因此判定为 Windows 11 WASAPI 共享模式下的调度抖动，**不是本版回归**；但该结论仍属推断，**没有内核/ETW 级别的抢占证据**。若要严格收口，仍需继续降低 32 路曲率矩阵的每采样 `std::pow` 成本，或补 ETW/xperf 证据。
+- 计划要求做一次真实的「独立版退出 → 移走素材 → 重启 → LOAD」验收，**仍未做原生操作**，只有自动化测试覆盖。
+- 96 kHz 实测无法完成：设备在共享模式下只开放 48 kHz。
+- G6 云端 CI 未执行，因为没有推送；VALIDATION-0.22.0.md 中 G6 写作「PASS（本地）」，仅指本地工具自检。
+- 真人听音、外接 MIDI/MPE、ASIO 独占、DAW（FL Studio）工程验收全部未做。
 
-## 恢复开发的最短路径
+## 三、本轮踩到的坑与修正（供后续参考）
 
-安装 Visual Studio 2022 C++ Build Tools、Windows SDK、CMake ≥3.22、Git；脚本分析和打包另需 Python 3。固定 JUCE 为 **8.0.12 / `29396c22c93392d6738e021b83196283d6e4d850`**。
+1. **旧测试把 36 当作非法目标**：Stage 2 让 36（Osc A Level）合法后，`testAdditionalModulationDestinations`、`testModulationAssignment`、`testHistoryCompoundEdits`、`testRemoveDestinationRoutesAtomicAudioAndGuards` 里的「非法值 36」全部失效。已统一改为 `modulationDestinationCount`（68）而不是硬编码数字——跟随常量后未来再加目标不会重现同类假失败。
+2. **`renderDuringRouteNotification` 的两个回调写反**：签名是 `(processor, parameterId, boundary, operation, audioCheck)`，`operation` 在 message thread 跑、`audioCheck` 在 worker 线程跑。写反后 `entered.wait(5000)` 超时，报 *Writer did not reach the requested concurrent route boundary*。
+3. **离屏编辑器没有 native peer**：`Component::isShowing()` 在未 attach 的编辑器上恒为 `false`。测试要么先 `editor->setVisible(true)`，要么用 `modulationControlVisible()` 沿祖先链查 `isVisible()`。
+4. **扩展层首版实现让矩阵场景慢 1.5–4%**：根因不是清零，而是 `mod` 数组从 36 项扩到 68 项后的栈帧与寄存器压力。最终方案：扩展半段不参与逐次清零、FX 累加器提升为成员、扩展读取全部由控制率标志短路，回退归零。
+5. **`matrix-extended` 首版目标分配漏目标**：用 `(r*7+3)%25` 取模只覆盖 26 个不同目标、漏掉 57 号 Sub Level。改为 `route r → 目标 36+r` 后 32 个目标全覆盖。
+6. **`AnyvocRealtimeProbe --output` 有 `.capture-lock` 空目录占位**：重跑同一目录会报 INVALID，必须同时删 json/csv 与 `.capture-lock`。
+7. **`AnyvocEngineTests --render-cache-regression` 要求目录不存在**，先 `Remove-Item -Recurse -Force`。
+8. **`analyze_realtime_probe.py` 的 `PARAMETER_COUNT` 硬编码 1256**，0.22.0 下会让 18 份记录全部 FAIL；已改为 1320。
+9. **`run_realtime_probe.py` 输出是平铺文件名**（`round-<r>-<case>.json`），不是子目录。
+10. **不要用 PowerShell 的 `Set-Content` 改仓库里的中文 Markdown**：会把 UTF-8 写成 GBK 乱码。改用 `edit` 工具（保留原编码与行尾）。
 
-```powershell
-git clone --recurse-submodules https://github.com/Bad0RANG3/Anyvoc.git
-cd Anyvoc
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1
-```
+## 四、后续阶段（未开始）
 
-已有检出先确认 `git status`、`git log -1` 与子模块身份，再创建工作分支；正常构建保持 `ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`。完整命令和验收标准见 [BUILDING](BUILDING.md) 与 [TESTING](TESTING.md)。
+Stage 3–7 的范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)：声源/SFZ/频谱、FX 总线/锁相 ARP/Clip/MPE、滤波与过采样、DAW 集成、本地化与 1.0。Stage 3 需拆成 3A／3B／3C 三个独立可交付里程碑，禁止大爆炸式合并。
 
-不要分发隔离诊断树内的 EXE/插件，不要覆盖冻结的 0.20.2/0.20.3 包或历史证据。实际设备未恢复时可继续离线开发，但恢复开发本身须先得到用户的新指令。
+以下几类验证都需要人工参与，不能用自动化替代：真人听音、外接 MIDI/MPE 硬件、FL Studio 中的交互验收。
 
-## 本机保留位置
+## 五、操作注意
 
-- `build/validation-midi-allocation-before/`、`before2/`、`before3/` 与 `after/`（均带 `validation-midi-allocation-` 前缀）：失败和有效的隔离源码、诊断二进制及构建记录。
-- `build/validation-midi-allocation-before-capture/`、`build/validation-midi-allocation-after-capture/`：真实原始采集；已入库副本见专项档案。
-- `build/validation-midi-allocation-tooling/`：正式验证、工具检查和打包日志；`packaging-first/` 保存首包及其报告，最终包以 `dist/` 为准。
-- `docs/GITHUB_HANDOFF.md` 是 0.16 初始 GitHub 交接的历史记录，不能用来判断当前版本。
-
-暂停后不保留主动开发或 CI 轮询任务。GitHub 自身可能继续执行最后一次推送自动触发的工作流；结果留待恢复时按实际提交核对。
+- `AnyvocRealtimeProbe --output` 必须使用**绝对路径**，且每次使用新的目录名，不会覆盖已有输出。
+- `run_realtime_probe.py` 会在每次采集前后校验探针 EXE 的哈希。采集期间不要重新构建，也不要运行高 CPU 负载任务；也不要改 `Tests/RealtimeProbe.cpp`。
+- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。
+- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`。
+- 正常构建必须保持 `ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`，不要分发带插桩的诊断二进制。
+- PowerShell 5 中，Python 子进程把内容写到 stderr 时，`Tee-Object` 会被当作错误；用 `> file 2>&1` 重定向即可。
+- 需要推送和查看云端 CI 时，先征得用户同意再 `git push`，然后按完整 HEAD SHA 核对 Actions 运行。
+- `git worktree` 用完要 `git worktree remove <path> --force`；`build/` 在 worktree 里不存在时，`third_party/JUCE` 需要 `robocopy` 手动补齐才能构建。

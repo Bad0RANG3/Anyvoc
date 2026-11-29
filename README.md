@@ -5,20 +5,19 @@
 
   <p>
     <a href="https://github.com/Bad0RANG3/Anyvoc/actions/workflows/windows.yml"><img src="https://github.com/Bad0RANG3/Anyvoc/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows build and tests"></a>
-    <a href="docs/VALIDATION-0.21.0.md"><img src="https://img.shields.io/badge/version-0.21.0-5ad8a6?style=flat-square&labelColor=1b2130" alt="源码版本 0.21.0"></a>
+    <a href="docs/VALIDATION-0.22.0.md"><img src="https://img.shields.io/badge/version-0.22.0-5ad8a6?style=flat-square&labelColor=1b2130" alt="源码版本 0.22.0"></a>
     <img src="https://img.shields.io/badge/platform-Windows_x64-75baff?style=flat-square&labelColor=1b2130" alt="Windows x64">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-b59bff?style=flat-square&labelColor=1b2130" alt="AGPL-3.0 license"></a>
   </p>
 
   <p><a href="docs/快速开始.txt"><strong>新手开始</strong></a> · <a href="docs/USER_GUIDE.md">使用手册</a> · <a href="docs/STATUS.md">项目进度</a> · <a href="docs/ROADMAP.md">开发路线</a> · <a href="docs/TESTING.md">测试与验收</a></p>
 
-  <p><strong>3</strong> 个振荡器 · <strong>10</strong> 个 LFO · <strong>32</strong> 条调制路由 · <strong>8</strong> 个宏 · <strong>28</strong> 个工厂音色</p>
+  <p><strong>3</strong> 个振荡器 · <strong>10</strong> 个 LFO · <strong>32</strong> 条调制路由 · <strong>68</strong> 个调制目标 · <strong>8</strong> 个宏 · <strong>28</strong> 个工厂音色</p>
 </div>
 
 ![Anyvoc PLAY 页面：音色选择、音色塑形、空间效果和屏幕键盘](docs/images/Play.png)
 
 <p align="center"><sub>PLAY 页面预览 · 图来自 0.20 文档快照，当前版本的实际验收范围见版本记录。</sub></p>
-
 ## 🎹 先弹起来
 
 **选一个音色，按下琴键，再慢慢调出自己的声音。**
@@ -28,7 +27,7 @@
 3. 按住底部钢琴键，用 **TONE / NOTE SHAPE / SPACE** 调整明暗、起音和空间感。
 4. 点 **SAVE** 保存为 `.anyvoc`，用 **UNDO / REDO** 撤销或恢复修改。
 
-**当前源码版本为 0.21.0（Stage 1 实时性能优化与可靠性闭环版）。** 本机发行目录位于 **`dist/Anyvoc-0.21.0-Windows/Anyvoc.exe`**，收到 ZIP 请完整解压。详见 [0.21.0 验证报告](docs/VALIDATION-0.21.0.md) 与 [0.21.0 实时测量记录](docs/REALTIME-0.21.0.md)。历史 `dist/Anyvoc-0.20.4-Windows`、`0.20.3` 与 `0.20.2` 保持只读归档。
+**当前源码版本为 0.22.0（Stage 2 调制目标扩展版）。** 本版把可调制目标从 36 个扩展到 **68 个**：新增每个振荡器的 Level、Pan、Detune、Fine、颗粒 Size/Density/Spray，Sub 与 Noise 电平，双滤波器 Key Track，以及 Drive、Chorus、Delay、Reverb 七个全局效果参数；宿主参数由 1,256 增至 **1,320**，状态 schema 升至 **15**，前 1,256 个参数与全部历史目标保持不变。本机发行目录位于 **`dist/Anyvoc-0.22.0-Windows/Anyvoc.exe`**，收到 ZIP 请完整解压。详见 [0.22.0 验证报告](docs/VALIDATION-0.22.0.md) 与 [0.22.0 实时测量记录](docs/REALTIME-0.22.0.md)。历史 `dist/Anyvoc-0.21.0-Windows`、`0.20.4`、`0.20.3` 与 `0.20.2` 保持只读归档。
 
 > **关于下载**：GitHub 仓库目前提供源码、文档与验证记录，尚未上传可直接运行的 Release 附件。“Download ZIP” 下载的是源码。自行构建见[构建指南](docs/BUILDING.md)。
 
@@ -44,6 +43,7 @@ PLAY 集中常用控制，深入时再进入 **SYNTH / FILTER / MOD / FX**。所
 | **滤波与空间** | 双滤波器、串并联及声源路由；Drive、Chorus、Delay、Reverb。 |
 | **演奏与保存** | Poly / Mono / Legato、Glide、轮控、踏板、琶音器；音色浏览、收藏、保存与撤销。 |
 | **更顺手的接线** | 拖拽分配调制、独立 COPY、按目标批量清空、完整路由图发布。 |
+| **可调制的深度** | 68 个目标：历史 36 个之外，新增三个振荡器的 Level／Pan／Detune／Fine／粒度和、Sub／Noise 电平、双滤波 Key Track 与七个全局效果参数。 |
 
 <details>
 <summary><strong>查看波表编辑与调制矩阵预览</strong></summary>
@@ -59,21 +59,19 @@ PLAY 集中常用控制，深入时再进入 **SYNTH / FILTER / MOD / FX**。所
 
 ## 🧪 当前进度
 
-**当前源码版本为 0.20.4 候选版：保留 ARP 私有 MIDI 缓冲的预留存储，避免随宿主缓冲交换而丢失。** [诊断方法](docs/MIDI_ALLOCATION_PROFILING.md)和[本版验证](docs/VALIDATION-0.20.4.md)分别说明范围与证据。
+**当前源码版本为 0.22.0：不改历史音色，新增 32 个调制目标。** 本版在保持前 1,256 个参数、全部历史调制目标与逐字节浮点输出不变的条件下，把可调制目标扩展到 68 个，并把状态 schema 升到 15。[目标合同](docs/MODULATION_TARGETS_V2.md)与[本版验证](docs/VALIDATION-0.22.0.md)分别说明规则与证据。
 
 | 验证项目 | 当前结果 |
 | :--- | :--- |
-| 真实隔离诊断 | before／after 各 **9 个 fixture valid**；五类有界 ARP 私有 HeapBlock 调用 **43→0**，累计请求字节 **4,096→0**。 |
-| 声音与正控 | **12 个原始 float32 文件及 fixture manifest 逐字节相同**，其中 3 个为手写 MIDI 参考；键盘宿主增长和 SysEx malloc 仍被捕获。 |
-| 构建身份 | 两侧各 4,405 输入核对通过，仅 Processor `.cpp/.h` 变化；诊断 CMake 都为 0.20.3，不能当作正式 0.20.4 二进制。 |
-| 参数与音色兼容 | 保持 **1,256 个宿主参数 · schema 14 · 28 个工厂音色**。 |
-| 正式 0.20.4 检查 | 无插桩 Release、**220 组（75／129／10／6）全部通过，210.62 秒**；pluginval strictness 5（seed `0xc83e3a`）及四份演示对冻结 0.20.3 的字节回归通过。 |
-| 候选包与新 CI | Windows／完整源码候选包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.20.4-PackageVerification.json` 为准。最新推送 CI 须按实际 head 另核，暂停时未确认；27 项比较器自检不计入 220 组。 |
-| 原生与实际声卡 | **待验／受阻**：用户确认其他程序独占声卡，尚未释放重测。上一版窗口启动不等于本版演奏通过。 |
-| 指定历史 CI | [0.20.3 的 `a956c5e3`](docs/GITHUB-CI-0.20.3.md) SUCCESS：220 组及独立工具 20／12／7；不覆盖本次 ARP 修复。[旧 `63a8192` 失败](docs/GITHUB-CI-REALTIME-0.20.2.md)保留。 |
-| 旧设备基线 | [0.20.2 的 6 种负载 × 3 轮](docs/REALTIME-0.20.2.md)共 206 个超预算块；本次分配诊断不证明实时准时、全回调零分配或零锁。 |
+| 逐字节音频回归 | 4 份核心 24-bit 演示 WAV 与 27 份同时长 raw float32 缓存回归音频和冻结 `0.20.4` **100% 逐字节相同**（`3,250,368` 字节，`audio_bytes_exact: true`），`analyze-chaos-demo.py`／`analyze-macro-demo.py` 均 `PASS`。 |
+| 参数与状态兼容 | **1,320 个宿主参数 · schema 15 · 28 个工厂音色**；前 1,256 个参数下标、36 个历史目标与 25 个调制源零重排，schema 14 旧预设自动补齐 64 个新参数。 |
+| 正式构建与测试 | 无插桩 Release、**230 组（78／136／10／6）全部通过**；pluginval strictness 5 及 92 张界面预览图通过。 |
+| 实机回调 | 6 种历史负载 + 2 种新增扩展目标满载负载 × 60 秒 × 3 轮，共 **270,000 块**；两组新负载各 **0 超预算**。 |
+| 离线基准 | `--benchmark-macros`／`--benchmark-matrix` 全部 `CHECKSUM` 与 `0.21.0` 一致；同机交替 A/B 显示矩阵四场景持平、宏场景三快一略慢（噪声内）。扩展目标在无路由时零额外开销。 |
+| 发行包 | 候选包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.22.0-PackageVerification.json` 为准，云端 CI 须按实际 HEAD SHA 另核。 |
+| 人工与硬件边界 | **仍未验收**：独立版里手工走 COPY／`Remove all`／拖放／外环／Undo-Redo／SAVE→退出→重启→LOAD，以及真人听音、外接 MIDI／MPE 硬件、FL Studio 工程操作与 ASIO 独占，均未由自动化、离屏快照或静音探针冒充。 |
 
-**还在路上：**更多调制目标、多采样／SFZ、频谱声源、效果总线、Clip、MPE 和其他平台。FL Studio 等 DAW、外接 MIDI、真人听音及实时高负载仍待分别验收。完整缺口和完成条件见[项目现状](docs/STATUS.md)与[路线图](docs/ROADMAP.md)。
+**还在路上：**多采样／SFZ、频谱声源、效果总线、锁相 ARP、Clip、MPE 和其他平台。FL Studio 等 DAW、外接 MIDI、真人听音及高负载下的长期稳定性仍待分别验收。完整缺口和完成条件见[项目现状](docs/STATUS.md)与[路线图](docs/ROADMAP.md)。
 
 ## 🛠 构建与参与
 
@@ -96,7 +94,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1
 | :--- | :--- |
 | [构建指南](docs/BUILDING.md) | 环境、编译、演示渲染与打包。 |
 | [测试与验收](docs/TESTING.md) | 操作步骤、通过标准、自动测试与人工验收边界。 |
-| [0.20.4 候选验证](docs/VALIDATION-0.20.4.md) | 已通过分项、声卡受阻情况与待验范围；[0.20.2 交付记录](docs/VALIDATION-0.20.2.md)独立保留。 |
+| [0.22.0 验证报告](docs/VALIDATION-0.22.0.md) | 本版新增 32 个调制目标的参数合同、门禁结果与证据边界；[0.22.0 实时记录](docs/REALTIME-0.22.0.md) 为实机回调数据。 |
 | [历史记录](docs/VALIDATION.md) | 各版本本机验证、指定提交 CI 与原生操作证据。 |
 
 ---

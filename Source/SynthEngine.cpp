@@ -851,6 +851,14 @@ public:
     {
         for (auto& voice : voices) voice = Voice {};
         oscControlCache = {};
+        smoothFxMod.fill (0.0f);
+        fxModAccum.fill (0.0f);
+        fxActiveVoices = 0;
+        oscLevelModulated.fill (false);
+        extendedVoiceModActive = false;
+        extendedSubNoiseModActive = false;
+        hasGlobalFxMod = false;
+        activeGlobalFxRoutes = 0;
         for (auto& route : modulationRoutes)
         {
             route.primary.invalidate();
@@ -1365,18 +1373,41 @@ public:
             }
         fastControlMask = 0;
         unsigned nextMacroControlMask = 0;
+        oscLevelModulated.fill (false);
+        extendedVoiceModActive = false;
+        extendedSubNoiseModActive = false;
+        hasGlobalFxMod = false;
+        activeGlobalFxRoutes = 0;
         for (size_t r = 0; r < activeModulationRoutes; ++r)
         {
             const auto index = modulationRouteOrder[r];
             const auto& route = target.routes[index];
-            if (! hasAmount (index) || (! fastSource (route.source) && ! fastSource (route.auxSource))) continue;
+            if (! hasAmount (index)) continue;
+            // Destinations 36..60 are voice-local. The matrix only writes a
+            // destination that an active route names, so a single control-rate
+            // flag proves those slots are exactly zero for every voice. That
+            // keeps the legacy fast path free of per-sample extended reads.
+            if (route.destination >= 36 && route.destination <= 60)
+            {
+                extendedVoiceModActive = true;
+                if (route.destination == 57 || route.destination == 58)
+                    extendedSubNoiseModActive = true;
+            }
+            if (route.destination >= 36 && route.destination <= 38)
+                oscLevelModulated[static_cast<size_t> (route.destination - 36)] = true;
+            if (isGlobalFxDestination (route.destination))
+            {
+                hasGlobalFxMod = true;
+                globalFxRouteOrder[activeGlobalFxRoutes++] = index;
+            }
+            if (! fastSource (route.source) && ! fastSource (route.auxSource)) continue;
             unsigned mask = 0;
             switch (route.destination)
             {
-                case 5: mask = pitchControl; break;
-                case 7: mask = panControl; break;
-                case 1: case 9: mask = filterAControl; break;
-                case 8: case 10: mask = filterBControl; break;
+                case 5: case 42: case 43: case 44: case 45: case 46: case 47: mask = pitchControl; break;
+                case 7: case 39: case 40: case 41: mask = panControl; break;
+                case 1: case 9: case 59: mask = filterAControl; break;
+                case 8: case 10: case 60: mask = filterBControl; break;
                 default: if (route.destination >= 12 && route.destination <= 17) mask = warpMipControl; break;
             }
             fastControlMask |= mask;
@@ -1734,7 +1765,7 @@ public:
         for (size_t o = 0; o < 3; ++o)
         {
             const auto& settings = smooth.osc[o];
-            if (fastTickOnly && ! anyCrossModConfigured && settings.level < 0.00001f) continue;
+            if (fastTickOnly && ! anyCrossModConfigured && ! oscLevelModulated[o] && settings.level < 0.00001f) continue;
             if ((groups & warpMipControl) != 0 && settings.mode == 0)
             {
                 const WarpAmounts amounts {
@@ -1747,38 +1778,83 @@ public:
             const auto& cached = oscControlCache[o];
             if (pitch)
             {
-                if (settings.mode == 0)
+                // Detune (42..44) and Fine (45..47) only leave zero when an
+                // extended route names them; the control-rate flag keeps the
+                // legacy path byte-identical to 0.21.0 and skips the loads.
+                const float detuneMod = extendedVoiceModActive ? mod[42 + o] : 0.0f;
+                const float fineMod = extendedVoiceModActive ? mod[45 + o] : 0.0f;
+                if (detuneMod == 0.0f && fineMod == 0.0f)
                 {
-                    const auto& table = *activeTables[o];
-                    const float fundamental = v.noteHz * pitchScale * cached.semitoneScale;
-                    for (int u = 0; u < settings.unison; ++u)
+                    if (settings.mode == 0)
                     {
-                        const auto index = static_cast<size_t> (u);
-                        const float frequency = juce::jlimit (0.1f, sr * 0.45f,
-                            fundamental * cached.detuneFloat[index]);
-                        v.increment[o][index] = frequency / sr;
-                        const float lod = std::log2 (static_cast<float> (table.frameLength / 2) * frequency / (sr * 0.45f));
-                        v.mip[o][index] = juce::jlimit (0, table.levels - 1, static_cast<int> (std::ceil (lod)));
+                        const auto& table = *activeTables[o];
+                        const float fundamental = v.noteHz * pitchScale * cached.semitoneScale;
+                        for (int u = 0; u < settings.unison; ++u)
+                        {
+                            const auto index = static_cast<size_t> (u);
+                            const float frequency = juce::jlimit (0.1f, sr * 0.45f,
+                                fundamental * cached.detuneFloat[index]);
+                            v.increment[o][index] = frequency / sr;
+                            const float lod = std::log2 (static_cast<float> (table.frameLength / 2) * frequency / (sr * 0.45f));
+                            v.mip[o][index] = juce::jlimit (0, table.levels - 1, static_cast<int> (std::ceil (lod)));
+                        }
+                    }
+                    else
+                    {
+                        const double sourceRate = activeSamples[o] != nullptr ? activeSamples[o]->sampleRate : sampleRate;
+                        const double sourceNote = target.voiceMode == 0 ? static_cast<double> (v.note) : v.currentNote;
+                        const double sourceRatio = sourceRate / sampleRate * std::exp2 (
+                            (sourceNote - static_cast<double> (settings.rootNote) + settings.semitone + settings.fine * 0.01) / 12.0) * pitchScale;
+                        const double direction = settings.sampleReverse ? -1.0 : 1.0;
+                        for (int u = 0; u < settings.unison; ++u)
+                        {
+                            const auto index = static_cast<size_t> (u);
+                            v.sampleOsc[o].increment[index] = juce::jlimit (0.000001, 65536.0,
+                                sourceRatio * cached.detuneDouble[index]) * direction;
+                        }
                     }
                 }
                 else
                 {
-                    const double sourceRate = activeSamples[o] != nullptr ? activeSamples[o]->sampleRate : sampleRate;
-                    const double sourceNote = target.voiceMode == 0 ? static_cast<double> (v.note) : v.currentNote;
-                    const double sourceRatio = sourceRate / sampleRate * std::exp2 (
-                        (sourceNote - static_cast<double> (settings.rootNote) + settings.semitone + settings.fine * 0.01) / 12.0) * pitchScale;
-                    const double direction = settings.sampleReverse ? -1.0 : 1.0;
-                    for (int u = 0; u < settings.unison; ++u)
+                    const float effFine = juce::jlimit (-100.0f, 100.0f, settings.fine + fineMod * 100.0f);
+                    const float effDetune = juce::jlimit (0.0f, 100.0f, settings.detune + detuneMod * 50.0f);
+                    if (settings.mode == 0)
                     {
-                        const auto index = static_cast<size_t> (u);
-                        v.sampleOsc[o].increment[index] = juce::jlimit (0.000001, 65536.0,
-                            sourceRatio * cached.detuneDouble[index]) * direction;
+                        const auto& table = *activeTables[o];
+                        const float effSemitoneScale = fineMod != 0.0f
+                            ? std::exp2 ((settings.semitone + effFine * 0.01f) / 12.0f) : cached.semitoneScale;
+                        const float fundamental = v.noteHz * pitchScale * effSemitoneScale;
+                        for (int u = 0; u < settings.unison; ++u)
+                        {
+                            const auto index = static_cast<size_t> (u);
+                            const float det = detuneMod != 0.0f
+                                ? std::exp2 (cached.spread[index] * effDetune / 1200.0f) : cached.detuneFloat[index];
+                            const float frequency = juce::jlimit (0.1f, sr * 0.45f, fundamental * det);
+                            v.increment[o][index] = frequency / sr;
+                            const float lod = std::log2 (static_cast<float> (table.frameLength / 2) * frequency / (sr * 0.45f));
+                            v.mip[o][index] = juce::jlimit (0, table.levels - 1, static_cast<int> (std::ceil (lod)));
+                        }
+                    }
+                    else
+                    {
+                        const double sourceRate = activeSamples[o] != nullptr ? activeSamples[o]->sampleRate : sampleRate;
+                        const double sourceNote = target.voiceMode == 0 ? static_cast<double> (v.note) : v.currentNote;
+                        const double sourceRatio = sourceRate / sampleRate * std::exp2 (
+                            (sourceNote - static_cast<double> (settings.rootNote) + settings.semitone + effFine * 0.01) / 12.0) * pitchScale;
+                        const double direction = settings.sampleReverse ? -1.0 : 1.0;
+                        for (int u = 0; u < settings.unison; ++u)
+                        {
+                            const auto index = static_cast<size_t> (u);
+                            const double det = detuneMod != 0.0f
+                                ? std::exp2 (static_cast<double> (cached.spread[index] * effDetune) / 1200.0) : cached.detuneDouble[index];
+                            v.sampleOsc[o].increment[index] = juce::jlimit (0.000001, 65536.0, sourceRatio * det) * direction;
+                        }
                     }
                 }
             }
             if (pan)
             {
-                const float panMod = mod[7];
+                const float panMod = extendedVoiceModActive && mod[39 + o] != 0.0f ? mod[7] + mod[39 + o] : mod[7];
                 if (panMod == 0.0f)
                 {
                     for (int u = 0; u < settings.unison; ++u)
@@ -1807,16 +1883,20 @@ public:
             : (static_cast<float> (v.currentNote) - 60.0f) / 12.0f;
         if ((groups & filterAControl) != 0)
         {
+            const float effKeyTrackA = extendedVoiceModActive && mod[59] != 0.0f
+                ? juce::jlimit (0.0f, 1.0f, smooth.filterKeyTrack + mod[59]) : smooth.filterKeyTrack;
             const float cutoffA = juce::jlimit (20.0f, juce::jmin (22000.0f, sr * 0.45f),
                 smooth.cutoff * std::exp2 (smooth.filterEnv * filterEnvelope * 6.0f + mod[1] * 5.0f
-                                          + keyOctaves * smooth.filterKeyTrack));
+                                          + keyOctaves * effKeyTrackA));
             v.filterCoefficients[0].set (cutoffA, juce::jlimit (0.0f, 1.0f, smooth.resonance + mod[9]), sampleRate);
         }
         if ((groups & filterBControl) != 0)
         {
+            const float effKeyTrackB = extendedVoiceModActive && mod[60] != 0.0f
+                ? juce::jlimit (0.0f, 1.0f, smooth.filter2KeyTrack + mod[60]) : smooth.filter2KeyTrack;
             const float cutoffB = juce::jlimit (20.0f, juce::jmin (22000.0f, sr * 0.45f),
                 smooth.filter2Cutoff * std::exp2 (smooth.filter2Env * filterEnvelope * 6.0f + mod[8] * 5.0f
-                                                + keyOctaves * smooth.filter2KeyTrack));
+                                                + keyOctaves * effKeyTrackB));
             v.filterCoefficients[1].set (cutoffB, juce::jlimit (0.0f, 1.0f, smooth.filter2Resonance + mod[10]), sampleRate);
         }
         for (auto& bank : v.filterBanks) bank.set (v.filterCoefficients);
@@ -1874,7 +1954,7 @@ public:
         }
     }
 
-    void spawnGrain (Voice& voice, size_t oscillator, float position)
+    void spawnGrain (Voice& voice, size_t oscillator, float position, float effGrainSize, float effGrainSpray)
     {
         auto& state = voice.sampleOsc[oscillator];
         if (state.activeGrains >= maxGrains) return; // Fixed pool; never allocate or steal a live window.
@@ -1884,12 +1964,12 @@ public:
         auto& grain = state.grains[static_cast<size_t> (state.activeGrains++)];
         grain = Grain {};
         grain.active = true;
-        grain.length = juce::jmax (2, static_cast<int> (settings.grainSize * static_cast<float> (sampleRate)));
+        grain.length = juce::jmax (2, static_cast<int> (effGrainSize * static_cast<float> (sampleRate)));
         grain.increment = state.increment[unisonIndex];
         grain.unisonIndex = static_cast<int> (unisonIndex);
         const double last = static_cast<double> (source.audio.getNumSamples() - 1);
         const double centre = juce::jlimit (0.0, last,
-            (static_cast<double> (position) + randomBipolar() * settings.grainSpray * 0.5) * last);
+            (static_cast<double> (position) + randomBipolar() * effGrainSpray * 0.5) * last);
         grain.position = centre - grain.increment * static_cast<double> (grain.length - 1) * 0.5;
         if (settings.sampleLoop && last > 4.0)
         {
@@ -1904,7 +1984,9 @@ public:
         grain.rightGain = voice.gainRight[oscillator][unisonIndex] * unisonCompensation;
     }
 
-    ANYVOC_NOINLINE void granularOscillator (Voice& voice, size_t oscillator, float position, float& left, float& right, float* tap)
+    ANYVOC_NOINLINE void granularOscillator (Voice& voice, size_t oscillator, float position,
+                                             float effGrainSize, float effGrainDensity, float effGrainSpray,
+                                             float& left, float& right, float* tap)
     {
         const auto* source = activeSamples[oscillator].get();
         if (source == nullptr) return;
@@ -1912,8 +1994,8 @@ public:
         const auto& settings = smooth.osc[oscillator];
         if (state.grainCountdown <= 0.0)
         {
-            spawnGrain (voice, oscillator, position);
-            state.grainCountdown += sampleRate / settings.grainDensity;
+            spawnGrain (voice, oscillator, position, effGrainSize, effGrainSpray);
+            state.grainCountdown += sampleRate / effGrainDensity;
         }
         --state.grainCountdown;
         const int numSamples = source->audio.getNumSamples();
@@ -1969,7 +2051,7 @@ public:
             else
                 ++i;
         }
-        const float normalisation = 1.0f / juce::jmax (1.0f, settings.grainDensity * settings.grainSize * 0.5f);
+        const float normalisation = 1.0f / juce::jmax (1.0f, effGrainDensity * effGrainSize * 0.5f);
         left = accL * normalisation; right = accR * normalisation;
         if (tap != nullptr) *tap = accTap * normalisation;
     }
@@ -2160,6 +2242,13 @@ public:
         for (size_t o = 0; o < 3; ++o) oscControlCache[o].refresh (smooth.osc[o]);
         const auto globalLfo = nextLfos (captureTelemetry);
         left = right = 0.0f;
+        // The FX accumulators live on the object and are only cleared when a
+        // global FX route exists, so the legacy path pays nothing per sample.
+        if (hasGlobalFxMod)
+        {
+            fxModAccum.fill (0.0f);
+            fxActiveVoices = 0;
+        }
         for (size_t voiceIndex = 0; voiceIndex < voices.size(); ++voiceIndex)
         {
             auto& v = voices[voiceIndex];
@@ -2206,7 +2295,17 @@ public:
                 if (modulatedMacros[i]) sources[static_cast<size_t> (macroSourceId (static_cast<int> (i)))] = value;
             }
             v.macroReadValid = true;
-            std::array<float, modulationDestinations> mod {};
+            // Only the legacy half must be cleared every sample. The extended
+            // half is written solely by routes that also raise
+            // extendedVoiceModActive/hasGlobalFxMod at control rate, and every
+            // read of 36..67 sits behind one of those flags, so skipping the
+            // clear when they are false cannot expose a stale value. This keeps
+            // the per-voice per-sample clearing cost at the 0.21.0 size.
+            std::array<float, modulationDestinations> mod;
+            std::fill_n (mod.begin(), static_cast<ptrdiff_t> (legacyModulationDestinationCount), 0.0f);
+            if (extendedVoiceModActive || hasGlobalFxMod)
+                std::fill (mod.begin() + static_cast<ptrdiff_t> (legacyModulationDestinationCount),
+                           mod.end(), 0.0f);
             if (activeModulationRoutes != 0)
                 evaluateModulationMatrix (voiceIndex, sources, mod);
             // All sources above read the preceding sample's phase offsets.
@@ -2238,8 +2337,14 @@ public:
                 v.macroControlFlushMask = 0;
             // Start from audible oscillators, then close over current AND fading
             // connections. A disconnected muted route must not start grains/RNG.
+            std::array<float, 3> effOscLevel { smooth.osc[0].level, smooth.osc[1].level, smooth.osc[2].level };
             std::array<bool, 5> required {};
-            for (size_t o = 0; o < 3; ++o) required[o] = smooth.osc[o].level >= 0.00001f;
+            if (extendedVoiceModActive)
+                for (size_t o = 0; o < 3; ++o)
+                    if (mod[36 + o] != 0.0f)
+                        effOscLevel[o] = juce::jlimit (0.0f, 1.0f, effOscLevel[o] + mod[36 + o]);
+            for (size_t o = 0; o < 3; ++o)
+                required[o] = effOscLevel[o] >= 0.00001f;
             if (anyCrossModConfigured)
             {
                 for (int pass = 0; pass < 3; ++pass)
@@ -2275,7 +2380,23 @@ public:
                 else if (settings.mode == 2)
                 {
                     if (audible)
-                        granularOscillator (v, o, position, oscLeft, oscRight, tap);
+                    {
+                        // Grain Size/Density/Spray (48..56) only ever leave the
+                        // base value when an extended route is active.
+                        float effGrainSize = settings.grainSize;
+                        float effGrainDensity = settings.grainDensity;
+                        float effGrainSpray = settings.grainSpray;
+                        if (extendedVoiceModActive)
+                        {
+                            if (mod[48 + o] != 0.0f)
+                                effGrainSize = juce::jlimit (0.01f, 0.5f, effGrainSize + mod[48 + o] * 0.49f);
+                            if (mod[51 + o] != 0.0f)
+                                effGrainDensity = juce::jlimit (2.0f, 80.0f, effGrainDensity + mod[51 + o] * 78.0f);
+                            if (mod[54 + o] != 0.0f)
+                                effGrainSpray = juce::jlimit (0.0f, 1.0f, effGrainSpray + mod[54 + o]);
+                        }
+                        granularOscillator (v, o, position, effGrainSize, effGrainDensity, effGrainSpray, oscLeft, oscRight, tap);
+                    }
                     else
                     {
                         v.sampleOsc[o].activeGrains = 0;
@@ -2293,17 +2414,26 @@ public:
                 }
                 oscillator.lastLeft = oscLeft; oscillator.lastRight = oscRight;
                 oscillator.lastTap = nextTaps[o];
-                oscillatorSignals[o] = { oscLeft * settings.level, oscRight * settings.level };
+                oscillatorSignals[o] = { oscLeft * effOscLevel[o], oscRight * effOscLevel[o] };
             }
             v.subPhase += v.subIncrement;
             if (v.subPhase >= 1.0f) v.subPhase -= 1.0f;
-            const bool needSubWave = (smooth.sub != 0.0f || anyCrossModConfigured || captureTelemetry);
+            const float effSub = extendedSubNoiseModActive && mod[57] != 0.0f
+                ? juce::jlimit (0.0f, 1.0f, smooth.sub + mod[57]) : smooth.sub;
+            const bool needSubWave = (effSub != 0.0f || anyCrossModConfigured || captureTelemetry);
             const float subRaw = needSubWave ? std::sin (twoPi * v.subPhase) : 0.0f;
-            const float sub = subRaw * smooth.sub * 0.70710678f;
+            const float sub = subRaw * effSub * 0.70710678f;
             oscillatorSignals[3] = { sub, sub };
+            const float effNoise = extendedSubNoiseModActive && mod[58] != 0.0f
+                ? juce::jlimit (0.0f, 1.0f, smooth.noise + mod[58]) : smooth.noise;
             const float noiseLeft = randomBipolar(), noiseRight = randomBipolar();
-            oscillatorSignals[4] = { noiseLeft * smooth.noise * 0.35f,
-                                     noiseRight * smooth.noise * 0.35f };
+            oscillatorSignals[4] = { noiseLeft * effNoise * 0.35f,
+                                     noiseRight * effNoise * 0.35f };
+            if (hasGlobalFxMod)
+            {
+                ++fxActiveVoices;
+                for (size_t k = 0; k < 7; ++k) fxModAccum[k] += mod[61 + k];
+            }
             nextTaps[3] = subRaw;
             nextTaps[4] = (noiseLeft + noiseRight) * 0.5f;
             if (needCrossTaps)
@@ -2339,8 +2469,45 @@ public:
             const float fade = static_cast<float> (modeTailRemaining--) / 64.0f;
             for (const auto& tail : modeTails) { left += tail.left * fade; right += tail.right * fade; }
         }
-        const float driveGain = 1.0f + smooth.drive * 9.0f;
-        const float driveCompensation = 1.0f / (1.0f + smooth.drive * 2.0f);
+        if (hasGlobalFxMod)
+        {
+            std::array<float, 7> rawFxMod {};
+            if (fxActiveVoices > 0)
+            {
+                const float invVoices = 1.0f / static_cast<float> (fxActiveVoices);
+                for (size_t k = 0; k < 7; ++k) rawFxMod[k] = fxModAccum[k] * invVoices;
+            }
+            else
+            {
+                std::array<float, modulationSourceCount> idleSources {};
+                idleSources[1] = globalLfo[0]; idleSources[2] = globalLfo[1];
+                idleSources[5] = smoothWheel[0];
+                for (size_t i = 0; i < 4; ++i) idleSources[6 + i] = smooth.macros[i];
+                for (size_t i = 2; i < lfoCount; ++i)
+                    idleSources[static_cast<size_t> (lfoSourceId (static_cast<int> (i)))] = globalLfo[i];
+                for (size_t i = 4; i < macroCount; ++i)
+                    idleSources[static_cast<size_t> (macroSourceId (static_cast<int> (i)))] = smooth.macros[i];
+                for (size_t r = 0; r < activeGlobalFxRoutes; ++r)
+                {
+                    const auto index = globalFxRouteOrder[r];
+                    const float amount = smooth.routes[index].amount;
+                    if (amount == 0.0f) continue;
+                    const auto& route = target.routes[index];
+                    const auto& preparedRoute = modulationRoutes[index];
+                    float val = transformModulationSource (idleSources[static_cast<size_t> (route.source)], preparedRoute.primary.transform);
+                    if (route.auxSource != 0)
+                        val *= transformModulationSource (idleSources[static_cast<size_t> (route.auxSource)], preparedRoute.auxiliary.transform);
+                    rawFxMod[static_cast<size_t> (route.destination - 61)] += val * amount;
+                }
+            }
+            for (size_t k = 0; k < 7; ++k)
+                smoothFxMod[k] += smoothing * (rawFxMod[k] - smoothFxMod[k]);
+        }
+        else
+            smoothFxMod.fill (0.0f);
+        const float effDrive = hasGlobalFxMod ? juce::jlimit (0.0f, 1.0f, smooth.drive + smoothFxMod[0]) : smooth.drive;
+        const float driveGain = 1.0f + effDrive * 9.0f;
+        const float driveCompensation = 1.0f / (1.0f + effDrive * 2.0f);
         left = std::tanh (left * driveGain) * driveCompensation;
         right = std::tanh (right * driveGain) * driveCompensation;
         renderPpq += transportBpm / (60.0 * sampleRate);
@@ -2349,9 +2516,10 @@ public:
 
     void renderRange (juce::AudioBuffer<float>& output, int start, int length, int totalOutputSamples)
     {
+        const int sliceLimit = hasGlobalFxMod ? juce::jmin (16, maxBlock) : maxBlock;
         while (length > 0)
         {
-            const int count = juce::jmin (maxBlock, length);
+            const int count = juce::jmin (sliceLimit, length);
             auto* left = scratch.getWritePointer (0);
             auto* right = scratch.getWritePointer (1);
             auto* masterGain = controlScratch.getWritePointer (0);
@@ -2362,9 +2530,33 @@ public:
             {
                 synthSample (left[i], right[i], start + i + 1 == totalOutputSamples);
                 masterGain[i] = smooth.master;
-                delayTime[i] = smooth.delayTime;
-                delayMix[i] = smooth.delayMix;
-                delayFeedback[i] = smooth.delayFeedback;
+                if (hasGlobalFxMod)
+                {
+                    delayTime[i] = juce::jlimit (0.03f, 1.5f, smooth.delayTime + smoothFxMod[3] * 1.47f);
+                    delayMix[i] = juce::jlimit (0.0f, 1.0f, smooth.delayMix + smoothFxMod[2]);
+                    delayFeedback[i] = juce::jlimit (0.0f, 0.85f, smooth.delayFeedback + smoothFxMod[4] * 0.85f);
+                }
+                else
+                {
+                    delayTime[i] = smooth.delayTime;
+                    delayMix[i] = smooth.delayMix;
+                    delayFeedback[i] = smooth.delayFeedback;
+                }
+            }
+            if (hasGlobalFxMod)
+            {
+                const float effChorus = juce::jlimit (0.0f, 1.0f, target.chorus + smoothFxMod[1]);
+                chorus.setMix (effChorus * 0.65f);
+                const float effReverbMix = juce::jlimit (0.0f, 1.0f, target.reverb + smoothFxMod[5]);
+                const float effReverbSize = juce::jlimit (0.0f, 1.0f, target.reverbSize + smoothFxMod[6]);
+                juce::Reverb::Parameters rp;
+                rp.roomSize = effReverbSize;
+                rp.damping = 0.5f;
+                rp.width = 1.0f;
+                rp.wetLevel = effReverbMix * 0.38f;
+                rp.dryLevel = 0.5f - effReverbMix * 0.09f;
+                rp.freezeMode = 0.0f;
+                reverb.setParameters (rp);
             }
             auto block = juce::dsp::AudioBlock<float> (scratch).getSubBlock (0, static_cast<size_t> (count));
             juce::dsp::ProcessContextReplacing<float> context (block);
@@ -2491,9 +2683,18 @@ public:
                    <= sizeof (std::array<SharedOnlyModulationCacheLayout, modulationRouteCount>) + 16 * 1024,
                    "Exact per-voice modulation caching must add at most 16 KiB");
     size_t activeModulationRoutes = 0;
+    size_t activeGlobalFxRoutes = 0;
+    std::array<size_t, modulationRouteCount> globalFxRouteOrder {};
     std::array<bool, lfoCount> lfoReferencedInRoutes {};
     std::array<bool, lfoCount> phaseModulatedLfos {};
     std::array<bool, macroCount> modulatedMacros {};
+    std::array<bool, 3> oscLevelModulated {};
+    bool extendedVoiceModActive = false;
+    bool extendedSubNoiseModActive = false;
+    bool hasGlobalFxMod = false;
+    std::array<float, 7> smoothFxMod {};
+    std::array<float, 7> fxModAccum {};
+    int fxActiveVoices = 0;
     bool anyCrossModConfigured = false;
     std::array<PersistentOscControl, 3> oscControlCache {};
     unsigned fastControlMask = 0;

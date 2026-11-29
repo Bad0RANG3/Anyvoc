@@ -115,6 +115,16 @@ FEATURE_POLICIES = {
                     "scripts/compare-cache-regression.py",
                     "scripts/analyze_realtime_probe.py"),
     },
+    "0.22.0": {
+        "demos": (MOTION_DEMO, CHAOS_DEMO, MACRO_DEMO),
+        "headers": ("Source/ModulationRoute.h", "Source/ModulationView.h",
+                    "Source/EnvelopeModel.h", "Source/LfoModel.h",
+                    "Source/ChaosLfoModel.h", "Source/LfoCurveDocument.h",
+                    "Source/LfoCurveDocument.cpp", "Source/PluginProcessor.h",
+                    "Source/PluginProcessor.cpp", "Source/PluginEditor.cpp",
+                    "Source/SynthEngine.cpp", "Tests/EngineTests.cpp",
+                    "Tests/ProcessorTests.cpp", "docs/MODULATION_TARGETS_V2.md"),
+    },
 }
 CHUNK_SIZE = 1024 * 1024
 

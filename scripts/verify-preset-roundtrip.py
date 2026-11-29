@@ -1,6 +1,7 @@
-"""Compare two saved Anyvoc schema-14 presets without loading plugin code.
+"""Compare two saved Anyvoc schema-14 or schema-15 presets without loading plugin code.
 
-Checks 1,256 unique parameters, other saved state, and embedded WAV bytes.
+Checks every parameter the schema declares (1,256 for schema 14, 1,320 for
+schema 15), other saved state, and embedded WAV bytes.
 Optionally checks an original 48-kHz PCM16 mono sample against the embedded
 PCM24 sample. This verifies stored data, not audio playback or native actions.
 """
@@ -16,7 +17,7 @@ import xml.etree.ElementTree as ET
 
 
 MAX_PRESET_BYTES = 40 * 1024 * 1024
-PARAMETER_COUNT = 1256
+SCHEMA_PARAMETER_COUNTS = {14: 1256, 15: 1320}
 JUCE_ALPHABET = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
 IDENTITY_ATTRIBUTES = {"presetName", "presetId"}
 
@@ -131,8 +132,11 @@ def parse_preset(path):
     require("<!DOCTYPE" not in text.upper() and "<!ENTITY" not in text.upper(),
             "Preset DTD/entity declarations are not supported")
     root = ET.fromstring(text)
-    require(root.tag == "ANYVOC" and root.get("schemaVersion") == "14",
-            "Expected ANYVOC XML with schemaVersion=14")
+    schema_text = root.get("schemaVersion", "")
+    require(root.tag == "ANYVOC" and schema_text in ("14", "15"),
+            "Expected ANYVOC XML with schemaVersion=14 or 15")
+    schema_version = int(schema_text)
+    expected_param_count = SCHEMA_PARAMETER_COUNTS[schema_version]
     require(not (root.text or "").strip(), "Unexpected root text in preset")
     params, assets = {}, {}
     for child in root:
@@ -168,10 +172,10 @@ def parse_preset(path):
                            "wav": wav, "pcm": pcm, "info": info}
         else:
             raise VerificationError(f"Unsupported preset child: {child.tag}")
-    require(len(params) == PARAMETER_COUNT,
-            f"Expected {PARAMETER_COUNT} unique PARAMs, found {len(params)}")
+    require(len(params) == expected_param_count,
+            f"Expected {expected_param_count} unique PARAMs for schema {schema_version}, found {len(params)}")
     summary = {"path": str(path.resolve()), "file_bytes": len(data), "sha256": digest(data),
-               "schema_version": 14, "parameter_count": len(params),
+               "schema_version": schema_version, "parameter_count": len(params),
                "root_attributes": dict(root.attrib), "assets": [
                    {"type": kind, "osc": oscillator, "attributes": asset["attributes"],
                     "wav": asset["info"]} for (kind, oscillator), asset in sorted(assets.items())]}
@@ -282,11 +286,14 @@ def main():
     failures = []
     report = {
         "generated_utc": datetime.now(timezone.utc).isoformat(), "status": "FAIL", "failures": failures,
-        "scope": "Independent schema-14 stored-state and embedded-WAV comparison; Python standard library only",
+        "scope": ("Independent schema-14/schema-15 stored-state and embedded-WAV comparison; "
+                  "Python standard library only"),
         "limitations": [
             "Does not execute Anyvoc, prove native exit/restart, or prove the original path was unavailable.",
             "Does not measure rendered audio, listening quality, real-time performance, or DAW compatibility.",
-            "Checks 1256 unique parameter IDs and exact saved values against each other, not a production parameter registry or ranges.",
+            "Checks every parameter ID the stored schema declares (1256 for schema 14, 1320 for"
+            " schema 15) and exact saved values against each other, not a production parameter"
+            " registry or ranges.",
             "Optional source comparison covers only 48-kHz PCM16 mono to embedded PCM24 mono; resampling is outside scope.",
             "Runtime voices, modulation history, GUI navigation, and undo history are not preset assets.",
         ],
@@ -309,7 +316,9 @@ def main():
     report["status"] = "FAIL" if failures else "PASS"
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    print(f"{report['status']} Preset roundtrip: schema 14, {PARAMETER_COUNT} parameters, embedded WAV bytes")
+    schema_disp = parsed.get("after", parsed.get("before", {})).get("summary", {}).get("schema_version", "?")
+    param_disp = parsed.get("after", parsed.get("before", {})).get("summary", {}).get("parameter_count", "?")
+    print(f"{report['status']} Preset roundtrip: schema {schema_disp}, {param_disp} parameters, embedded WAV bytes")
     for failure in failures:
         print(f"FAIL {failure}")
     if "source_pcm_comparison" in report:

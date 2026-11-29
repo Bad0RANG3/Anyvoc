@@ -11,7 +11,10 @@ inline constexpr std::size_t modulationRouteCount = 32;
 inline constexpr std::size_t lfoCount = 10;
 inline constexpr std::size_t macroCount = 8;
 inline constexpr std::size_t modulationSourceCount = 25;
-inline constexpr std::size_t modulationDestinationCount = 36;
+inline constexpr std::size_t legacyModulationDestinationCount = 36;
+inline constexpr std::size_t extendedModulationDestinationFirst = 36;
+inline constexpr std::size_t extendedModulationDestinationCount = 32;
+inline constexpr std::size_t modulationDestinationCount = extendedModulationDestinationFirst + extendedModulationDestinationCount;
 
 inline constexpr int lfoPhaseDestinationId (int zeroBased)
 {
@@ -31,6 +34,24 @@ inline constexpr int macroDestinationId (int zeroBased)
 inline constexpr int macroIndexForDestination (int destination)
 {
     return destination >= 28 && destination < 28 + static_cast<int> (macroCount) ? destination - 28 : -1;
+}
+
+inline constexpr int extendedDestinationId (int zeroBased)
+{
+    return zeroBased < 0 || zeroBased >= static_cast<int> (extendedModulationDestinationCount)
+        ? 0 : static_cast<int> (extendedModulationDestinationFirst) + zeroBased;
+}
+
+inline constexpr int extendedIndexForDestination (int destination)
+{
+    return destination >= static_cast<int> (extendedModulationDestinationFirst)
+        && destination < static_cast<int> (modulationDestinationCount)
+        ? destination - static_cast<int> (extendedModulationDestinationFirst) : -1;
+}
+
+inline constexpr bool isGlobalFxDestination (int destination)
+{
+    return destination >= 61 && destination <= 67;
 }
 
 // Source IDs 0..9 retain their original host/preset meanings. New LFOs occupy

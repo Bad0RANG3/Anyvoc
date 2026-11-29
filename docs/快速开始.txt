@@ -1,17 +1,14 @@
-﻿Anyvoc 0.20.4 候选版 · 新手开始
+﻿Anyvoc 0.22.0 · 新手开始
 
 从 PLAY 页面开始：选一个音色，弹奏，再试着调出自己的声音。
 
-本轮修复 ARP 私有 MIDI 缓冲的存储交换问题，保留 1,256 参数、schema 14 和 28 个工厂音色，界面操作不变。
-真实隔离诊断已通过：五类有界场景的私有分配 43→0，12 个原始音频文件逐字节一致；键盘与 SysEx 分配正控保留，不是全回调零分配证明。
-正式无插桩 0.20.4 Release、完整 220 组（210.62 秒）、pluginval strictness 5（seed 0xc83e3a）已通过。
-四份新演示与冻结 0.20.3 ZIP 逐字节相同，宏独立分析通过。候选包完整性校验 PASS；最新推送 CI 须按实际 head 另核，暂停时未确认，尚未宣布整版交付。
-用户确认其他程序独占声卡，尚未释放重测。本轮没有运行新的原生演奏或实时测量，没有真人听音、外接 MIDI 或 DAW 通过结论。
-0.20.3 的窗口观察和声卡打开失败保留为历史，不算 0.20.4 已测试；它的 a956 指定 CI 也不覆盖本次修复与工具。
-本机候选独立版：dist/Anyvoc-0.20.4-Windows/Anyvoc.exe。Windows ZIP 请完整解压，再运行根目录 Anyvoc.exe；不要把隔离诊断 EXE 当作独立版。
-冻结的上一版候选：dist/Anyvoc-0.20.3-Windows/Anyvoc.exe；此前已交付版：dist/Anyvoc-0.20.2-Windows/Anyvoc.exe。旧目录存在不表示当前声卡已恢复。
-收到经过校验的 Windows ZIP 后先完整解压，再运行根目录 Anyvoc.exe。
-以下保留正常操作步骤，设备恢复后再试听；本版分项证据与待验范围见 docs/VALIDATION-0.20.4.md。
+本版把可调制的矩阵目标从 36 个扩到 68 个：新增每个振荡器的 Level／Pan／Detune／Fine、颗粒的 Size／Density／Spray、Sub 与 Noise 电平、双滤波 Key Track，以及 Drive／Chorus／Delay（Mix、Time、Feedback）／Reverb（Mix、Size）七个全局效果参数。宿主参数 1,256→1,320、状态 schema 14→15、每行路由 19→21 字段；前 1,256 个参数、0–35 号历史目标与 28 个工厂音色零重排。
+正式无插桩 0.22.0 Release、完整 230 组（78／136／10／6，207.82 秒）、pluginval strictness 5（seed 0x53014f5）已通过。
+四份核心演示与冻结 0.20.4 逐字节相同，27 份缓存回归 audio_bytes_exact 为真；6 种历史负载 + 2 种扩展满载负载各 60 秒 × 3 轮（270,000 块）实机采集全部有效，两组新负载各 0 次超预算。
+本机发行版入口：dist/Anyvoc-0.22.0-Windows/Anyvoc.exe。Windows ZIP 请完整解压，再运行根目录 Anyvoc.exe；不要把隔离诊断 EXE 当作独立版。
+0.21.0、0.20.4、0.20.3、0.20.2 的旧包保持冻结，不覆盖；旧目录存在不表示当前声卡已恢复。
+云端 CI 未运行，须按推送后的实际 HEAD SHA 另核；本轮结论全部来自本机。
+真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收；静音探针不证明实时无掉音。
 
 1. 先让它发出声音
 使用独立版 ZIP 时，先完整解压，再双击里面的 Anyvoc.exe，不要在压缩包内运行。
@@ -73,10 +70,10 @@ CC120/CC123 只停止本通道，保留其踏板值：CC120 立即停止，CC123
 
 版本与更多说明
 包内 PLAY 说明见 docs/UI_WORKFLOW.md；完整功能说明见 docs/USER_GUIDE.md。
-当前候选的分项测试、声卡受阻与待验范围见 docs/VALIDATION-0.20.4.md；分配诊断方法见 docs/MIDI_ALLOCATION_PROFILING.md。
-0.20.2 的绿色电平、0.20 的 PLAY/COPY/采样重启和 0.20.1 启动检查都是旧版证据，不算本轮通过。
+本版分项测试与待验范围见 docs/VALIDATION-0.22.0.md，实机回调数据见 docs/REALTIME-0.22.0.md，目标规则见 docs/MODULATION_TARGETS_V2.md。
+0.22.0 新增的矩阵目标在矩阵页的下拉里，68 个选项按 Off、历史 36 项、新增 32 项的顺序排列；选中后该行立即生效，界面也会给对应旋钮画出调制外环。0.20.2 的绿色电平、0.20 的 PLAY/COPY/采样重启和 0.20.1 启动检查都是旧版证据，不算本轮通过。
 已交付且冻结的 0.20.2 本机入口为 dist/Anyvoc-0.20.2-Windows/Anyvoc.exe；使用 ZIP 时先完整解压，再运行 Anyvoc.exe。
-0.20.4 候选包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.20.4-PackageVerification.json 为准。最新推送 CI 须按实际 head 另核，暂停时未确认，不能套用旧版结论。
+0.22.0 包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.22.0-PackageVerification.json 为准。云端 CI 须按推送后的实际 head 另核，不能套用旧版结论。
 真人听音、外接 MIDI、多通道设备和 DAW 仍需另外实测。
 需要自行构建时再看 docs/BUILDING.md。
 如果从源码的 docs 目录打开本文件，上述说明就在同一目录。

@@ -1361,9 +1361,9 @@ void testModulationSourceTransformsAndRanges()
            "Positive curve clamp/exponent is incorrect");
     check (transformModulationSource (.5f, 6, 0, -5), std::pow (.5f, 1.0f / 16),
            "Negative curve clamp/exponent is incorrect");
-    anyvoc::ModRoute bad { -1, 99, inf, false, -1, 999, 999, nan, inf };
+    anyvoc::ModRoute bad { -1, 999, inf, false, -1, 999, 999, nan, inf };
     const auto safe = anyvoc::sanitiseModRoute (bad);
-    require (safe.source == 0 && safe.destination == 35 && safe.amount == 0 && ! safe.enabled
+    require (safe.source == 0 && safe.destination == 67 && safe.amount == 0 && ! safe.enabled
                  && safe.polarity == 0 && safe.auxSource == 24 && safe.auxPolarity == 2
                  && safe.curve == 0 && safe.auxCurve == 0,
              "Invalid route fields were not sanitised deterministically");
@@ -2564,11 +2564,16 @@ void testLfoAdvancedIdentityPartitionAndLifecycle()
 
 void testMacroMappingsAndProducts()
 {
-    require (anyvoc::modulationDestinationCount == 36 && anyvoc::macroDestinationId (-1) == 0
+    require (anyvoc::legacyModulationDestinationCount == 36 && anyvoc::modulationDestinationCount == 68
+             && anyvoc::macroDestinationId (-1) == 0
              && anyvoc::macroDestinationId (8) == 0 && anyvoc::macroIndexForDestination (27) == -1
              && anyvoc::macroIndexForDestination (36) == -1 && anyvoc::lfoIndexForPhaseDestination (27) == 9
-             && anyvoc::lfoIndexForPhaseDestination (28) == -1 && anyvoc::lfoIndexForPhaseDestination (35) == -1,
-             "Macro destination bank overlaps the phase bank");
+             && anyvoc::lfoIndexForPhaseDestination (28) == -1 && anyvoc::lfoIndexForPhaseDestination (35) == -1
+             && anyvoc::extendedDestinationId (-1) == 0 && anyvoc::extendedDestinationId (0) == 36
+             && anyvoc::extendedDestinationId (31) == 67 && anyvoc::extendedDestinationId (32) == 0
+             && anyvoc::extendedIndexForDestination (35) == -1 && anyvoc::extendedIndexForDestination (36) == 0
+             && anyvoc::extendedIndexForDestination (67) == 31 && anyvoc::extendedIndexForDestination (68) == -1,
+             "Macro or extended destination bank overlaps legacy banks");
     const std::vector<Event> note { { 0, juce::MidiMessage::noteOn (1, 60, 1.0f) } };
     for (int index = 0; index < 8; ++index) for (bool auxiliary : { false, true })
     {
@@ -2863,7 +2868,7 @@ void testMacroPermutationAndCompatibility()
     auto invalid = base, valid = base;
     invalid.macros[0] = std::numeric_limits<float>::quiet_NaN(); valid.macros[0] = 0;
     invalid.macros[1] = 8; valid.macros[1] = 1;
-    invalid.routes[31] = { 99, 99, std::numeric_limits<float>::infinity() }; valid.routes[31] = { 24, 35, 0 };
+    invalid.routes[31] = { 99, 999, std::numeric_limits<float>::infinity() }; valid.routes[31] = { 24, 67, 0 };
     require (audioDifference (audio (invalid), audio (valid)) == 0, "Macro values or expanded destinations escaped sanitization");
     render (fixed, 4096, 127); render (moved, 4096, 127);
     fixed.setSettings (base); moved.setSettings (base); fixed.reset(); moved.reset();
@@ -4708,6 +4713,442 @@ int renderCacheRegression (const juce::File& directory)
     return 0;
 }
 
+void testExtendedSourceAndFilterModulationOracles()
+{
+    using namespace anyvoc;
+    auto makeBase = []
+    {
+        SynthSettings s;
+        for (size_t o = 0; o < 3; ++o)
+        {
+            s.osc[o].level = 0.0f;
+            s.osc[o].unison = 1;
+            s.osc[o].randomUnison = false;
+            s.osc[o].phaseRandom = 0.0f;
+        }
+        s.sub = 0.0f;
+        s.noise = 0.0f;
+        s.filterEnabled = false;
+        s.filter2Enabled = false;
+        s.drive = 0.0f;
+        s.chorus = 0.0f;
+        s.delayMix = 0.0f;
+        s.reverb = 0.0f;
+        s.amp.attack = 0.001f;
+        s.amp.decay = 0.01f;
+        s.amp.sustain = 1.0f;
+        s.amp.release = 0.05f;
+        s.macros[0] = 1.0f;
+        s.macros[1] = 0.0f;
+        return s;
+    };
+    const std::vector<Event> highNote { { 0, juce::MidiMessage::noteOn (1, 72, 1.0f) } };
+    auto renderSettings = [&] (const SynthSettings& s, int frames = 4096)
+    {
+        SynthEngine engine;
+        engine.setSettings (s);
+        engine.prepare (48000.0, 256);
+        return render (engine, frames, 127, highNote);
+    };
+
+    // 1. Osc A/B/C Level (36..38), Pan (39..41), Detune (42..44), Fine (45..47)
+    for (int o = 0; o < 3; ++o)
+    {
+        const auto idx = static_cast<size_t> (o);
+        // Level (36 + o), including waking from 0% base level
+        {
+            auto base = makeBase();
+            base.osc[idx].level = 0.35f;
+            auto posMod = base; posMod.routes[0] = { 6, 36 + o, 0.4f, true };
+            auto negMod = base; negMod.routes[0] = { 6, 36 + o, -0.25f, true };
+            auto gated = posMod; gated.routes[0].auxSource = 7; // Macro 2 == 0
+            auto bypassed = posMod; bypassed.routes[0].enabled = false;
+            auto refPos = base; refPos.osc[idx].level = 0.75f;
+            auto refNeg = base; refNeg.osc[idx].level = 0.10f;
+
+            const auto baseBuf = renderSettings (base);
+            const auto posBuf = renderSettings (posMod);
+            const auto negBuf = renderSettings (negMod);
+            require (inspect (posBuf).rms > inspect (baseBuf).rms * 1.8 && inspect (negBuf).rms < inspect (baseBuf).rms * 0.4,
+                     "Osc Level modulation failed amplitude direction check");
+            require (audioDifference (posBuf, renderSettings (refPos)) < 1.0e-6f
+                  && audioDifference (negBuf, renderSettings (refNeg)) < 1.0e-6f,
+                     "Osc Level modulation disagreed with direct base-level oracle");
+            require (audioDifference (baseBuf, renderSettings (gated)) == 0.0f
+                  && audioDifference (baseBuf, renderSettings (bypassed)) == 0.0f,
+                     "Osc Level AUX=0 or bypass leaked modulation");
+
+            auto wake = makeBase(); // base level 0
+            wake.routes[0] = { 6, 36 + o, 0.5f, true };
+            require (inspect (renderSettings (wake)).rms > 0.02, "Osc Level modulation failed to wake muted oscillator");
+        }
+        // Pan (39 + o)
+        {
+            auto base = makeBase();
+            base.osc[idx].level = 0.5f;
+            base.osc[idx].pan = 0.0f;
+            auto posMod = base; posMod.routes[0] = { 6, 39 + o, 0.75f, true };
+            auto negMod = base; negMod.routes[0] = { 6, 39 + o, -0.75f, true };
+            auto gated = posMod; gated.routes[0].auxSource = 7;
+            auto bypassed = posMod; bypassed.routes[0].enabled = false;
+            auto refPos = base; refPos.osc[idx].pan = 0.75f;
+            auto refNeg = base; refNeg.osc[idx].pan = -0.75f;
+
+            const auto posBuf = renderSettings (posMod);
+            const auto negBuf = renderSettings (negMod);
+            require (posBuf.getRMSLevel (1, 0, 4096) > posBuf.getRMSLevel (0, 0, 4096) * 2.0f
+                  && negBuf.getRMSLevel (0, 0, 4096) > negBuf.getRMSLevel (1, 0, 4096) * 2.0f,
+                     "Osc Pan modulation failed stereo balance direction");
+            require (audioDifference (posBuf, renderSettings (refPos)) < 1.0e-6f
+                  && audioDifference (negBuf, renderSettings (refNeg)) < 1.0e-6f,
+                     "Osc Pan modulation disagreed with direct base-pan oracle");
+            require (audioDifference (renderSettings (base), renderSettings (gated)) == 0.0f
+                  && audioDifference (renderSettings (base), renderSettings (bypassed)) == 0.0f,
+                     "Osc Pan AUX=0 or bypass leaked modulation");
+        }
+        // Detune (42 + o)
+        {
+            auto base = makeBase();
+            base.osc[idx].level = 0.5f;
+            base.osc[idx].unison = 3;
+            base.osc[idx].detune = 20.0f;
+            auto posMod = base; posMod.routes[0] = { 6, 42 + o, 0.4f, true };   // +20 ct -> 40 ct
+            auto negMod = base; negMod.routes[0] = { 6, 42 + o, -0.3f, true };  // -15 ct -> 5 ct
+            auto gated = posMod; gated.routes[0].auxSource = 7;
+            auto bypassed = posMod; bypassed.routes[0].enabled = false;
+            auto refPos = base; refPos.osc[idx].detune = 40.0f;
+            auto refNeg = base; refNeg.osc[idx].detune = 5.0f;
+
+            const auto baseBuf = renderSettings (base);
+            const auto posBuf = renderSettings (posMod);
+            const auto negBuf = renderSettings (negMod);
+            require (audioDifference (baseBuf, posBuf) > 0.01f && audioDifference (baseBuf, negBuf) > 0.01f,
+                     "Osc Detune modulation produced no audible pitch spread change");
+            require (audioDifference (posBuf, renderSettings (refPos)) < 1.0e-6f
+                  && audioDifference (negBuf, renderSettings (refNeg)) < 1.0e-6f,
+                     "Osc Detune modulation disagreed with direct base-detune oracle");
+            require (audioDifference (baseBuf, renderSettings (gated)) == 0.0f
+                  && audioDifference (baseBuf, renderSettings (bypassed)) == 0.0f,
+                     "Osc Detune AUX=0 or bypass leaked modulation");
+        }
+        // Fine (45 + o)
+        {
+            auto base = makeBase();
+            base.osc[idx].level = 0.5f;
+            base.osc[idx].fine = 0.0f;
+            auto posMod = base; posMod.routes[0] = { 6, 45 + o, 0.5f, true };   // +50 ct
+            auto negMod = base; negMod.routes[0] = { 6, 45 + o, -0.5f, true };  // -50 ct
+            auto gated = posMod; gated.routes[0].auxSource = 7;
+            auto bypassed = posMod; bypassed.routes[0].enabled = false;
+            auto refPos = base; refPos.osc[idx].fine = 50.0f;
+            auto refNeg = base; refNeg.osc[idx].fine = -50.0f;
+
+            const auto baseBuf = renderSettings (base);
+            const auto posBuf = renderSettings (posMod);
+            const auto negBuf = renderSettings (negMod);
+            require (audioDifference (baseBuf, posBuf) > 0.05f && audioDifference (posBuf, negBuf) > 0.05f,
+                     "Osc Fine modulation produced no pitch shift");
+            require (audioDifference (posBuf, renderSettings (refPos)) < 1.0e-6f
+                  && audioDifference (negBuf, renderSettings (refNeg)) < 1.0e-6f,
+                     "Osc Fine modulation disagreed with direct base-fine oracle");
+            require (audioDifference (baseBuf, renderSettings (gated)) == 0.0f
+                  && audioDifference (baseBuf, renderSettings (bypassed)) == 0.0f,
+                     "Osc Fine AUX=0 or bypass leaked modulation");
+        }
+    }
+
+    // 2. Sub Level (57) and Noise Level (58)
+    {
+        auto base = makeBase();
+        base.sub = 0.3f;
+        auto posSub = base; posSub.routes[0] = { 6, 57, 0.5f, true };
+        auto negSub = base; negSub.routes[0] = { 6, 57, -0.2f, true };
+        auto gatedSub = posSub; gatedSub.routes[0].auxSource = 7;
+        auto bypassSub = posSub; bypassSub.routes[0].enabled = false;
+        auto refPos = base; refPos.sub = 0.8f;
+        auto refNeg = base; refNeg.sub = 0.1f;
+        require (audioDifference (renderSettings (posSub), renderSettings (refPos)) < 1.0e-6f
+              && audioDifference (renderSettings (negSub), renderSettings (refNeg)) < 1.0e-6f
+              && audioDifference (renderSettings (base), renderSettings (gatedSub)) == 0.0f
+              && audioDifference (renderSettings (base), renderSettings (bypassSub)) == 0.0f,
+                 "Sub Level modulation oracle failed");
+        auto wakeSub = makeBase(); wakeSub.routes[0] = { 6, 57, 0.6f, true };
+        require (inspect (renderSettings (wakeSub)).rms > 0.02, "Sub Level modulation failed to wake muted sub");
+
+        auto noiseBase = makeBase();
+        noiseBase.noise = 0.35f;
+        auto posNoise = noiseBase; posNoise.routes[0] = { 6, 58, 0.45f, true };
+        auto negNoise = noiseBase; negNoise.routes[0] = { 6, 58, -0.25f, true };
+        auto gatedNoise = posNoise; gatedNoise.routes[0].auxSource = 7;
+        auto bypassNoise = posNoise; bypassNoise.routes[0].enabled = false;
+        auto refNoisePos = noiseBase; refNoisePos.noise = 0.8f;
+        auto refNoiseNeg = noiseBase; refNoiseNeg.noise = 0.1f;
+        require (audioDifference (renderSettings (posNoise), renderSettings (refNoisePos)) < 1.0e-6f
+              && audioDifference (renderSettings (negNoise), renderSettings (refNoiseNeg)) < 1.0e-6f
+              && audioDifference (renderSettings (noiseBase), renderSettings (gatedNoise)) == 0.0f
+              && audioDifference (renderSettings (noiseBase), renderSettings (bypassNoise)) == 0.0f,
+                 "Noise Level modulation oracle failed");
+    }
+
+    // 3. Filter A Key Track (59) & Filter B Key Track (60)
+    for (int fIdx = 0; fIdx < 2; ++fIdx)
+    {
+        auto base = makeBase();
+        base.osc[0].level = 0.7f;
+        base.osc[0].position = 0.75f; // Rich harmonics
+        if (fIdx == 0)
+        {
+            base.filterEnabled = true;
+            base.cutoff = 600.0f;
+            base.filterKeyTrack = 0.4f;
+        }
+        else
+        {
+            base.filterEnabled = false;
+            base.filter2Enabled = true;
+            base.filterRoutes[0] = 2; // B only
+            base.filter2Cutoff = 600.0f;
+            base.filter2KeyTrack = 0.4f;
+        }
+        const int dest = 59 + fIdx;
+        auto posKt = base; posKt.routes[0] = { 6, dest, 0.5f, true };   // 0.9
+        auto negKt = base; negKt.routes[0] = { 6, dest, -0.35f, true }; // 0.05
+        auto gatedKt = posKt; gatedKt.routes[0].auxSource = 7;
+        auto bypassKt = posKt; bypassKt.routes[0].enabled = false;
+        auto refPos = base; (fIdx == 0 ? refPos.filterKeyTrack : refPos.filter2KeyTrack) = 0.9f;
+        auto refNeg = base; (fIdx == 0 ? refNeg.filterKeyTrack : refNeg.filter2KeyTrack) = 0.05f;
+
+        const auto baseBuf = renderSettings (base);
+        const auto posBuf = renderSettings (posKt);
+        const auto negBuf = renderSettings (negKt);
+        // At MIDI 72 (+1 octave above 60), higher keytrack opens the low-pass filter -> higher RMS
+        require (inspect (posBuf).rms > inspect (baseBuf).rms * 1.1 && inspect (negBuf).rms < inspect (baseBuf).rms * 0.9,
+                 "Filter Key Track modulation failed spectral brightness check");
+        require (audioDifference (posBuf, renderSettings (refPos)) < 1.0e-6f
+              && audioDifference (negBuf, renderSettings (refNeg)) < 1.0e-6f
+              && audioDifference (baseBuf, renderSettings (gatedKt)) == 0.0f
+              && audioDifference (baseBuf, renderSettings (bypassKt)) == 0.0f,
+                 "Filter Key Track modulation disagreed with direct base oracle");
+    }
+
+    // Excursion range helper verification across all 32 extended destinations
+    for (int dest = 36; dest <= 67; ++dest)
+    {
+        ModRoute r { 1, dest, 0.5f, true, 0, 0, 0, 0.0f, 0.0f };
+        const auto range = modulationRange (dest, 0.5f, r);
+        require (range.first < 0.5f && range.second > 0.5f,
+                 "Extended destination excursion ring range collapsed for destination " + std::to_string (dest));
+    }
+}
+
+void testExtendedGranularModulationOracles()
+{
+    using namespace anyvoc;
+    juce::AudioBuffer<float> src (2, 24000);
+    for (int n = 0; n < src.getNumSamples(); ++n)
+    {
+        // Time-varying frequency/amplitude so grain size, density and spray each alter waveform unmistakably
+        const double t = static_cast<double> (n) / 48000.0;
+        const float env = static_cast<float> (0.2 + 0.8 * t);
+        src.setSample (0, n, env * static_cast<float> (std::sin (2.0 * pi * (180.0 + 440.0 * t) * t)));
+        src.setSample (1, n, env * static_cast<float> (std::cos (2.0 * pi * (220.0 + 330.0 * t) * t)));
+    }
+    const auto sample = SynthEngine::makeSample (src, 48000.0);
+    const std::vector<Event> note { { 0, juce::MidiMessage::noteOn (1, 60, 1.0f) } };
+
+    auto renderGran = [&] (const SynthSettings& s)
+    {
+        SynthEngine engine;
+        for (int o = 0; o < 3; ++o) engine.setUserSample (o, sample);
+        engine.setSettings (s);
+        engine.prepare (48000.0, 256);
+        return render (engine, 12000, 127, note);
+    };
+
+    for (int o = 0; o < 3; ++o)
+    {
+        const auto idx = static_cast<size_t> (o);
+        SynthSettings base;
+        for (size_t k = 0; k < 3; ++k) base.osc[k].level = 0.0f;
+        base.sub = 0.0f; base.noise = 0.0f; base.filterEnabled = false;
+        base.osc[idx].mode = 2;
+        base.osc[idx].level = 0.7f;
+        base.osc[idx].position = 0.5f;
+        base.osc[idx].sampleLoop = true;
+        base.osc[idx].grainSize = 0.12f;
+        base.osc[idx].grainDensity = 24.0f;
+        base.osc[idx].grainSpray = 0.3f;
+        base.macros[0] = 1.0f;
+        base.macros[1] = 0.0f;
+        const auto baseBuf = renderGran (base);
+
+        // Grain Size (48 + o)
+        {
+            auto pos = base; pos.routes[0] = { 6, 48 + o, 0.4f, true };
+            auto neg = base; neg.routes[0] = { 6, 48 + o, -0.15f, true };
+            auto gated = pos; gated.routes[0].auxSource = 7;
+            auto bypassed = pos; bypassed.routes[0].enabled = false;
+            auto refPos = base; refPos.osc[idx].grainSize = juce::jlimit (0.01f, 0.5f, 0.12f + 0.4f * 0.49f);
+            auto refNeg = base; refNeg.osc[idx].grainSize = juce::jlimit (0.01f, 0.5f, 0.12f - 0.15f * 0.49f);
+            require (audioDifference (baseBuf, renderGran (pos)) > 0.005f
+                  && audioDifference (renderGran (pos), renderGran (refPos)) < 1.0e-6f
+                  && audioDifference (renderGran (neg), renderGran (refNeg)) < 1.0e-6f
+                  && audioDifference (baseBuf, renderGran (gated)) == 0.0f
+                  && audioDifference (baseBuf, renderGran (bypassed)) == 0.0f,
+                     "Granular Size modulation oracle failed on osc " + std::to_string (o));
+        }
+        // Grain Density (51 + o)
+        {
+            auto pos = base; pos.routes[0] = { 6, 51 + o, 0.5f, true };
+            auto neg = base; neg.routes[0] = { 6, 51 + o, -0.2f, true };
+            auto gated = pos; gated.routes[0].auxSource = 7;
+            auto bypassed = pos; bypassed.routes[0].enabled = false;
+            auto refPos = base; refPos.osc[idx].grainDensity = juce::jlimit (2.0f, 80.0f, 24.0f + 0.5f * 78.0f);
+            auto refNeg = base; refNeg.osc[idx].grainDensity = juce::jlimit (2.0f, 80.0f, 24.0f - 0.2f * 78.0f);
+            require (audioDifference (baseBuf, renderGran (pos)) > 0.005f
+                  && audioDifference (renderGran (pos), renderGran (refPos)) < 1.0e-6f
+                  && audioDifference (renderGran (neg), renderGran (refNeg)) < 1.0e-6f
+                  && audioDifference (baseBuf, renderGran (gated)) == 0.0f
+                  && audioDifference (baseBuf, renderGran (bypassed)) == 0.0f,
+                     "Granular Density modulation oracle failed on osc " + std::to_string (o));
+        }
+        // Grain Spray (54 + o)
+        {
+            auto pos = base; pos.routes[0] = { 6, 54 + o, 0.5f, true };
+            auto neg = base; neg.routes[0] = { 6, 54 + o, -0.3f, true };
+            auto gated = pos; gated.routes[0].auxSource = 7;
+            auto bypassed = pos; bypassed.routes[0].enabled = false;
+            auto refPos = base; refPos.osc[idx].grainSpray = 0.8f;
+            auto refNeg = base; refNeg.osc[idx].grainSpray = 0.0f;
+            require (audioDifference (baseBuf, renderGran (pos)) > 0.005f
+                  && audioDifference (renderGran (pos), renderGran (refPos)) < 1.0e-6f
+                  && audioDifference (renderGran (neg), renderGran (refNeg)) < 1.0e-6f
+                  && audioDifference (baseBuf, renderGran (gated)) == 0.0f
+                  && audioDifference (baseBuf, renderGran (bypassed)) == 0.0f,
+                     "Granular Spray modulation oracle failed on osc " + std::to_string (o));
+        }
+    }
+}
+
+void testGlobalFxModulationAggregationAndSmoothing()
+{
+    using namespace anyvoc;
+    auto makeFxBase = []
+    {
+        SynthSettings s;
+        s.osc[0].level = 0.55f;
+        s.osc[0].position = 0.5f;
+        s.osc[0].unison = 1;
+        s.osc[0].randomUnison = false;
+        s.osc[1].level = s.osc[2].level = 0.0f;
+        s.sub = 0.0f; s.noise = 0.0f;
+        s.filterEnabled = false;
+        s.amp.attack = 0.001f; s.amp.decay = 0.01f; s.amp.sustain = 0.9f; s.amp.release = 0.02f;
+        s.drive = 0.25f;
+        s.chorus = 0.3f;
+        s.delayMix = 0.3f; s.delayTime = 0.12f; s.delayFeedback = 0.35f;
+        s.reverb = 0.3f; s.reverbSize = 0.45f;
+        s.macros[0] = 1.0f;
+        s.macros[1] = 0.0f;
+        return s;
+    };
+    const std::vector<Event> staccato {
+        { 0, juce::MidiMessage::noteOn (1, 60, 0.9f) },
+        { 4800, juce::MidiMessage::noteOff (1, 60) }
+    };
+    auto renderFx = [&] (const SynthSettings& s, const std::vector<Event>& events, int frames = 16000)
+    {
+        SynthEngine engine;
+        engine.setSettings (s);
+        engine.prepare (48000.0, 256);
+        return render (engine, frames, 127, events);
+    };
+
+    // 1. Test all 7 global FX targets (61..67): positive, negative, AUX=0, bypass
+    for (int dest = 61; dest <= 67; ++dest)
+    {
+        auto base = makeFxBase();
+        // Isolate the tested FX so its acoustic signature is unambiguous
+        base.drive = (dest == 61) ? 0.35f : 0.0f;
+        base.chorus = (dest == 62) ? 0.4f : 0.0f;
+        base.delayMix = (dest >= 63 && dest <= 65) ? 0.4f : 0.0f;
+        base.reverb = (dest >= 66 && dest <= 67) ? 0.45f : 0.0f;
+
+        auto pos = base; pos.routes[0] = { 6, dest, 0.45f, true };
+        auto neg = base; neg.routes[0] = { 6, dest, -0.30f, true };
+        auto gated = pos; gated.routes[0].auxSource = 7;
+        auto bypassed = pos; bypassed.routes[0].enabled = false;
+
+        const auto baseBuf = renderFx (base, staccato);
+        const auto posBuf = renderFx (pos, staccato);
+        const auto negBuf = renderFx (neg, staccato);
+        const auto gatedBuf = renderFx (gated, staccato);
+        const auto bypassedBuf = renderFx (bypassed, staccato);
+
+        (void) inspect (posBuf);
+        (void) inspect (negBuf);
+        require (audioDifference (baseBuf, posBuf) > 1.0e-3f && audioDifference (baseBuf, negBuf) > 1.0e-3f
+              && audioDifference (posBuf, negBuf) > 2.0e-3f,
+                 "Global FX modulation failed audible difference check on dest " + std::to_string (dest));
+        require (audioDifference (baseBuf, bypassedBuf) == 0.0f,
+                 "Bypassed Global FX route altered audio on dest " + std::to_string (dest));
+        require (audioDifference (baseBuf, gatedBuf) < 1.0e-5f,
+                 "AUX=0 Global FX route leaked modulation on dest " + std::to_string (dest));
+    }
+
+    // 2. Polyphonic global-source invariance: 3 identical unison notes with reduced osc level
+    //    vs 1 note under Free LFO / Macro -> effective Drive saturation matches reference, never 3x depth!
+    {
+        auto singleMod = makeFxBase();
+        singleMod.chorus = singleMod.delayMix = singleMod.reverb = 0.0f;
+        singleMod.drive = 0.1f;
+        singleMod.osc[0].level = 0.6f;
+        singleMod.routes[0] = { 6, 61, 0.5f, true }; // Macro 1 (1.0) -> Drive +0.5 => effective Drive 0.6
+
+        auto chordMod = singleMod;
+        chordMod.osc[0].level = 0.2f; // 3 identical notes * 0.2 = 0.6 pre-drive sum!
+
+        auto chordDirectRef = chordMod;
+        chordDirectRef.routes[0] = {};
+        chordDirectRef.drive = 0.6f; // Direct Drive = 0.6 (NOT 0.1 + 3*0.5 = 1.0!)
+
+        const std::vector<Event> threeSameNotes {
+            { 0, juce::MidiMessage::noteOn (1, 60, 0.9f) },
+            { 0, juce::MidiMessage::noteOn (2, 60, 0.9f) },
+            { 0, juce::MidiMessage::noteOn (3, 60, 0.9f) }
+        };
+        const auto modChordAudio = renderFx (chordMod, threeSameNotes, 8192);
+        const auto refChordAudio = renderFx (chordDirectRef, threeSameNotes, 8192);
+        // After the 15ms initial smooth-in (~2000 samples), steady-state must match Drive=0.6 closely
+        float steadyMaxDiff = 0.0f;
+        for (int n = 4096; n < 8192; ++n)
+            steadyMaxDiff = juce::jmax (steadyMaxDiff, std::abs (modChordAudio.getSample (0, n) - refChordAudio.getSample (0, n)));
+        require (steadyMaxDiff < 1.0e-4f,
+                 "Polyphonic Macro/Free-LFO Global FX aggregation multiplied depth by voice count instead of averaging");
+    }
+
+    // 3. Zipper-noise & sudden polyphonic voice-join / voice-steal smoothness check under fast Delay Time & Drive modulation
+    {
+        auto mod = makeFxBase();
+        mod.chorus = mod.reverb = 0.0f;
+        mod.drive = 0.2f;
+        mod.delayMix = 0.5f;
+        mod.delayTime = 0.2f;
+        mod.lfoRate[0] = 9.0f;
+        mod.routes[0] = { 4, 61, 0.7f, true }; // Velocity -> Drive
+        mod.routes[1] = { 1, 64, 0.15f, true }; // Free LFO -> Delay Time
+        std::vector<Event> joins;
+        for (int k = 0; k < 8; ++k)
+            joins.push_back ({ k * 900, juce::MidiMessage::noteOn (1, 48 + k * 3, k % 2 == 0 ? 0.15f : 1.0f) });
+        const auto buf = renderFx (mod, joins, 9600);
+        (void) inspect (buf);
+        float maxStep = 0.0f;
+        for (int n = 1; n < buf.getNumSamples(); ++n)
+            maxStep = juce::jmax (maxStep, std::abs (buf.getSample (0, n) - buf.getSample (0, n - 1)));
+        require (maxStep < 0.35f, "Unexpected click/zipper step discontinuity during polyphonic FX modulation");
+    }
+}
+
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI initialiseJuce;
@@ -4811,6 +5252,9 @@ int main (int argc, char* argv[])
         , { "Macro live base/amount smoothing and immediate graph removal", testMacroSmoothingAndRemoval }
         , { "Macro row permutation during smoothing, legacy identity and partition", testMacroPermutationAndCompatibility }
         , { "Macro coherent concurrent eight-value and voice telemetry", testMacroCoherentTelemetry }
+        , { "Extended oscillator, sub, noise and filter keytrack modulation oracles", testExtendedSourceAndFilterModulationOracles }
+        , { "Extended granular size, density and spray per-voice modulation oracles", testExtendedGranularModulationOracles }
+        , { "Global FX targets polyphonic aggregation, tail continuity and smoothing", testGlobalFxModulationAggregationAndSmoothing }
     };
     int failures = 0;
     for (const auto& test : tests)
