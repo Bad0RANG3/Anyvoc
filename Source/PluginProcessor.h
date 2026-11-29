@@ -64,7 +64,23 @@ public:
     int getWarpMode(int oscillator, int slot) const;
     void setWarpMode(int oscillator, int slot, int mode);
     bool importSample(int, const juce::File&);
+    // Import never mutates the instrument when it fails. The report says what the
+    // file actually was and whether the 48 kHz resampler changed its rate, so the
+    // editor can tell the player instead of silently converting behind their back.
+    struct ImportReport
+    {
+        bool success = false;
+        double sourceSampleRate = 0.0;
+        int sourceChannels = 0;
+        int sourceBitsPerSample = 0;
+        bool sourceFloatingPoint = false;
+        bool resampled = false;
+        juce::String message;
+    };
+    ImportReport importSampleWithReport(int, const juce::File&);
+    ImportReport importWavetableWithReport(int, const juce::File&);
     juce::String getSampleName(int) const;
+    std::uint64_t getSampleRevision(int oscillator) const { return oscillator>=0 && oscillator<3 ? sampleRevisions[static_cast<size_t>(oscillator)].load() : 0; }
     float getSamplePreview(int oscillator, float position) const;
     bool assignModulation(int source, int destination, float amount = .25f,
                           const std::function<bool()>& isCurrent = {});
@@ -123,6 +139,7 @@ private:
     struct WaveAsset { juce::String name; juce::MemoryBlock data; bool normalise=true; };
     std::array<std::shared_ptr<const WaveAsset>,3> assets;
     std::array<std::atomic<std::uint64_t>,3> wavetableRevisions{};
+    std::array<std::atomic<std::uint64_t>,3> sampleRevisions{};
     std::array<std::shared_ptr<const WaveAsset>,3> sampleAssets;
     std::array<std::shared_ptr<const anyvoc::Wavetable>,3> preparedTables;
     std::array<std::shared_ptr<const anyvoc::SampleData>,3> preparedSamples;
@@ -130,7 +147,7 @@ private:
     std::shared_ptr<const anyvoc::SampleData> factorySample;
     static std::shared_ptr<const WaveAsset> encodeSample(const juce::AudioBuffer<float>&, const juce::String&);
     static std::shared_ptr<const WaveAsset> encodeWavetable(const juce::AudioBuffer<float>&, const juce::String&, bool normalise);
-    struct OscParams { std::atomic<float> *position,*level,*semi,*fine,*unison,*detune,*pan,*mode,*root,*loop,*reverse,*grainSize,*grainDensity,*grainSpray; };
+    struct OscParams { std::atomic<float> *position,*level,*semi,*fine,*unison,*detune,*pan,*mode,*root,*loop,*reverse,*grainSize,*grainDensity,*grainSpray,*highQuality; };
     struct EnvParams {
         std::atomic<float> *attack,*decay,*sustain,*release,*delay,*hold,*attackCurve,*decayCurve,*releaseCurve,*tempoSync;
         std::array<std::atomic<float>*,5> divisions;

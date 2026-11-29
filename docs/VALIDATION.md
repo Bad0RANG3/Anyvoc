@@ -1,9 +1,10 @@
 # Anyvoc 验证记录入口
 
-当前源码为 **0.22.0（Stage 2 扩展调制目标）**。[本版验证](VALIDATION-0.22.0.md)记录调制目标 36→68、参数 1,256→1,320、`storedRouteFieldCount` 19→21、schema 14→15：正式无插桩 Release、**230 组（78／136／10／6，207.82 秒）**、pluginval strictness 5（seed `0x53014f5`）、四份核心演示对冻结 0.20.4 的逐字节回归、27 份 raw float32 缓存回归（`3,250,368` 字节、`audio_bytes_exact: true`）、92 张界面预览与候选包完整性校验全部通过。[本版实时记录](REALTIME-0.22.0.md)记录 8 场景 × 60 秒 × 3 轮（270,000 块）实机回调，其中 `matrix-extended` 与 `matrix-fx` 两组新增满载场景各 0 次超预算。候选入口为 `dist/Anyvoc-0.22.0-Windows/Anyvoc.exe`，最终结果以包外 `dist/Anyvoc-0.22.0-PackageVerification.json` 为准。[云端 CI](GITHUB-CI-0.22.0.md) 已在提交 `7f6d8da` 上全绿：230 组及独立工具 20／12／7／27 项通过。规则见[扩展调制目标实现合同](MODULATION_TARGETS_V2.md)。
+当前源码为 **0.23.0（Stage 3A 音质与波表编辑升级）**。[本版验证](VALIDATION-0.23.0.md)记录逐振荡器高质量插值开关（`oscNHighQuality`，schema 16）、波表公式生成器与三个新帧工具、导入报告与 6 种位深覆盖、参数 1,320→1,323：正式无插桩 Release、**236 组（79／139／12／6，204.78 秒）**、pluginval strictness 5（seed `0x50173ef`）、四份核心演示对冻结 0.20.4 的逐字节回归、27 份 raw float32 缓存回归（`3,250,368` 字节、`audio_bytes_exact: true`）、92 张界面预览、14 个混叠量化 case 与候选包完整性校验全部通过。门禁行（24 kHz 源 6 kHz 纯音 ×1.498）带外能量 **−26.39 → −42.84 dB（改善 16.45 dB）**；HQ 打开状态的代价由 `--benchmark-interpolation` 记录（采样 +4.0～4.3%、颗粒 +41.1%、波表 16 声部 unison +54.1%）。候选入口为 `dist/Anyvoc-0.23.0-Windows/Anyvoc.exe`，最终结果以包外 `dist/Anyvoc-0.23.0-PackageVerification.json` 为准。**0.23.0 的云端 CI 尚未运行**，须按实际 head SHA 另核；[0.22.0 的云端 CI](GITHUB-CI-0.22.0.md)结论不延伸至本版。质量规则与两种度量见[插值质量说明](AUDIO_QUALITY.md)。
 
-原生演奏、真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收；`matrix` 场景的残余超预算计数经同机交替 A/B 证明会随时段漂移，不作为版本判据。离线平均性能与静音探针不保证实时无掉音。
+原生演奏、真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收。**本版没有重跑实机探针**：HQ 默认关闭时 DSP 指令流与 0.22.0 相同，实机数据沿用[0.22.0 实时记录](REALTIME-0.22.0.md)；HQ 打开状态没有实机数据。离线平均性能与静音探针不保证实时无掉音。
 
+- [0.23.0 音质与波表编辑升级](VALIDATION-0.23.0.md)、[插值质量说明](AUDIO_QUALITY.md)、[混叠量化报告](aliasing-report-0.23.0.json)、[pluginval 日志](pluginval-0.23.0.txt)。
 - [0.22.0 扩展调制目标](VALIDATION-0.22.0.md)、[实时记录](REALTIME-0.22.0.md)、[云端 CI](GITHUB-CI-0.22.0.md)、[pluginval 日志](pluginval-0.22.0.txt)、[目标合同](MODULATION_TARGETS_V2.md)。
 - [0.21.0 实时性能与可靠性](VALIDATION-0.21.0.md)：DSP 热路径优化、四演示与 27 例缓存逐字节不变、224 组；[实时记录](REALTIME-0.21.0.md)。
 - [0.20.4 候选记录](VALIDATION-0.20.4.md)：ARP 私有 MIDI 缓冲修复，五类有界私有调用 43→0，12 个音频文件及 manifest 逐字节一致；[云端 CI](GITHUB-CI-0.20.4.md) 与 [实机基线](REALTIME-0.20.4.md)。

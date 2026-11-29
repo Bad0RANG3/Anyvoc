@@ -48,6 +48,24 @@ public:
     // Phase-only edits never give a silent partial a nonzero amplitude.
     bool setHarmonics (int frame, const std::vector<HarmonicEdit>& edits);
     bool generate (int frame, int shape); // Sine, triangle, saw, square, noise, clear
+    // Formula generator. `t` is the phase 0..1, `pi`, `e` and `tau` are constants,
+    // and the one-argument functions are sin, cos, tan, asin, acos, atan, sinh,
+    // cosh, tanh, abs, sqrt, exp, log, log2, log10, floor, ceil, round, trunc,
+    // sign and fract; min/max/pow take two arguments and clamp takes three.
+    // Expressions are capped at 512 characters and 32 levels of nesting, and a
+    // render that is not finite, or louder than the 128 full-scale ceiling the
+    // document already enforces, rejects the whole edit and names the sample.
+    // On success the frame is committed, so TABLE UNDO restores it.
+    bool generateFromFormula (int frame, const juce::String& expression, juce::String& error);
+    static bool validateFormula (const juce::String& expression, juce::String& error);
+    // Rotate the frame in the frequency domain so harmonic 1 starts at phase
+    // zero. Every harmonic keeps its amplitude; only the starting angle moves.
+    bool phaseAlign (int frame);
+    // Zero every harmonic above `keepHarmonics` (1..1023) and keep the rest.
+    bool spectralFilter (int frame, int keepHarmonics);
+    // Blend `first` into `second`: second becomes (1-mix)*second + mix*first.
+    // `first` is never modified, so a two-ended morph keeps its endpoints.
+    bool crossfadeFrames (int first, int second, float mix);
     bool duplicateFrame (int frame);
     bool deleteFrame (int frame);
     // Spectral mode follows the shortest phase arc; half-turn ties within
@@ -55,7 +73,6 @@ public:
     // the audible endpoint's phase (amplitude <=1e-6 is phase-silent).
     bool morph (int first, int last, int mode = 0); // 0 waveform, 1 spectral
     bool processFrame (int frame, int operation); // Normalize, remove DC, invert, periodic smooth
-
     void beginEdit();
     void endEdit();
     bool canUndo() const;

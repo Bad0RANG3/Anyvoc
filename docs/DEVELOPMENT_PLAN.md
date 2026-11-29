@@ -1,9 +1,9 @@
 # Anyvoc 分阶段开发与验收文档
 
-> **文档定位**：本文档基于仓库当前基线（**`0.22.0` / Windows x64**）编写，定义从当前进度到 **1.0 正式版**的完整分阶段开发计划。  
+> **文档定位**：本文档基于仓库当前基线（**`0.23.0` / Windows x64**）编写，定义从当前进度到 **1.0 正式版**的完整分阶段开发计划。  
 > 每一阶段均明确规定 **做什么（交付范围）**、**怎么验收（可复现命令、用例与证据）**、**到什么程度算完成（量化准出标准 DoD）**，以及**明确不能算完成的边界**。
 >
-> **状态说明**：**Stage 0、Stage 1（`0.21.0`）已交付；Stage 2（`0.22.0`）的自动化门禁全部通过，但「原生实机手工验收」一项未完成，因此 Stage 2 记为「自动化完成、原生待补」**（逐条见 [VALIDATION-0.22.0.md](VALIDATION-0.22.0.md) 与本文件各阶段 Exit Gate）。本文档为后续阶段的规划与执行基准，不改写任何已冻结版本的历史验收结论。当前进度摘要见 [STATUS.md](STATUS.md)，交接点见 [HANDOFF.md](HANDOFF.md)。
+> **状态说明**：**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0`）与 Stage 3A（`0.23.0`）已交付；其中 Stage 2 与 Stage 3A 的自动化门禁全部通过，但「原生实机手工验收」一项未完成，因此记为「自动化完成、原生待补」**（逐条见 [VALIDATION-0.23.0.md](VALIDATION-0.23.0.md)、[VALIDATION-0.22.0.md](VALIDATION-0.22.0.md) 与本文件各阶段 Exit Gate）。本文档为后续阶段的规划与执行基准，不改写任何已冻结版本的历史验收结论。当前进度摘要见 [STATUS.md](STATUS.md)，交接点见 [HANDOFF.md](HANDOFF.md)。
 
 ---
 
@@ -11,21 +11,21 @@
 
 ### 1.1 代码库与技术栈全景
 
-| 维度 | 当前基线（0.22.0） | 对应文件 / 入口 |
+| 维度 | 当前基线（0.23.0） | 对应文件 / 入口 |
 | --- | --- | --- |
 | **定位与协议** | 原创混合合成器（Windows x64 独立版 + VST3），AGPL-3.0；长期以 Serum 2 体验为参考，**不声称等价，不支持 Serum 预设** | [README.md](../README.md)、[LICENSE](../LICENSE) |
 | **构建与依赖** | C++17、CMake ≥ 3.22、VS 2022 MSVC v143 `/MT`、固定 **JUCE 8.0.12**（`29396c22c93392d6738e021b83196283d6e4d850`） | [CMakeLists.txt](../CMakeLists.txt)、[scripts/build.ps1](../scripts/build.ps1) |
 | **DSP 引擎** | 16 复音；3 振荡器（Wavetable / Sample / Granular，1–7 Unison，双层 Warp 与 FM/PM/AM/RM）；Sub + Noise；双滤波（12/24 dB、串并联、分源路由）；4 包络；10 LFO（含 33 点 Custom、Lorenz/Rössler Chaos、Swing、20–1000 Hz Audio Rate）；32 行矩阵（25 源 / **68 目标**）；8 宏（含单采样反馈与 EV 快照）；两层精确曲率缓存（+12 KiB）；Drive / Chorus / Delay / Reverb | [SynthEngine.h](../Source/SynthEngine.h)、[SynthEngine.cpp](../Source/SynthEngine.cpp)、[ModulationRoute.h](../Source/ModulationRoute.h)、[ChaosLfoModel.h](../Source/ChaosLfoModel.h) |
-| **处理器与状态** | **1,320 个宿主参数**、**状态 schema 15**、**28 个工厂音色**；SoundHistory 撤销/重做；**672** 字段无锁原子路由镜像（`RoutePublicationScope`）；16 通道 × 128 音高计数式 ARP（已保留私有 `arpMidi` 预留存储） | [PluginProcessor.h](../Source/PluginProcessor.h)、[PluginProcessor.cpp](../Source/PluginProcessor.cpp) |
+| **处理器与状态** | **1,323 个宿主参数**、**状态 schema 16**、**28 个工厂音色**；SoundHistory 撤销/重做；**672** 字段无锁原子路由镜像（`RoutePublicationScope`）；16 通道 × 128 音高计数式 ARP（已保留私有 `arpMidi` 预留存储） | [PluginProcessor.h](../Source/PluginProcessor.h)、[PluginProcessor.cpp](../Source/PluginProcessor.cpp) |
 | **界面与离线模型** | PLAY 入门页 + SYNTH / FILTER / MOD / FX 深度页、Wavetable Lab、LFO Lab（曲线工具 + Chaos 轨迹）、Preset Browser；默认 `1120×760`、最小 `1008×684` | [PluginEditor.cpp](../Source/PluginEditor.cpp)、[WavetableDocument.cpp](../Source/WavetableDocument.cpp)、[LfoCurveDocument.cpp](../Source/LfoCurveDocument.cpp)、[PresetLibrary.cpp](../Source/PresetLibrary.cpp) |
-| **自动化验证** | 4 套 CTest 共 **230 组**（Engine 78 / Processor 136 / Wavetable 10 / PresetLibrary 6）；92 张 UI 静态预览；4 份核心 WAV 演示回归 + 27 份 raw float32 缓存回归；`pluginval` strictness 5；可选 `AnyvocRealtimeProbe`（含 `matrix-extended`／`matrix-fx` 场景）与隔离 `AnyvocMidiAllocationProbe` | [Tests/](../Tests/)、[scripts/](../scripts/)、[.github/workflows/windows.yml](../.github/workflows/windows.yml) |
+| **自动化验证** | 4 套 CTest 共 **236 组**（Engine 79 / Processor 139 / Wavetable 12 / PresetLibrary 6）；92 张 UI 静态预览；4 份核心 WAV 演示回归 + 27 份 raw float32 缓存回归；`--aliasing-report`（14 个 case）与 `--benchmark-interpolation` 两个离线报告入口；`pluginval` strictness 5；可选 `AnyvocRealtimeProbe`（含 `matrix-extended`／`matrix-fx` 场景）与隔离 `AnyvocMidiAllocationProbe` | [Tests/](../Tests/)、[scripts/](../scripts/)、[.github/workflows/windows.yml](../.github/workflows/windows.yml) |
 
 ### 1.2 不可突破的工程红线（全局约束）
 
 以下规则贯穿所有后续阶段，违反任意一条即视为阶段验收不通过：
 
 1. **宿主参数与状态向后兼容**：
-   - 已发布的 **1,256 个宿主参数**（ID、顺序、范围、选项、默认值、版本提示）与 **0–35 号历史调制目标编号**、**0–24 号调制源编号**永久冻结，**禁止重排、改名或删除**；0.22.0 在尾部追加的 64 个 schema-15 参数与 36–67 号扩展目标的绑定关系一经发布同样冻结。
+   - 已发布的 **1,256 个宿主参数**（ID、顺序、范围、选项、默认值、版本提示）与 **0–35 号历史调制目标编号**、**0–24 号调制源编号**永久冻结，**禁止重排、改名或删除**；0.22.0 在尾部追加的 64 个 schema-15 参数与 36–67 号扩展目标的绑定关系一经发布同样冻结；0.23.0 追加的 3 个 schema-16 `oscNHighQuality` 参数与 `OscSettings::highQuality` 的绑定同理。
    - 新增参数只能**尾部追加**，并同步递增 `schema` 版本号；旧 `schema 1..N-1` 缺省字段按明确默认值迁移；当前 `schema` 遇缺字段、重复字段或非法值必须**原子拒绝**（不破坏当前声音与历史）。
    - 已有 **28 个工厂音色**的名称、顺序与预期听感不得无故破坏；若因 Bug 修复导致旧音频变化，必须保留前后可复现对比并书面解释。
 2. **音频线程安全红线**：
@@ -45,11 +45,11 @@
 | 门禁项 | 验收方法 | 达标标准 |
 | --- | --- | --- |
 | **G1. 正式无插桩构建** | `cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DANYVOC_BUILD_TESTS=ON -DANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF` + Release 构建 | 退出码 0；Standalone / VST3 / 测试可执行文件的 PE `FileVersion` 一致；无诊断宏与强制包含；固定 JUCE 提交未被私自改动。 |
-| **G2. 全量 CTest 回归** | `ctest --test-dir build -C Release --output-on-failure --output-junit ...` | 四套目标全部通过，0 FAIL；总组数只允许随有评审的新增测试单调增加（0.22.0 基线 **230 组**）。 |
+| **G2. 全量 CTest 回归** | `ctest --test-dir build -C Release --output-on-failure --output-junit ...` | 四套目标全部通过，0 FAIL；总组数只允许随有评审的新增测试单调增加（0.23.0 基线 **236 组**）。 |
 | **G3. 音频与独立分析回归** | 运行 `AnyvocProcessorTests.exe` 生成 4 份核心 WAV（Legacy / Motion / Chaos / Macro），对比冻结基线 + 执行 `analyze-macro-demo.py` & `analyze-chaos-demo.py` | 48 kHz / 24-bit / 双声道帧长精确匹配；无 NaN/Inf、无意外静音或满幅削波；未改算法的旧演示逐字节一致（若有意改动则附差异归因报告）；分析脚本 `status == PASS`。 |
 | **G4. VST3 规范校验** | `Start-Process pluginval.exe --strictness-level 5 --validate Anyvoc.vst3 -Wait -PassThru` | 进程正常退出码 0；日志完整输出目标版本、模块路径、随机 seed 与末尾 `SUCCESS`。 |
 | **G5. UI 静态布局回归** | `AnyvocProcessorTests.exe --preview <dir>` | 退出码 0；生成全部预期 PNG（基线 ≥92 张）；人工抽检本次变动页及 `Play` / 矩阵 / 最小窗口 `1008×684`，无文字裁切、重叠或控件串页，记录具体抽检文件名。 |
-| **G6. 工具自检与 CI 闭环** | 推送最终提交至 GitHub，按完整 `HEAD SHA` 核对 Actions `windows.yml` | 本地与云端 220+ CTest、探针 `--help`、分析器（20）/ 缓存比较器（12）/ 运行器（7）/ MIDI 比较器（27）全部 PASS；CI 结果绑定最终提交 SHA。 |
+| **G6. 工具自检与 CI 闭环** | 推送最终提交至 GitHub，按完整 `HEAD SHA` 核对 Actions `windows.yml` | 本地与云端 236 CTest、探针 `--help`、分析器（20）/ 缓存比较器（12）/ 运行器（7）/ MIDI 比较器（27）全部 PASS；CI 结果绑定最终提交 SHA。 |
 | **G7. 发行包与文档同步** | `scripts/package.ps1` → `scripts/package-source.py` → `scripts/verify-release.py` | Windows ZIP 与完整源码 ZIP 通过 CRC、路径安全、精确文件集合、内容与哈希校验；包外 `PackageVerification.json` 为 PASS；`STATUS.md` / `VALIDATION-x.y.z.md` / `TESTING.md` 与实际二进制一致。 |
 
 ---
@@ -227,7 +227,9 @@ flowchart TD
   - 公式编辑器单元测试：覆盖合法表达式、除零/NaN/Inf、超长输入、非法语法拒绝、Undo/Redo 与 `.anyvoc` 往返。
   - 旧 28 工厂音色回归：若音质改进改变旧算法输出，需提供明确“传统/高质量”开关或记录受影响预设的听音与频谱对照。
 - **到什么程度算完成**：
-  - [ ] G1–G7 通过；变调/Warp 混叠量化指标确有改善且 CPU 代价在可接受范围并已记录；公式解析器零崩溃、100% 通过 fuzz/边界用例；导入失败零破坏。
+  - [x] G1–G7 通过；变调/Warp 混叠量化指标确有改善且 CPU 代价在可接受范围并已记录；公式解析器零崩溃、100% 通过 fuzz/边界用例；导入失败零破坏。
+  - [ ] **未完成项**：可撤销的**完整资源快照**（整表/整采样级事务）尚未实现，目前撤销粒度仍是单帧与导入。按变调比自动切换的带限重采样（windowed-sinc）也未实现，本版只有两档读内核，见[插值质量](AUDIO_QUALITY.md)。
+  - > 已完成部分于 **2026-11-30** 按 [0.23.0 验证报告](VALIDATION-0.23.0.md)、[插值质量说明](AUDIO_QUALITY.md) 与 [混叠量化报告](aliasing-report-0.23.0.json) 逐条核对：门禁 236 组全绿、混叠在门禁行改善 16.45 dB、CPU 代价已实测入档（采样 +4.0～4.3%、颗粒 +41.1%、波表 16 声部 unison +54.1%）、公式解析器覆盖 19 个被拒与 19 个被接受表达式且零崩溃、导入失败保留原声音并有 6 种位深覆盖。
 
 #### 子阶段 3B：多采样（Multisample）与 SFZ 支持（`0.23.5`）
 - **完成什么**：

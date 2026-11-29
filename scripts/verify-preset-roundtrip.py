@@ -1,7 +1,7 @@
-"""Compare two saved Anyvoc schema-14 or schema-15 presets without loading plugin code.
+"""Compare two saved Anyvoc schema-14, schema-15 or schema-16 presets without loading plugin code.
 
 Checks every parameter the schema declares (1,256 for schema 14, 1,320 for
-schema 15), other saved state, and embedded WAV bytes.
+schema 15, 1,323 for schema 16), other saved state, and embedded WAV bytes.
 Optionally checks an original 48-kHz PCM16 mono sample against the embedded
 PCM24 sample. This verifies stored data, not audio playback or native actions.
 """
@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 
 
 MAX_PRESET_BYTES = 40 * 1024 * 1024
-SCHEMA_PARAMETER_COUNTS = {14: 1256, 15: 1320}
+SCHEMA_PARAMETER_COUNTS = {14: 1256, 15: 1320, 16: 1323}
 JUCE_ALPHABET = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
 IDENTITY_ATTRIBUTES = {"presetName", "presetId"}
 
@@ -286,14 +286,14 @@ def main():
     failures = []
     report = {
         "generated_utc": datetime.now(timezone.utc).isoformat(), "status": "FAIL", "failures": failures,
-        "scope": ("Independent schema-14/schema-15 stored-state and embedded-WAV comparison; "
+        "scope": ("Independent schema-14/schema-15/schema-16 stored-state and embedded-WAV comparison; "
                   "Python standard library only"),
         "limitations": [
             "Does not execute Anyvoc, prove native exit/restart, or prove the original path was unavailable.",
             "Does not measure rendered audio, listening quality, real-time performance, or DAW compatibility.",
             "Checks every parameter ID the stored schema declares (1256 for schema 14, 1320 for"
-            " schema 15) and exact saved values against each other, not a production parameter"
-            " registry or ranges.",
+            " schema 15, 1323 for schema 16) and exact saved values against each other, not a"
+            " production parameter registry or ranges.",
             "Optional source comparison covers only 48-kHz PCM16 mono to embedded PCM24 mono; resampling is outside scope.",
             "Runtime voices, modulation history, GUI navigation, and undo history are not preset assets.",
         ],

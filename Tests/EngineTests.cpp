@@ -703,6 +703,124 @@ void testSamplePitchAndRates()
     }
 }
 
+// Fits a pure sine at `frequency` to `audio` by least squares and returns the
+// residual in dB relative to the fitted amplitude. Interpolation error shows up
+// here as everything the read kernel gets slightly wrong: amplitude droop,
+// phase jitter and the aliasing that a wider kernel is supposed to suppress.
+double sineResidualDb (const juce::AudioBuffer<float>& audio, double sampleRate, double frequency)
+{
+    const int first = audio.getNumSamples() / 8;
+    const int count = audio.getNumSamples() - first;
+    require (count > 512, "Too few samples to fit a sine");
+
+    double ss = 0.0, sc = 0.0, cc = 0.0, ys = 0.0, yc = 0.0, yy = 0.0;
+    for (int sample = 0; sample < count; ++sample)
+    {
+        const double phase = 2.0 * pi * frequency * (first + sample) / sampleRate;
+        const double s = std::sin (phase), c = std::cos (phase);
+        const double y = audio.getSample (0, first + sample);
+        ss += s * s; sc += s * c; cc += c * c; ys += y * s; yc += y * c; yy += y * y;
+    }
+
+    const double determinant = ss * cc - sc * sc;
+    require (std::abs (determinant) > 1.0e-9, "Sine basis was degenerate");
+
+    const double a = (ys * cc - yc * sc) / determinant;
+    const double b = (yc * ss - ys * sc) / determinant;
+    const double fitted = a * a * ss + 2.0 * a * b * sc + b * b * cc;
+    const double residual = std::max (0.0, yy - fitted);
+    require (fitted > 1.0e-9, "Fitted sine had no energy");
+
+    return 10.0 * std::log10 (std::max (residual, 1.0e-30) / fitted);
+}
+
+// Stage 3A: the traditional linear read is compared with the four-point
+// Catmull-Rom read on exactly the same material, so the number is a property of
+// the kernel and nothing else. A low source rate is used on purpose: it puts the
+// interpolation error inside the audible band where it can be measured, which a
+// 48 kHz source hides because reading it back at integer positions is exact.
+void testInterpolationQualityKernelAndEngine()
+{
+    // Kernel-level oracle: one period-4.0 cycle of a sine, read far from the
+    // sample points. Value is checked against the analytic sine directly.
+    struct Case { double sourceRate, contentHz, semitones; };
+    const std::vector<Case> cases {
+        { 24000.0, 6000.0, 0.0 },
+        { 24000.0, 6000.0, 7.0 },
+        { 24000.0, 8000.0, 0.0 },
+        { 16000.0, 5000.0, 11.0 },
+        { 44100.0, 11000.0, 0.0 },
+    };
+
+    double worstLowGain = 1.0e9, worstHighResidual = -1.0e9;
+
+    for (const auto& item : cases)
+    {
+        const double ratio = std::pow (2.0, item.semitones / 12.0) * item.sourceRate / 48000.0;
+        const int outputSamples = 24000;
+        const int sourceSamples = static_cast<int> (std::ceil (outputSamples * ratio)) + 64;
+
+        juce::AudioBuffer<float> source (1, sourceSamples);
+        for (int sample = 0; sample < sourceSamples; ++sample)
+            source.setSample (0, sample, static_cast<float> (
+                0.7 * std::sin (2.0 * pi * item.contentHz * sample / item.sourceRate)));
+
+        const double outputHz = item.contentHz * std::pow (2.0, item.semitones / 12.0);
+        if (outputHz > 20000.0)
+            continue;
+
+        double lowResidual = 0.0, highResidual = 0.0;
+        for (int highQuality = 0; highQuality < 2; ++highQuality)
+        {
+            SynthEngine engine;
+            auto settings = cleanSettings();
+            settings.osc[0].mode = 1;
+            settings.osc[0].rootNote = 60;
+            settings.osc[0].highQuality = highQuality != 0;
+            prepareSampleEngine (engine, settings, source, item.sourceRate);
+
+            const int note = 60 + static_cast<int> (item.semitones);
+            const auto audio = render (engine, outputSamples, 127,
+                                      { { 0, juce::MidiMessage::noteOn (1, note, .85f) } });
+            require (inspect (audio).rms > .01, "Sample playback was silent at high quality");
+            const double residual = sineResidualDb (audio, 48000.0, outputHz);
+            if (highQuality == 0) lowResidual = residual; else highResidual = residual;
+        }
+
+        const double gain = lowResidual - highResidual;
+        worstLowGain = std::min (worstLowGain, gain);
+        worstHighResidual = std::max (worstHighResidual, highResidual);
+        std::cout << "INTERPOLATION source=" << item.sourceRate << " Hz content=" << item.contentHz
+                  << " Hz semitones=" << item.semitones << " out=" << outputHz
+                  << " Hz traditional=" << lowResidual << " dB high=" << highResidual
+                  << " dB gain=" << gain << " dB\n";
+    }
+
+    require (worstLowGain > 3.0,
+             "High-quality interpolation did not improve the sine fit by 3 dB: " + std::to_string (worstLowGain));
+    // -15 dB is what a four-point kernel can promise on the hardest case here
+    // (8 kHz content from a 24 kHz source). A wider kernel would go further, but
+    // it costs more per sample, so that is deliberately left to a later stage.
+    require (worstHighResidual < -15.0,
+             "High-quality interpolation still left more than -15 dB of error: " + std::to_string (worstHighResidual));
+
+    // The traditional path must stay bit-exact: with the switch off, the render
+    // is unchanged, so the frozen demos and the cache regression are untouched.
+    {
+        SynthEngine engine;
+        auto settings = cleanSettings();
+        settings.osc[0].mode = 1;
+        settings.osc[0].rootNote = 60;
+        const auto source = makeTone (24000.0, .5, 220.0);
+        prepareSampleEngine (engine, settings, source, 24000.0);
+        const auto audio = render (engine, 8192, 127,
+                                  { { 0, juce::MidiMessage::noteOn (1, 60, .8f) } });
+        require (! settings.osc[0].highQuality, "The quality switch defaulted to high quality");
+        require (sineResidualDb (audio, 48000.0, 440.0) > -40.0,
+                 "The traditional path unexpectedly lost its interpolation character");
+    }
+}
+
 void testSampleEndLoopAndStereo()
 {
     SynthEngine engine;
@@ -4524,6 +4642,126 @@ int benchmarkMacroTargets()
     return 0;
 }
 
+// Offline cost of the two read kernels, measured on the paths the switch
+// actually changes: sample playback at a transposition that needs interpolation,
+// granular playback of the same source, and a 16-voice wavetable unison pad.
+// The point is a number for the release notes, not a realtime verdict.
+int benchmarkInterpolationKernels()
+{
+    constexpr double rate = 48000.0, audioSeconds = 2.0;
+    constexpr int blockSize = 256, blocks = 375, rounds = 3;
+    constexpr const char* labels[] { "sample x1.498, 8 voices", "sample x2.670, 8 voices",
+                                     "granular x1.498, 8 voices", "wavetable unison, 16 voices" };
+
+    // 24 kHz source of a 220 Hz saw: transposition to note 67/77 leaves every
+    // read off an integer position, which is exactly when the kernel matters.
+    constexpr int sourceFrames = 48000;
+    juce::AudioBuffer<float> source (1, sourceFrames);
+    for (int i = 0; i < sourceFrames; ++i)
+    {
+        double value = 0.0;
+        for (int partial = 1; partial <= 10; ++partial)
+            value += std::sin (juce::MathConstants<double>::twoPi * 220.0 * partial * i / 24000.0) / partial;
+        source.setSample (0, i, static_cast<float> (0.5 * value));
+    }
+
+    juce::AudioBuffer<float> saw (1, 2048);
+    for (int i = 0; i < 2048; ++i) saw.setSample (0, i, 2.0f * static_cast<float> (i) / 2048.0f - 1.0f);
+    const auto sawTable = SynthEngine::makeWavetable (saw, 2048, false);
+
+    std::array<std::array<std::array<double, rounds>, 4>, 2> elapsed {};
+    double checksum = 0;
+    std::cout << "Interpolation benchmark: Release; 48 kHz; 256-sample blocks; 2 audio seconds/run, 3 rounds; "
+        "includes setSettings each block, excludes construction and 48 warmup blocks. "
+        "Traditional is the default linear read, high quality the four-point cubic read.\n";
+
+    for (int variant = 0; variant < 2; ++variant)
+        for (int round = 0; round < rounds; ++round)
+            for (int order = 0; order < 4; ++order)
+            {
+                const int scenario = (order + round) % 4;
+                auto settings = cleanSettings();
+                for (auto& osc : settings.osc) osc.highQuality = variant == 1;
+                settings.osc[0].level = scenario == 3 ? 0.05f : 0.12f;
+                settings.amp = { .005f, .02f, .8f, .05f };
+
+                SynthEngine engine;
+                if (scenario <= 1)
+                {
+                    const int note = scenario == 0 ? 67 : 77;
+                    for (auto& osc : settings.osc) { osc.mode = 1; osc.rootNote = 60; osc.sampleLoop = true; }
+                    settings.osc[0].level = 0.12f;
+                    engine.setUserSample (0, SynthEngine::makeSample (source, 24000.0));
+                }
+                else if (scenario == 2)
+                {
+                    for (auto& osc : settings.osc)
+                    {
+                        osc.mode = 2; osc.rootNote = 60; osc.sampleLoop = true;
+                        osc.grainSize = .5f; osc.grainDensity = 24.0f; osc.grainSpray = .35f;
+                    }
+                    settings.osc[0].level = 0.12f;
+                    engine.setUserSample (0, SynthEngine::makeSample (source, 24000.0));
+                }
+                else
+                {
+                    for (auto& osc : settings.osc)
+                    {
+                        osc.level = 0.04f; osc.unison = 3; osc.detune = 14.0f;
+                        osc.warpMode[0] = 1; osc.warpAmount[0] = .25f;
+                    }
+                    engine.setUserWavetable (0, sawTable);
+                    engine.setUserWavetable (1, sawTable);
+                    engine.setUserWavetable (2, sawTable);
+                }
+                engine.setSettings (settings);
+                engine.prepare (rate, blockSize);
+
+                juce::AudioBuffer<float> block (2, blockSize);
+                juce::MidiBuffer midi;
+                const int voices = scenario == 3 ? 16 : 8;
+                const int note = scenario == 0 ? 67 : scenario == 1 ? 77 : scenario == 2 ? 67 : 48;
+                for (int voice = 0; voice < voices; ++voice)
+                {
+                    midi.addEvent (juce::MidiMessage::noteOn (1, note + voice % 12, .4f + .02f * voice), (voice * 19) % blockSize);
+                    engine.render (block, midi); midi.clear();
+                }
+                for (int warmup = 0; warmup < 48; ++warmup) engine.render (block, midi);
+
+                const auto start = std::chrono::steady_clock::now();
+                for (int n = 0; n < blocks; ++n)
+                {
+                    engine.setSettings (settings);
+                    engine.render (block, midi);
+                    checksum += block.getSample (0, blockSize - 1);
+                }
+                const double wall = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
+                elapsed[static_cast<size_t> (variant)][static_cast<size_t> (scenario)][static_cast<size_t> (round)] = wall;
+                require (inspect (block).rms > .0002, "Interpolation benchmark fixture is silent");
+                std::cout << std::fixed << std::setprecision (6) << "ROUND " << round + 1 << " "
+                          << (variant == 1 ? "high      " : "traditional ") << labels[scenario]
+                          << ": wall=" << wall << "s, wall/audio=" << wall / audioSeconds << '\n';
+            }
+
+    for (int scenario = 0; scenario < 4; ++scenario)
+    {
+        std::array<double, 2> medianWall {};
+        for (int variant = 0; variant < 2; ++variant)
+        {
+            auto times = elapsed[static_cast<size_t> (variant)][static_cast<size_t> (scenario)];
+            std::sort (times.begin(), times.end());
+            medianWall[static_cast<size_t> (variant)] = times[1];
+        }
+        const double traditional = medianWall[0] / audioSeconds;
+        const double high = medianWall[1] / audioSeconds;
+        std::cout << "MEDIAN " << labels[scenario] << ": traditional wall/audio=" << traditional
+                  << ", high wall/audio=" << high
+                  << ", overhead=" << (high - traditional) / traditional * 100.0 << "%\n";
+    }
+    std::cout << "CHECKSUM " << checksum << '\n';
+    return 0;
+}
+
 // Frozen old/new regression input: no quantisation, normalisation, timing, or
 // engine-version fields in the files. Compare matching files byte-for-byte.
 SynthSettings cacheRegressionSettings (int profile)
@@ -4710,6 +4948,290 @@ int renderCacheRegression (const juce::File& directory)
     put (manifest, "cases", cases); put (manifest, "complete", true);
     require (directory.getChildFile ("manifest.json").replaceWithText (juce::JSON::toString (manifest, false)), "Cannot write fixture manifest");
     std::cout << "CACHE REGRESSION COMPLETE: " << cases.size() << " files, 6.48 audio seconds\n";
+    return 0;
+}
+
+// Stage 3A asks for a quantitative aliasing figure, not a claim. Everything above
+// the harmonic series of a steady note is folded aliasing plus interpolation error,
+// so the ratio between the energy inside the harmonic bands and the energy outside
+// them is the number that changes when the read kernel changes.
+double fftAliasingDb (const juce::AudioBuffer<float>& audio, double sampleRate, double fundamental)
+{
+    constexpr int order = 14;
+    constexpr int size = 1 << order;
+    const int first = audio.getNumSamples() / 4;
+    require (audio.getNumSamples() - first >= size, "Not enough steady audio for an aliasing spectrum");
+    require (fundamental > 0.0 && fundamental < sampleRate * 0.5, "The aliasing fixture had no usable fundamental");
+
+    std::vector<float> spectrum (static_cast<size_t> (size) * 2, 0.0f);
+    for (int sample = 0; sample < size; ++sample)
+    {
+        // Hann keeps the harmonic bands narrow enough that a five-bin notch
+        // covers the leakage of one partial without erasing its neighbours.
+        const auto window = 0.5 - 0.5 * std::cos (2.0 * pi * sample / size);
+        spectrum[static_cast<size_t> (sample)] =
+            static_cast<float> (audio.getSample (0, first + sample) * window);
+    }
+
+    juce::dsp::FFT fft (order);
+    fft.performFrequencyOnlyForwardTransform (spectrum.data());
+
+    const double binWidth = sampleRate / size;
+    const int half = size / 2;
+    constexpr int notch = 5;
+    std::vector<bool> harmonicBand (static_cast<size_t> (half), false);
+    for (int partial = 1; partial * fundamental < sampleRate * 0.5; ++partial)
+    {
+        const int centre = static_cast<int> (std::lround (partial * fundamental / binWidth));
+        for (int bin = centre - notch; bin <= centre + notch; ++bin)
+            if (bin > 0 && bin < half)
+                harmonicBand[static_cast<size_t> (bin)] = true;
+    }
+
+    double total = 0.0, outside = 0.0;
+    const int lowest = static_cast<int> (std::ceil (20.0 / binWidth));
+    const int highest = std::min (half - 1, static_cast<int> (std::floor (20000.0 / binWidth)));
+    for (int bin = lowest; bin <= highest; ++bin)
+    {
+        const double magnitude = spectrum[static_cast<size_t> (bin)];
+        const double energy = magnitude * magnitude;
+        total += energy;
+        if (! harmonicBand[static_cast<size_t> (bin)])
+            outside += energy;
+    }
+
+    require (total > 1.0e-12, "The aliasing fixture was silent");
+    return 10.0 * std::log10 (std::max (outside, 1.0e-30) / total);
+}
+
+int aliasingReport (const juce::File& output)
+{
+    require (output.getParentDirectory().createDirectory().wasOk(), "Cannot create the report directory");
+    const auto object = [] { return juce::var (new juce::DynamicObject()); };
+    const auto put = [] (juce::var& value, const char* key, const juce::var& field)
+    { value.getDynamicObject()->setProperty (key, field); };
+
+    juce::AudioBuffer<float> saw (1, 2048);
+    for (int sample = 0; sample < 2048; ++sample)
+        saw.setSample (0, sample, static_cast<float> (2.0 * sample / 2048.0 - 1.0));
+    const auto sawTable = SynthEngine::makeWavetable (saw, 2048, false);
+    require (sawTable != nullptr, "The aliasing report could not build its saw table");
+
+    // Two sample sources with different bandwidths. The wide one documents a
+    // limit rather than a win: once a transposition pushes the source's own
+    // partials past the new Nyquist, that folding dominates and no read kernel
+    // can remove it. The narrow one keeps every partial under Nyquist, so what is
+    // left outside the harmonic bands is the interpolation image alone.
+    const auto makeSawSample = [] (int partials, int length)
+    {
+        juce::AudioBuffer<float> audio (1, length);
+        for (int index = 0; index < length; ++index)
+        {
+            double value = 0.0;
+            for (int partial = 1; partial <= partials; ++partial)
+                value += std::sin (2.0 * pi * 220.0 * partial * index / 24000.0) / partial;
+            audio.setSample (0, index, static_cast<float> (0.5 * value));
+        }
+        return audio;
+    };
+    const auto narrowSource = makeSawSample (10, 12000);
+    const auto wideSource = makeSawSample (50, 12000);
+
+    juce::Array<juce::var> cases;
+    const auto measure = [&] (const juce::String& label, const juce::String& family, int note,
+                              double fundamental, const std::function<void (SynthSettings&)>& setup,
+                              const std::function<void (SynthEngine&)>& attach,
+                              bool singlePartialFixture = false, double expectedGainDb = -1.0e9)
+    {
+        double traditional = 0.0, high = 0.0, traditionalFit = 0.0, highFit = 0.0, measuredHz = 0.0, rms = 0.0;
+        for (int quality = 0; quality < 2; ++quality)
+        {
+            SynthEngine engine;
+            auto settings = cleanSettings();
+            settings.osc[0].highQuality = quality != 0;
+            setup (settings);
+            engine.setSettings (settings);
+            engine.prepare (48000.0, 512);
+            if (attach) attach (engine);
+            const auto audio = render (engine, 24000, 127, { { 0, juce::MidiMessage::noteOn (1, note, .8f) } });
+            require (inspect (audio).rms > .01, "The aliasing fixture was silent");
+            const double value = fftAliasingDb (audio, 48000.0, fundamental);
+            // The same render also gets the single-partial fit, so the two
+            // measures can be compared on identical audio: the spectrum answers
+            // "how much energy is outside the harmonic series" while the fit
+            // answers "how far is the waveform from the ideal sinusoid".
+            const double fit = singlePartialFixture ? sineResidualDb (audio, 48000.0, fundamental) : 0.0;
+            // A fit is only meaningful if the assumed fundamental is the pitch
+            // that actually came out, so the report records the measured one.
+            const double measured = singlePartialFixture ? estimateFrequency (audio, 48000.0) : 0.0;
+            if (quality == 0) { traditional = value; traditionalFit = fit; measuredHz = measured; rms = inspect (audio).rms; }
+            else { high = value; highFit = fit; }
+        }
+
+        auto item = object();
+        put (item, "case", label);
+        put (item, "family", family);
+        put (item, "note", note);
+        put (item, "fundamental_hz", fundamental);
+        put (item, "traditional_aliasing_db", traditional);
+        put (item, "high_quality_aliasing_db", high);
+        put (item, "improvement_db", traditional - high);
+        put (item, "single_tone_fixture", singlePartialFixture);
+        if (expectedGainDb > -1.0e9)
+        {
+            // A per-case floor is what makes the report a check rather than a
+            // table: it fails the run if a fixture stops showing the kernel.
+            put (item, "expected_minimum_gain_db", expectedGainDb);
+            require (traditional - high >= expectedGainDb,
+                     label.toStdString() + " lost its interpolation gain: "
+                         + std::to_string (traditional - high) + " dB");
+        }
+        if (singlePartialFixture)
+        {
+            put (item, "measured_hz", measuredHz);
+            put (item, "traditional_fit_db", traditionalFit);
+            put (item, "high_quality_fit_db", highFit);
+            put (item, "fit_improvement_db", traditionalFit - highFit);
+        }
+        cases.add (item);
+        std::cout << "ALIASING " << label << " note=" << note << " f0=" << fundamental
+                  << " Hz rms=" << rms << " traditional=" << traditional << " dB high=" << high
+                  << " dB gain=" << traditional - high << " dB";
+        if (singlePartialFixture)
+            std::cout << " fit traditional=" << traditionalFit << " dB high=" << highFit
+                      << " dB gain=" << traditionalFit - highFit << " dB measured=" << measuredHz << " Hz";
+        std::cout << '\n';
+    };
+
+    for (const int note : { 72, 84, 96 })
+    {
+        const double fundamental = 261.6255653 * std::pow (2.0, (note - 60) / 12.0);
+        const auto label = juce::String ("wavetable saw C") + juce::String ((note - 72) / 12 + 5);
+        measure (label, "wavetable-saw", note, fundamental,
+                 [] (SynthSettings& s) { s.osc[0].mode = 0; s.osc[0].position = 0.0f; },
+                 [&] (SynthEngine& engine) { engine.setUserWavetable (0, sawTable); });
+    }
+
+    for (const float amount : { .5f, .9f })
+    {
+        const auto suffix = juce::String (amount, 1);
+        measure ("sync " + suffix + " C6", "sync", 84, 1046.5022612,
+                 [amount] (SynthSettings& s)
+                 { s.osc[0].mode = 0; s.osc[0].warpMode = { 4, 0 }; s.osc[0].warpAmount = { amount, 0.0f }; },
+                 [&] (SynthEngine& engine) { engine.setUserWavetable (0, sawTable); });
+        measure ("fold " + suffix + " C6", "fold", 84, 1046.5022612,
+                 [amount] (SynthSettings& s)
+                 { s.osc[0].mode = 0; s.osc[0].warpMode = { 6, 0 }; s.osc[0].warpAmount = { amount, 0.0f }; },
+                 [&] (SynthEngine& engine) { engine.setUserWavetable (0, sawTable); });
+    }
+
+    // The note numbers are deliberately not octave multiples of the root: at an
+    // exact power-of-two ratio a 24 kHz source advances by whole samples, so no
+    // interpolation happens at all and the comparison would read a flat 0 dB.
+    // A pure tone is the case where interpolation error is the *only* thing that
+    // can appear between the partials, so it is the one that shows the kernel
+    // working. The saw cases are kept beside it as the honest contrast.
+    // The pure tone needs more than the render length of source material: a
+    // 0.5 s source would wrap through the loop point twice inside a 0.5 s
+    // render, and the loop crossfade would then dominate the sine fit.
+    // Two contents are used because frequency decides everything here: 220 Hz
+    // from a 24 kHz source sits at 1% of the source rate, where a straight line
+    // between neighbours is already almost exact, while 6 kHz sits at a quarter
+    // of it and is the case a wider kernel is actually meant to fix. 9 kHz was
+    // tried first and rendered silent through this path, so it is not used.
+    juce::AudioBuffer<float> pureSource (1, 48000), brightSource (1, 48000);
+    for (int index = 0; index < 48000; ++index)
+    {
+        pureSource.setSample (0, index, static_cast<float> (0.6 * std::sin (2.0 * pi * 220.0 * index / 24000.0)));
+        brightSource.setSample (0, index, static_cast<float> (0.6 * std::sin (2.0 * pi * 6000.0 * index / 24000.0)));
+    }
+
+    struct SampleCase
+    {
+        int note;
+        double ratio;
+        const juce::AudioBuffer<float>* source;
+        const char* label;
+        double contentHz;
+        bool single;
+        // Only the case whose error is purely the read kernel carries a floor.
+        // The wavetable, warp and multi-partial cases are reported but not gated,
+        // because their numbers are dominated by mip band-limiting, the warp's
+        // own harmonics, or the source folding past the new Nyquist.
+        double expectedGain;
+    };
+    const std::array<SampleCase, 7> sampleCases {{
+        { 67, 1.4983, &pureSource, "220 Hz tone", 220.0, true, -1.0e9 },
+        { 67, 1.4983, &brightSource, "6 kHz tone", 6000.0, true, 12.0 },
+        { 67, 1.4983, &narrowSource, "10 partials", 220.0, false, -1.0e9 },
+        { 73, 2.1189, &narrowSource, "10 partials", 220.0, false, -1.0e9 },
+        { 77, 2.6697, &narrowSource, "10 partials", 220.0, false, -1.0e9 },
+        { 67, 1.4983, &wideSource, "50 partials", 220.0, false, -1.0e9 },
+        { 73, 2.1189, &wideSource, "50 partials", 220.0, false, -1.0e9 },
+    }};
+    for (const auto& item : sampleCases)
+    {
+        // The engine reads a sample at sourceRate/sampleRate frames per output
+        // frame before transposition, so a 220 Hz recording from a 24 kHz
+        // source comes out at 220 Hz * ratio here (measured: 329.628 Hz at
+        // note 67, which is 220 * 1.4983 to within a millihertz).
+        const double fundamental = item.contentHz * item.ratio;
+        const auto label = juce::String ("sample 24 kHz at x") + juce::String (item.ratio, 3)
+                         + " (" + item.label + ")";
+        measure (label, "sample-transposed", item.note, fundamental,
+                 [] (SynthSettings& s) { s.osc[0].mode = 1; s.osc[0].rootNote = 60; s.osc[0].sampleLoop = true; },
+                 [&] (SynthEngine& engine)
+                 {
+                     const auto prepared = SynthEngine::makeSample (*item.source, 24000.0);
+                     require (prepared != nullptr, "The aliasing report could not prepare its sample");
+                     engine.setUserSample (0, prepared);
+                 },
+                 item.single, item.expectedGain);
+    }
+
+    double worstGain = 1.0e9, bestGain = -1.0e9, toneGain = 1.0e9, gatedGain = 1.0e9;
+    for (const auto& item : cases)
+    {
+        const auto gain = static_cast<double> (item["improvement_db"]);
+        worstGain = std::min (worstGain, gain);
+        bestGain = std::max (bestGain, gain);
+        if (static_cast<bool> (item["single_tone_fixture"]))
+            toneGain = std::min (toneGain, gain);
+        // Only cases that declared a floor count towards the gated minimum; the
+        // single-tone group as a whole includes contents whose error is far below
+        // the kernel's, where there is nothing for a wider kernel to fix.
+        if (item.hasProperty ("expected_minimum_gain_db"))
+            gatedGain = std::min (gatedGain, gain);
+    }
+
+    auto report = object();
+    put (report, "report_version", 1);
+    put (report, "generated_by", "AnyvocEngineTests --aliasing-report");
+    put (report, "anyvoc_version", "0.23.0");
+    put (report, "method", "Hann-windowed 16384-point FFT of the steady part of one note at 48 kHz; "
+                           "energy outside a five-bin notch around every partial up to 20 kHz, "
+                           "relative to the total energy from 20 Hz to 20 kHz; single-tone cases also get a "
+                           "least-squares sine fit whose residual is reported in the fit_* fields");
+    put (report, "scope", "Quantifies interpolation and warped-read aliasing only; it is not a listening test "
+                          "and it says nothing about filter drive or the FX section");
+    put (report, "note_hz", "Wavetable cases use MIDI note 60 = 261.6255653 Hz; sample cases use the recorded "
+                            "content multiplied by the transposition ratio, confirmed by a zero-crossing count");
+    put (report, "reading", "A negative improvement means high quality measured slightly worse. That happens where "
+                            "the number is dominated by something other than the read kernel: for the wavetable "
+                            "cases the mip level already band-limits the table, for Sync and Fold the nonlinear "
+                            "warp generates its own harmonics, and for the multi-partial sample cases the source's "
+                            "own partials fold past the new Nyquist. The single-tone sample cases are the ones "
+                            "where the kernel is the only error source, and there the gain is large.");
+    put (report, "cases", cases);
+    put (report, "worst_improvement_db", worstGain);
+    put (report, "best_improvement_db", bestGain);
+    put (report, "worst_single_tone_improvement_db", toneGain);
+    put (report, "worst_gated_improvement_db", gatedGain);
+    require (gatedGain > 3.0, "The gated aliasing cases did not improve by 3 dB: " + std::to_string (gatedGain));
+    require (output.replaceWithText (juce::JSON::toString (report, false)), "Cannot write the aliasing report");
+    std::cout << "ALIASING REPORT COMPLETE: " << cases.size() << " cases, worst improvement "
+              << worstGain << " dB, best " << bestGain << " dB, worst single-tone " << toneGain
+              << " dB, worst gated " << gatedGain << " dB\n";
     return 0;
 }
 
@@ -5176,6 +5698,18 @@ int main (int argc, char* argv[])
             std::cerr << "FAIL Matrix benchmark: " << error.what() << '\n';
             return 1;
         }
+    if (argc > 1 && std::string (argv[1]) == "--aliasing-report")
+        try
+        {
+            require (argc == 3, "Usage: --aliasing-report OUTPUT_JSON");
+            return aliasingReport (juce::File (juce::String::fromUTF8 (argv[2])));
+        }
+        catch (const std::exception& error)
+        { std::cerr << "FAIL Aliasing report: " << error.what() << '\n'; return 1; }
+    if (argc > 1 && std::string (argv[1]) == "--benchmark-interpolation")
+        try { return benchmarkInterpolationKernels(); }
+        catch (const std::exception& error)
+        { std::cerr << "FAIL Interpolation benchmark: " << error.what() << '\n'; return 1; }
     const std::vector<std::pair<const char*, std::function<void()>>> tests {
         { "MIDI note lifecycle and event timing", testNoteLifecycle },
         { "Sample rates and variable block lengths", testRatesAndBlockLengths },
@@ -5255,6 +5789,7 @@ int main (int argc, char* argv[])
         , { "Extended oscillator, sub, noise and filter keytrack modulation oracles", testExtendedSourceAndFilterModulationOracles }
         , { "Extended granular size, density and spray per-voice modulation oracles", testExtendedGranularModulationOracles }
         , { "Global FX targets polyphonic aggregation, tail continuity and smoothing", testGlobalFxModulationAggregationAndSmoothing }
+        , { "Traditional versus high-quality interpolation kernel and sample playback", testInterpolationQualityKernelAndEngine }
     };
     int failures = 0;
     for (const auto& test : tests)

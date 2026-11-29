@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "WavetableDocument.h"
+#include "WavetableFormula.h"
 #include "PresetLibrary.h"
 #include "ModulationView.h"
 #include "EnvelopeModel.h"
@@ -3922,11 +3923,27 @@ public:
         setup (phaseReset, "RESET PAGE PHASE", { 376, 207, 148, 25 }, [this] { changePagePhases (false); }, {});
         setup (phaseRandom, "RANDOM PAGE PHASE", { 536, 207, 156, 25 }, [this] { changePagePhases (true); }, {});
         phaseReset.setComponentID ("wavetablePhaseReset"); phaseRandom.setComponentID ("wavetablePhaseRandom");
-        const juce::StringArray processNames { "NORMALIZE", "REMOVE DC", "INVERT", "SMOOTH" };
-        const juce::StringArray processTips { "Scale this frame so its loudest peak reaches full level.", "Remove the average DC offset from this frame.", "Flip the waveform's polarity.", "Soften sharp edges with a periodic smoothing pass." };
-        for (int i = 0; i < 4; ++i)
-            setup (processButtons[(size_t) i], processNames[i], { 920, 207 + i * 40, 96, 30 },
-                   [this, i] { canvas.finishStroke(); change (document.processFrame (selectedFrame, i), "Frame processed."); }, processTips[i]);
+        const juce::StringArray processNames { "NORMALIZE", "REMOVE DC", "INVERT", "SMOOTH",
+                                               "ALIGN PHASE", "SMOOTH SPECTRUM", "CROSSFADE" };
+        const juce::StringArray processTips {
+            "Scale this frame so its loudest peak reaches full level.",
+            "Remove the average DC offset from this frame.",
+            "Flip the waveform's polarity.",
+            "Soften sharp edges with a periodic smoothing pass.",
+            "Rotate every partial to sine phase so frame crossfades stop clicking at the loop point. Amplitudes are untouched.",
+            "Keep harmonics 1-8 of this frame and silence everything above them, which turns a dense frame into a clean wavetable step.",
+            "Blend this frame into the next frame by 50%. FRAME + / - chooses the target pair, and the pair is always this frame and the one after it."
+        };
+        for (int i = 0; i < 7; ++i)
+            setup (processButtons[(size_t) i], processNames[i], { 920, 207 + i * 27, 96, 24 },
+                   [this, i] { runProcess (i); }, processTips[i]);
+        processButtons[0].setComponentID ("wavetableProcessNormalize");
+        processButtons[1].setComponentID ("wavetableProcessRemoveDC");
+        processButtons[2].setComponentID ("wavetableProcessInvert");
+        processButtons[3].setComponentID ("wavetableProcessSmooth");
+        processButtons[4].setComponentID ("wavetableProcessAlignPhase");
+        processButtons[5].setComponentID ("wavetableProcessSmoothSpectrum");
+        processButtons[6].setComponentID ("wavetableProcessCrossfade");
         setup (previous, "<", { 920, 405, 43, 26 }, [this] { selectFrame (selectedFrame - 1); }, "Previous frame");
         setup (next, ">", { 973, 405, 43, 26 }, [this] { selectFrame (selectedFrame + 1); }, "Next frame");
         const juce::StringArray generateNames { "SINE", "TRIANGLE", "SAW", "SQUARE", "NOISE", "CLEAR" };
@@ -3936,6 +3953,34 @@ public:
             setup (generateButtons[(size_t) i], generateNames[i], { positions[(size_t) i], 444, widths[(size_t) i], 26 },
                    [this, i] { canvas.finishStroke(); change (document.generate (selectedFrame, i), "Generated a new frame."); },
                    "Replace only the selected frame with " + generateNames[i].toLowerCase() + ". Undo is available.");
+        // The formula box is the general form of the six presets above: it writes
+        // one frame from an expression in t, and it refuses anything it cannot
+        // evaluate before the frame is touched.
+        addAndMakeVisible (formulaInput);
+        formulaInput.setComponentID ("wavetableFormula");
+        formulaInput.setTitle ("Wavetable frame formula");
+        formulaInput.setBounds (104, 476, 300, 26);
+        formulaInput.setTextToShowWhenEmpty ("sin(2*pi*t) + .3*sin(6*pi*t)", secondaryText);
+        formulaInput.setColour (juce::TextEditor::backgroundColourId, insetColour);
+        formulaInput.setColour (juce::TextEditor::textColourId, primaryText);
+        formulaInput.setColour (juce::TextEditor::outlineColourId, borderColour);
+        formulaInput.setColour (juce::TextEditor::focusedOutlineColourId, accent);
+        formulaInput.setColour (juce::TextEditor::highlightColourId, accent.withAlpha (0.3f));
+        formulaInput.setColour (juce::CaretComponent::caretColourId, accent);
+        formulaInput.setFont (font (11.5f));
+        formulaInput.setTooltip ("Write one frame as a formula in t (0 to 1 across the cycle). Use + - * / % ^, sin cos tan asin acos atan sinh cosh tanh abs sqrt exp log log2 log10 floor ceil round trunc sign fract, min/max/pow, clamp(x, low, high), and the constants pi, tau, e. Values are stored on a +/-128 scale, so keep the result inside it.");
+        formulaInput.onReturnKey = [this] { applyFormula(); };
+        formulaInput.onEscapeKey = [this] { formulaInput.giveAwayKeyboardFocus(); };
+        setup (formulaApply, "GENERATE", { 384, 476, 96, 26 }, [this] { applyFormula(); },
+               "Draw the selected frame from the formula. The frame is only replaced when the whole expression evaluates; undo is available.");
+        formulaApply.setComponentID ("wavetableFormulaApply");
+        setup (formulaHelp, "?", { 488, 476, 26, 26 }, [this]
+        {
+            showStatus ("Formula: t is the phase from 0 to 1. Operators: + - * / % ^. "
+                        "Functions: sin cos tan asin acos atan sinh cosh tanh abs sqrt exp log log2 log10 "
+                        "floor ceil round trunc sign fract, min(a,b) max(a,b) pow(a,b) clamp(x,low,high). "
+                        "Constants: pi tau e. Example: sin(2*pi*t) + .3*sin(6*pi*t).");
+        }, "Show the formula language in the status line.");
         setup (duplicate, "DUPLICATE", { 565, 444, 96, 26 }, [this]
         {
             canvas.finishStroke();
@@ -3947,20 +3992,20 @@ public:
             canvas.finishStroke();
             change (document.deleteFrame (selectedFrame), "Deleted the frame.", "Keep at least one frame in the table.");
         }, "Delete the selected frame. At least one frame must remain.");
-        setup (undo, "TABLE UNDO", { 104, 487, 100, 26 }, [this] { canvas.finishStroke(); change (document.undo(), "Undid the last table edit."); }, "Step back within this table's local edit history (up to 20 edits). The header UNDO restores whole sound edits.");
-        setup (redo, "TABLE REDO", { 212, 487, 100, 26 }, [this] { canvas.finishStroke(); change (document.redo(), "Restored the next table edit."); }, "Restore a locally undone table edit. This resulting sound change also enters the header history.");
+        setup (undo, "TABLE UNDO", { 104, 508, 100, 26 }, [this] { canvas.finishStroke(); change (document.undo(), "Undid the last table edit."); }, "Step back within this table's local edit history (up to 20 edits). The header UNDO restores whole sound edits.");
+        setup (redo, "TABLE REDO", { 212, 508, 100, 26 }, [this] { canvas.finishStroke(); change (document.redo(), "Restored the next table edit."); }, "Restore a locally undone table edit. This resulting sound change also enters the header history.");
         undo.setComponentID ("tableUndo"); redo.setComponentID ("tableRedo");
-        setup (revert, "REVERT", { 320, 487, 76, 26 }, [this] { revertSession(); }, "Restore the table from when this editor was opened. This resets the local table history; the sound change remains globally undoable.");
+        setup (revert, "REVERT", { 320, 508, 76, 26 }, [this] { revertSession(); }, "Restore the table from when this editor was opened. This resets the local table history; the sound change remains globally undoable.");
         addAndMakeVisible (morphFrom); addAndMakeVisible (morphTo);
         morphFrom.setComponentID ("wavetableMorphFrom"); morphTo.setComponentID ("wavetableMorphTo");
-        morphFrom.setBounds (445, 487, 50, 26); morphTo.setBounds (530, 487, 50, 26);
+        morphFrom.setBounds (445, 508, 50, 26); morphTo.setBounds (530, 508, 50, 26);
         morphFrom.setTooltip ("First endpoint of the morph range."); morphTo.setTooltip ("Last endpoint of the morph range.");
-        addAndMakeVisible (morphMode); morphMode.setBounds (592, 487, 140, 26);
+        addAndMakeVisible (morphMode); morphMode.setBounds (592, 508, 140, 26);
         morphMode.setComponentID ("wavetableMorphMode"); morphMode.setTitle ("Wavetable morph method");
         morphMode.addItemList ({ "Waveform", "Spectral" }, 1); morphMode.setSelectedId (1, juce::dontSendNotification);
         morphMode.setTooltip ("Waveform blends corresponding waveform samples. Spectral blends harmonic amplitudes and takes the shortest phase path between endpoint frames. Choosing a mode does not apply it; press MORPH.");
         morphMode.onChange = [this] { canvas.finishStroke(); repaint(); };
-        setup (morph, "MORPH", { 744, 487, 80, 26 }, [this]
+        setup (morph, "MORPH", { 744, 508, 80, 26 }, [this]
         {
             canvas.finishStroke();
             const int first = morphFrom.getSelectedItemIndex(), last = morphTo.getSelectedItemIndex();
@@ -4011,15 +4056,15 @@ public:
         dismiss(); return true;
     }
 
-    bool hitTest (int x, int y) override { return juce::Rectangle<int> (24, 117, 1076, 461).contains (x, y); }
+    bool hitTest (int x, int y) override { return juce::Rectangle<int> (24, 117, 1076, 490).contains (x, y); }
     void mouseDown (const juce::MouseEvent& event) override
     {
-        if (! juce::Rectangle<int> (82, 117, 956, 461).contains (event.getPosition())) close();
+        if (! juce::Rectangle<int> (82, 117, 956, 490).contains (event.getPosition())) close();
     }
     void paint (juce::Graphics& g) override
     {
-        g.setColour (background.withAlpha (0.86f)); g.fillRoundedRectangle (24, 117, 1076, 461, 12);
-        drawCard (g, { 82, 117, 956, 461 }, "OSC " + juce::String::charToString ((juce::juce_wchar) ('A' + oscillator)) + " / WAVETABLE LAB", "", accent);
+        g.setColour (background.withAlpha (0.86f)); g.fillRoundedRectangle (24, 117, 1076, 490, 12);
+        drawCard (g, { 82, 117, 956, 490 }, "OSC " + juce::String::charToString ((juce::juce_wchar) ('A' + oscillator)) + " / WAVETABLE LAB", "", accent);
         drawText (g, "WAVE / AMPLITUDE / PHASE", { 602, 132, 318, 22 }, 10, accent, true, juce::Justification::centredRight);
         drawText (g, "FRAME " + juce::String (selectedFrame + 1) + " / " + juce::String (document.frameCount()), { 915, canvas.getView() == 0 ? 373 : 389, 106, canvas.getView() == 0 ? 22 : 14 }, 10, primaryText, true, juce::Justification::centred);
         if (canvas.getView() != 0)
@@ -4028,14 +4073,15 @@ public:
             drawText (g, canvas.getView() == 1 ? "AMPLITUDE / Drag bars to set their strength. PHASE moves each partial." : "0% AMPLITUDE STAYS SILENT",
                       canvas.getView() == 1 ? juce::Rectangle<int> (376, 210, 640, 19) : juce::Rectangle<int> (708, 210, 308, 19), 9.5f, secondaryText);
         }
-        drawText (g, "FROM", { 408, 490, 34, 20 }, 9, secondaryText, true);
-        drawText (g, "TO", { 505, 490, 23, 20 }, 9, secondaryText, true);
-        drawText (g, morphMode.getSelectedId() == 2 ? "AMPLITUDE + PHASE" : "WAVEFORM CROSSFADE", { 840, 490, 176, 20 }, 8.5f, secondaryText, true, juce::Justification::centredRight);
+        drawText (g, "FORMULA", { 104, 460, 302, 14 }, 8.5f, secondaryText, true);
+        drawText (g, "FROM", { 408, 511, 34, 20 }, 9, secondaryText, true);
+        drawText (g, "TO", { 505, 511, 23, 20 }, 9, secondaryText, true);
+        drawText (g, morphMode.getSelectedId() == 2 ? "AMPLITUDE + PHASE" : "WAVEFORM CROSSFADE", { 840, 511, 176, 20 }, 8.5f, secondaryText, true, juce::Justification::centredRight);
         g.setColour (statusError ? orange : secondaryText); g.setFont (font (10.5f));
-        g.drawFittedText (status, { 104, 521, 912, 18 }, juce::Justification::centredLeft, 1);
+        g.drawFittedText (status, { 104, 542, 912, 18 }, juce::Justification::centredLeft, 1);
         drawText (g, canvas.getView() == 0 ? "Edits apply after each stroke. TABLE UNDO edits this table; header UNDO restores sound edits and closes a restored table."
                                          : "HARMONICS sets strength; PHASE changes how existing partials line up. A silent partial stays silent in PHASE.",
-                  { 104, 543, 912, 22 }, 10.5f, primaryText);
+                  { 104, 564, 912, 22 }, 10.5f, primaryText);
     }
 private:
     void setup (juce::TextButton& button, const juce::String& text, juce::Rectangle<int> bounds,
@@ -4051,7 +4097,8 @@ private:
         harmonicButton.setToggleState (view == 1, juce::dontSendNotification);
         phaseButton.setToggleState (view == 2, juce::dontSendNotification);
         canvas.setBounds (104, view == 0 ? 207 : 239, 800, view == 0 ? 188 : 156);
-        for (int i = 0; i < 4; ++i) processButtons[(size_t) i].setBounds (920, (view == 0 ? 207 : 239) + i * 40, 96, 30);
+        for (int i = 0; i < 7; ++i)
+            processButtons[(size_t) i].setBounds (920, view == 0 ? 207 + i * 27 : 239 + i * 22, 96, view == 0 ? 24 : 20);
         harmonicPage.setVisible (view != 0); previousHarmonics.setVisible (view != 0); nextHarmonics.setVisible (view != 0);
         phaseReset.setVisible (view == 2); phaseRandom.setVisible (view == 2);
         updateHarmonicNavigation(); repaint();
@@ -4168,6 +4215,40 @@ private:
             safe->showStatus (success ? "Exported " + destination.getFileName() : "Could not export. Choose a writable folder.", ! success);
         });
     }
+    void runProcess (int index)
+    {
+        canvas.finishStroke();
+        if (index == 4) { change (document.phaseAlign (selectedFrame), "Aligned every partial to sine phase."); return; }
+        if (index == 5)
+        {
+            change (document.spectralFilter (selectedFrame, 8), "Kept harmonics 1-8 and silenced the rest.",
+                    "This frame already contains only harmonics 1-8.");
+            return;
+        }
+        if (index == 6)
+        {
+            if (selectedFrame + 1 >= document.frameCount())
+            { showStatus ("CROSSFADE needs a frame after this one. Add or duplicate a frame first.", true); return; }
+            change (document.crossfadeFrames (selectedFrame, selectedFrame + 1, 0.5f),
+                    "Blended this frame half way into frame " + juce::String (selectedFrame + 2) + ".");
+            return;
+        }
+        change (document.processFrame (selectedFrame, index), "Processed the frame.");
+    }
+    void applyFormula()
+    {
+        canvas.finishStroke();
+        const auto expression = formulaInput.getText().trim();
+        if (expression.isEmpty())
+        { showStatus ("Type a formula in t, for example sin(2*pi*t).", true); return; }
+        juce::String error;
+        if (! anyvoc::WavetableDocument::validateFormula (expression, error))
+        { showStatus (error, true); return; }
+        if (! document.generateFromFormula (selectedFrame, expression, error))
+        { showStatus (error, true); return; }
+        formulaInput.giveAwayKeyboardFocus();
+        change (true, "Generated the frame from your formula.");
+    }
     void showStatus (juce::String message, bool error = false) { status = std::move (message); statusError = error; repaint(); }
     AnyvocAudioProcessor& processor;
     int oscillator, selectedFrame = 0;
@@ -4181,8 +4262,10 @@ private:
     WavetableFrameStrip frameStrip;
     juce::TextButton done, waveButton, harmonicButton, phaseButton, apply, exportButton, previous, next, duplicate, remove, undo, redo, revert, morph;
     juce::TextButton previousHarmonics, nextHarmonics, phaseReset, phaseRandom;
-    std::array<juce::TextButton, 4> processButtons;
+    std::array<juce::TextButton, 7> processButtons;
     std::array<juce::TextButton, 6> generateButtons;
+    juce::TextButton formulaApply, formulaHelp;
+    juce::TextEditor formulaInput;
     juce::Label tableName;
     juce::ComboBox morphFrom, morphTo, morphMode, harmonicPage;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -5502,6 +5585,12 @@ private:
                     [this, i] { openWarpDetail (i); },
                     "Open two non-destructive waveform transformations. Available in Wavetable mode; Sample and Granular playback bypass warp.");
             warpButtons[(size_t) i].setEnabled (value (processor, prefix + "Mode") < 0.5f);
+            button (synthPage, qualityButtons[(size_t) i], "HQ", { x + 264, 176, 68, 22 },
+                    [this, i] { showPage (1); },
+                    "Interpolation quality for this oscillator. Off (default) keeps the classic linear read and every released project bit-exact. On uses a four-point cubic read: measurable on sample playback above the original Nyquist, inaudible drift on wavetables.");
+            qualityButtons[(size_t) i].setClickingTogglesState (true);
+            qualityButtons[(size_t) i].setComponentID (prefix + "HighQualityButton");
+            qualityAttachments[(size_t) i] = std::make_unique<SoundButtonAttachment> (processor, prefix + "HighQuality", qualityButtons[(size_t) i]);
         }
         choice (synthPage, "filterType", "", { "Low Pass", "High Pass", "Band Pass" },
                 "Low Pass removes brightness; High Pass removes bass; Band Pass keeps a narrow band.", { 173, 405, 180, 25 });
@@ -6553,10 +6642,12 @@ private:
     {
         if (wavetableDetails[(size_t) oscillator] != nullptr) wavetableDetails[(size_t) oscillator]->dismiss();
         const int mode = (int) value (processor, "osc" + juce::String (oscillator + 1) + "Mode");
-        const bool imported = mode == 0 ? processor.importWavetable (oscillator, file) : processor.importSample (oscillator, file);
-        status = imported ? "Imported " + file.getFileName() + " into oscillator " + juce::String::charToString ((juce::juce_wchar) ('A' + oscillator))
-                          : mode == 0 ? "Could not import this WAV. Choose a valid WAV wavetable."
-                                      : "Could not import this sample. Use a valid mono/stereo WAV no longer than 20 seconds.";
+        const auto report = mode == 0 ? processor.importWavetableWithReport (oscillator, file)
+                                      : processor.importSampleWithReport (oscillator, file);
+        status = report.success
+            ? "Imported " + file.getFileName() + " into oscillator " + juce::String::charToString ((juce::juce_wchar) ('A' + oscillator))
+              + ". " + report.message
+            : "Could not import " + file.getFileName() + ". " + report.message;
         if (details[(size_t) oscillator] != nullptr) details[(size_t) oscillator]->refresh();
         repaint();
     }
@@ -6632,7 +6723,8 @@ private:
     std::unique_ptr<EnvelopeDisplay> playEnvelope;
     Knob* playCutoff = nullptr;
     Knob* playResonance = nullptr;
-    std::array<juce::TextButton, 3> importButtons, detailButtons, warpButtons;
+    std::array<juce::TextButton, 3> importButtons, detailButtons, warpButtons, qualityButtons;
+    std::array<std::unique_ptr<SoundButtonAttachment>, 3> qualityAttachments;
     juce::TextButton previousPreset, nextPreset, save, load, init, helpButton, panicButton, openFiltersButton, voicingButton;
     juce::TextButton presetName, browseButton, soundUndo, soundRedo;
     std::unique_ptr<PresetBrowser> browser;

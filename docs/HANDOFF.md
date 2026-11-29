@@ -1,18 +1,18 @@
 # 开发交接（2026-11-30）
 
-日期：**2026-11-30 02:20（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.21.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）均已完成、通过全部门禁并已打包。** 上一份交接（0.20.4 暂停）保存在 Git 历史 `af1ebdd`，Stage 2 进行中的中间态交接保存在 `98847da` 之后的工作区历史。
+日期：**2026-11-30 05:10（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.22.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）均已完成、通过全部门禁并已打包。** 上一份交接（0.20.4 暂停）保存在 Git 历史 `af1ebdd`；Stage 2 的完成版交接保存在 `cf2bcc8`。
 
 > [!IMPORTANT]
-> 1. 本地 `main` 原本比 `origin/main` **领先 2 个提交**（`dd07a4b`、`98847da`），现已在此基础上追加 Stage 2 的提交。
-> 2. 0.22.0 的 5 个 PE 产物、22 份界面／演示／探针证据与发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分已归档进 `docs/github-ci-0.22.0-*`（7 份云端原件）**，其余只能在本机复现。
-> 3. 0.22.0 已推送并完成云端复核：`main` = `7f6d8da`，Actions 运行 `46295228019` success，见 [GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md)。后续新提交仍须按各自 HEAD SHA 另行核对。
+> 1. `main` 当前等于 `origin/main` = `cf2bcc8`（0.22.0 云端复核后的文档修正提交）。Stage 3A 在 `feat/stage3a-audio-quality` 分支上完成，合入后另行推送。
+> 2. 0.23.0 的 7 个 PE 产物、92 张预览、混叠报告、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/aliasing-report-0.23.0.json`（混叠量化）与 `docs/images/`（92 张界面图）**，其余只能在本机复现。
+> 3. 0.23.0 **尚未推送、云端 CI 未运行**。`main = 7f6d8da` 上跑通的 0.22.0 运行 `46295228019` 不能延伸套用到 0.23.0。
 
 ## 一、仓库与环境
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 分支 | `feat/stage2-mod-targets`（从 `main@98847da` 分出），完成后合入 `main` |
-| 版本 | `0.22.0` · schema **15** · 宿主参数 **1,320** · 调制目标 **68** · 每行路由 **21** 字段 |
+| 分支 | `feat/stage3a-audio-quality`（从 `main@cf2bcc8` 分出），完成后合入 `main` |
+| 版本 | `0.23.0` · schema **16** · 宿主参数 **1,323** · 调制目标 **68** · 每行路由 **21** 字段 |
 | Git 作者 | 已在仓库本地配置 `Bad0RANG3 <110911829+Bad0RANG3@users.noreply.github.com>` |
 | JUCE | 子模块固定 `29396c22c93392d6738e021b83196283d6e4d850`（8.0.12），未改动 |
 | CMake | 不在默认 PATH。每条构建命令前先执行：`$env:PATH = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;$env:PATH"` |
@@ -46,7 +46,7 @@
 | 文档 | [VALIDATION-0.21.0.md](VALIDATION-0.21.0.md)、[REALTIME-0.21.0.md](REALTIME-0.21.0.md) |
 | 发行包 | `dist/Anyvoc-0.21.0-Windows-x64.zip`、`-Source.zip`、`-PackageVerification.json` 校验通过 |
 
-### Stage 2：0.22.0 扩展调制目标（本轮完成）
+### Stage 2：0.22.0 扩展调制目标（提交 `3c4ecf1`，合并 `7f6d8da`，文档修正 `cf2bcc8`）
 
 | 项目 | 结果 |
 | --- | --- |
@@ -56,47 +56,63 @@
 | 全量测试 | **230/230（78 / 136 / 10 / 6）**，0 FAIL，207.82 秒 |
 | 逐字节回归 | 4 份演示 SHA-256 与冻结 0.20.4 **完全一致**；27 份 raw float32 `audio_bytes_exact: true`；Chaos／Macro 独立分析均 `PASS` |
 | pluginval | strictness 5 `SUCCESS`，seed `0x53014f5`，日志 [pluginval-0.22.0.txt](pluginval-0.22.0.txt) |
-| 预览图 | 92 张全量重生成并已替换 `docs/images/`；1120×760、1008×684、1568×1064 无裁切，矩阵下拉 68 项 |
-| 离线基准 | 与 0.21.0 同机 `git worktree` 交替 A/B 各 3 轮；两侧 `CHECKSUM` 一致（matrix `0.204156`、macros `0.039300`），矩阵 ±0.41%、宏三快一略慢 +1.10% |
-| 实机回调 | 8 场景 × 60 秒 × 3 轮 = 24 次采集、270,000 块全部 `valid`；新增 `matrix-extended`（32 路扩展目标 + 400 Hz audio-rate LFO）与 `matrix-fx`（32 路全局 FX 目标）**各 0 超预算**，最大单块 4.658 / 3.636 ms（预算 5.333 ms） |
-| 文档 | [VALIDATION-0.22.0.md](VALIDATION-0.22.0.md)、[REALTIME-0.22.0.md](REALTIME-0.22.0.md)、[MODULATION_TARGETS_V2.md](MODULATION_TARGETS_V2.md)、[GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md)；STATUS／README／BUILDING／TESTING／ROADMAP／ROUTE_PUBLICATION／USER_GUIDE／DEVELOPMENT_PLAN 全部改为 0.22.0 口径 |
+| 实机回调 | 8 场景 × 60 秒 × 3 轮 = 24 次采集、270,000 块全部 `valid`；新增 `matrix-extended` 与 `matrix-fx` **各 0 超预算** |
+| 云端 CI | `main` = `7f6d8da`，运行 `46295228019` success（16 分 31 秒），7 成员附件逐字节归档为 `docs/github-ci-0.22.0-*`，见 [GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md) |
 | 发行包 | `dist/Anyvoc-0.22.0-Windows-x64.zip`、`-Source.zip`、`-PackageVerification.json` 校验通过 |
-| 云端 CI | `main` = `7f6d8da`，运行 `46295228019` success（16 分 31 秒）：230 组（78/136/10/6，JUnit 225.176 秒）+ 20／12／7／27 项工具自检；7 成员附件 12,067 字节逐字节归档为 `docs/github-ci-0.22.0-*` |
+
+### Stage 3A：0.23.0 音质与波表编辑升级（本轮完成）
+
+| 项目 | 结果 |
+| --- | --- |
+| 插值内核 | 新增四点 Catmull-Rom 读法（`cubicBlend`/`periodicCubic`/`readTableHigh`/`readAudioHigh`），覆盖波表级内相位、样本位置、颗粒 grain 三条读取路径；warped/cross-warped 读取也一并分派 |
+| 质量开关 | `OscSettings::highQuality` → 宿主参数 `osc1..3HighQuality`（`AudioParameterBool`，version hint **16**），参数 **1,320 → 1,323**、schema **15 → 16**；前 1,320 个参数与全部路由字段零重排 |
+| 逐字节保真 | 默认关。四份演示 SHA-256 与冻结 0.20.4 **完全一致**，27 份缓存回归 `audio_bytes_exact: true` |
+| 波表编辑器 | 公式生成器（`Source/WavetableFormula.h/.cpp`，变量 `t`、常量 `pi/tau/e`、`+ - * / % ^`、19 个函数、长度 512／深度 32 上限）+ 三个新帧工具 `ALIGN PHASE`、`SMOOTH SPECTRUM`（保留 1–8 次谐波）、`CROSSFADE`（与下一帧 50% 混合）；Lab 里共 7 个处理按钮 + 公式框 + `GENERATE` |
+| 导入健壮性 | `ImportReport` 回报源采样率／位深／整型或浮点／是否重采样／失败原因；采样 16/24/32-bit int 与 32-bit float 全部覆盖测试 |
+| 混叠量化 | `AnyvocEngineTests --aliasing-report`（Hann 16384 点 FFT + 5-bin notch + 单音最小二乘拟合），14 个用例，归档 [aliasing-report-0.23.0.json](aliasing-report-0.23.0.json)；24 kHz 源 6 kHz 纯音在 ×1.498 变调下 **−26.39 → −42.84 dB（+16.45 dB）** |
+| CPU 代价 | `AnyvocEngineTests --benchmark-interpolation`：采样 +4.31%／+4.01%，颗粒 **+41.06%**，16 声部波表 unison **+54.10%** |
+| 全量测试 | **236/236（79 / 139 / 12 / 6）**，0 FAIL，204.78 秒 |
+| pluginval | strictness 5 `SUCCESS`，seed **`0x50173ef`**，日志 [pluginval-0.23.0.txt](pluginval-0.23.0.txt) |
+| 预览图 | 92 张全量重生成；84 张与上一版逐字节相同，8 张（LFO 曲线／Chaos 动态页）因实时轨迹噪声不同而重写；已替换 `docs/images/` |
+| 文档 | [VALIDATION-0.23.0.md](VALIDATION-0.23.0.md)、[AUDIO_QUALITY.md](AUDIO_QUALITY.md)；STATUS／README／BUILDING／TESTING／ROADMAP／USER_GUIDE／DEVELOPMENT_PLAN／VALIDATION 全部改为 0.23.0 口径 |
+| 发行包 | `dist/Anyvoc-0.23.0-Windows-x64.zip`、`-Source.zip`、`-PackageVerification.json` 校验通过 |
 
 **与计划完成标准的差距，需如实保留：**
 
-- `matrix` 场景本轮有 **32** 次超预算（历史上 0.21.0 记录 15 次）。同机交替 A/B 显示 **0.21.0 自己的同一 EXE** 也漂到 54 次、均值只差 0.2%（2.705 vs 2.699 ms）、p99 区间完全重叠，因此判定为 Windows 11 WASAPI 共享模式下的调度抖动，**不是本版回归**；但该结论仍属推断，**没有内核/ETW 级别的抢占证据**。若要严格收口，仍需继续降低 32 路曲率矩阵的每采样 `std::pow` 成本，或补 ETW/xperf 证据。
-- 计划要求做一次真实的「独立版退出 → 移走素材 → 重启 → LOAD」验收，**仍未做原生操作**，只有自动化测试覆盖。
-- 96 kHz 实测无法完成：设备在共享模式下只开放 48 kHz。
-- G6 已在推送后补齐云端证据：`main` = `7f6d8da`，运行 `46295228019`，230 组（78/136/10/6）+ 20／12／7／27 项工具自检全绿，7 成员附件逐字节归档为 `docs/github-ci-0.22.0-*` 并记入 `docs/GITHUB-CI-0.22.0.md`。
-- 真人听音、外接 MIDI/MPE、ASIO 独占、DAW（FL Studio）工程验收全部未做。
+- 「完整资源快照」只做到**逐帧撤销**（`WavetableDocument` 的 undo 历史，上限 20 步），**没有做整个资源（多帧 + 相位 + 谐波批量）的一次性快照与恢复**。Stage 3A 的 Exit Gate 已按此打勾并注明未完成项。
+- 插值升级只做到 **4 点 Catmull-Rom**，**没有做带限 Sinc 重采样**。混叠报告已量化说明：多 partial 与 Warp 场景的带外能量由 mip 带限与 Warp 自身谐波决定，换更宽的核收益接近 0；真正的带限重采样留给后续阶段。
+- 0.23.0 **没有重跑 60 秒实机回调采集**，实时数据沿用 0.22.0 的 `build/realtime-probe-0.22.0`（EXE 哈希不同，不能直接引用为 0.23.0 结论）。HQ 开启后的实时表现只有离线 `wall/audio` 数字。
+- 0.23.0 **尚未推送，云端 CI 未运行**。Stage 3A 的 G6 只有本地证据。
+- 真人听音、外接 MIDI/MPE、ASIO 独占、DAW（FL Studio）工程验收、独立版退出重启手工流程，全部仍未做。
+- 96 kHz 实测仍不可做：设备在共享模式下只开放 48 kHz。
 
 ## 三、本轮踩到的坑与修正（供后续参考）
 
-1. **旧测试把 36 当作非法目标**：Stage 2 让 36（Osc A Level）合法后，`testAdditionalModulationDestinations`、`testModulationAssignment`、`testHistoryCompoundEdits`、`testRemoveDestinationRoutesAtomicAudioAndGuards` 里的「非法值 36」全部失效。已统一改为 `modulationDestinationCount`（68）而不是硬编码数字——跟随常量后未来再加目标不会重现同类假失败。
-2. **`renderDuringRouteNotification` 的两个回调写反**：签名是 `(processor, parameterId, boundary, operation, audioCheck)`，`operation` 在 message thread 跑、`audioCheck` 在 worker 线程跑。写反后 `entered.wait(5000)` 超时，报 *Writer did not reach the requested concurrent route boundary*。
-3. **离屏编辑器没有 native peer**：`Component::isShowing()` 在未 attach 的编辑器上恒为 `false`。测试要么先 `editor->setVisible(true)`，要么用 `modulationControlVisible()` 沿祖先链查 `isVisible()`。
-4. **扩展层首版实现让矩阵场景慢 1.5–4%**：根因不是清零，而是 `mod` 数组从 36 项扩到 68 项后的栈帧与寄存器压力。最终方案：扩展半段不参与逐次清零、FX 累加器提升为成员、扩展读取全部由控制率标志短路，回退归零。
-5. **`matrix-extended` 首版目标分配漏目标**：用 `(r*7+3)%25` 取模只覆盖 26 个不同目标、漏掉 57 号 Sub Level。改为 `route r → 目标 36+r` 后 32 个目标全覆盖。
-6. **`AnyvocRealtimeProbe --output` 有 `.capture-lock` 空目录占位**：重跑同一目录会报 INVALID，必须同时删 json/csv 与 `.capture-lock`。
-7. **`AnyvocEngineTests --render-cache-regression` 要求目录不存在**，先 `Remove-Item -Recurse -Force`。
-8. **`analyze_realtime_probe.py` 的 `PARAMETER_COUNT` 硬编码 1256**，0.22.0 下会让 18 份记录全部 FAIL；已改为 1320。
-9. **`run_realtime_probe.py` 输出是平铺文件名**（`round-<r>-<case>.json`），不是子目录。
-10. **不要用 PowerShell 的 `Set-Content` 改仓库里的中文 Markdown**：会把 UTF-8 写成 GBK 乱码。改用 `edit` 工具（保留原编码与行尾）。
+1. **`Tests/ProcessorTests.cpp` 里所有「从参数表尾部倒数」的断言**必须先减去新增参数数：本轮新增 `constexpr int highQualityParameterCount = 3;`，并把 `all.size() - extendedDestinationParameterCount - N` 之类全部改成再减 3，聚合断言改成再加 3。漏掉任一处都会报「新参数被插进旧宿主自动化顺序」「did not append exactly … host controls」「A schema 10 parameter moved」这类误导性错误。
+2. **`edit` 工具写文件会丢 UTF-8 BOM**：`docs/快速开始.txt` 改完必须用 `[System.IO.File]::ReadAllBytes/WriteAllBytes` 把 `EF BB BF` 补回去；用 Python 改写时用 `io.open(..., encoding='utf-8-sig', newline='')` 同时保住 BOM 与 CRLF。
+3. **pluginval 是 GUI 子系统程序**：`pluginval.exe … > file 2>&1` 得到 0 字节文件和空 `$LASTEXITCODE`。必须用 `Start-Process -Wait -PassThru -NoNewWindow -RedirectStandardOutput … -RedirectStandardError …`。
+4. **`ctest` 不在 PATH 时** PowerShell 会打印 CommandNotFoundException 但退出码仍为 0；要么用绝对路径 `…\CMake\bin\ctest.exe`，要么查 `$LASTEXITCODE`。
+5. **FFT 长度必须 ≤ 渲染长度**：`--aliasing-report` 首版用 65536 点 FFT 配 12000 帧渲染，直接触发 `Not enough steady audio for an aliasing spectrum`。
+6. **采样用例要开 `sampleLoop`**：单次触发在 0.5 秒后结束，后段全零会让混叠统计报 `The aliasing fixture was silent`。
+7. **整数八度测不出插值差异**：24 kHz 源在 48 kHz 输出、根音 60 下按 note 84/96/108 演奏时步进正好是整数，根本不需要插值，增益恒为 0 dB。必须用非整数倍率（note 67/73/77）。
+8. **混叠要用「带外能量」和「正弦拟合残差」两种度量**：带外能量在 mip 带限的波表与自生谐波的 Warp 上恒为 0 dB；只有低采样率源上的单音才能用拟合残差看出 16 dB 级的差别。
+9. **`(Get-Content -Raw) -replace … | Set-Content -Encoding utf8` 会写坏中文 Markdown**（变 GBK 乱码）。一律用 `edit`/`write`。
+10. **新增测试函数写在文件末尾容易漏命名空间闭合**，编译器报 `error C1075: “{”: 未找到匹配令牌` 时先数花括号。
 
 ## 四、后续阶段（未开始）
 
-Stage 3–7 的范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)：声源/SFZ/频谱、FX 总线/锁相 ARP/Clip/MPE、滤波与过采样、DAW 集成、本地化与 1.0。Stage 3 需拆成 3A／3B／3C 三个独立可交付里程碑，禁止大爆炸式合并。
+Stage 3 剩余部分需拆成 **3B（更多波表/采样编辑与带限重采样）** 与 **3C（导入流程与预设资源打包）**；再往后是 Stage 4–7：声源/SFZ/频谱、FX 总线/锁相 ARP/Clip/MPE、滤波与过采样、DAW 集成、本地化与 1.0。范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
 
-以下几类验证都需要人工参与，不能用自动化替代：真人听音、外接 MIDI/MPE 硬件、FL Studio 中的交互验收。
+以下几类验证都需要人工参与，不能用自动化替代：真人听音、外接 MIDI/MPE 硬件、FL Studio 中的交互验收、独立版退出重启流程。
 
 ## 五、操作注意
 
 - `AnyvocRealtimeProbe --output` 必须使用**绝对路径**，且每次使用新的目录名，不会覆盖已有输出。
 - `run_realtime_probe.py` 会在每次采集前后校验探针 EXE 的哈希。采集期间不要重新构建，也不要运行高 CPU 负载任务；也不要改 `Tests/RealtimeProbe.cpp`。
-- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。
-- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`。
+- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。0.23.0 的条目已在 `:118-141` 附近。
+- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`dist/Anyvoc-0.23.0-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`。
 - 正常构建必须保持 `ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`，不要分发带插桩的诊断二进制。
 - PowerShell 5 中，Python 子进程把内容写到 stderr 时，`Tee-Object` 会被当作错误；用 `> file 2>&1` 重定向即可。
 - 需要推送和查看云端 CI 时，先征得用户同意再 `git push`，然后按完整 HEAD SHA 核对 Actions 运行。
 - `git worktree` 用完要 `git worktree remove <path> --force`；`build/` 在 worktree 里不存在时，`third_party/JUCE` 需要 `robocopy` 手动补齐才能构建。
+- 混叠报告与 CPU 基准都要重新生成时：`AnyvocEngineTests.exe --aliasing-report <绝对 json>`、`AnyvocEngineTests.exe --benchmark-interpolation`，输出不要落到 `build/frozen-*` 或已有冻结目录里。

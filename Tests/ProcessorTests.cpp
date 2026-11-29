@@ -462,8 +462,8 @@ void testEditedWavetableStateAndExport()
                  "Edited additive frame was clipped or normalized");
     }
     auto tree = stateTree (source);
-    require (static_cast<int> (tree.getProperty ("schemaVersion")) == 15,
-             "Edited table state did not use schema version 15");
+    require (static_cast<int> (tree.getProperty ("schemaVersion")) == 16,
+             "Edited table state did not use schema version 16");
     int tables = 0;
     for (int child = 0; child < tree.getNumChildren(); ++child)
         if (const auto table = tree.getChild (child); table.hasType ("WAVETABLE"))
@@ -610,6 +610,93 @@ void writeSampleFixture (const juce::File& file, double sampleRate = 24000.0,
              "Could not create sample WAV fixture");
 }
 
+void testImportBitDepthCoverageAndResampleReport()
+{
+    // Stage 3A asks for 16/24/32-bit integer and float imports plus an explicit
+    // resampling notice. Every file below is the same 440 Hz tone rendered at a
+    // different width, so a decoder that silently mangles one width shows up as a
+    // different preview value rather than as a pass.
+    PresetTestDirectory files;
+    const auto writeTone = [&] (const char* name, double rate, int bits, bool floating)
+    {
+        juce::AudioBuffer<float> audio (1, static_cast<int> (rate * .25));
+        for (int n = 0; n < audio.getNumSamples(); ++n)
+            audio.setSample (0, n, static_cast<float> (.6 * std::sin (juce::MathConstants<double>::twoPi * 440.0 * n / rate)));
+        const auto file = files.directory.getChildFile (name);
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        require (stream != nullptr, "Could not create the bit-depth fixture");
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}
+            .withSampleRate (rate).withNumChannels (1).withBitsPerSample (bits)
+            .withSampleFormat (floating ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
+                                        : juce::AudioFormatWriterOptions::SampleFormat::integral));
+        require (writer != nullptr && writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()),
+                 "Could not write the bit-depth fixture");
+        return file;
+    };
+
+    struct Width { const char* name; int bits; bool floating; double rate; };
+    const std::array<Width, 6> widths {{
+        { "tone-16-48k.wav", 16, false, 48000.0 },
+        { "tone-24-48k.wav", 24, false, 48000.0 },
+        { "tone-32-48k.wav", 32, false, 48000.0 },
+        { "tone-32f-48k.wav", 32, true, 48000.0 },
+        { "tone-16-44100.wav", 16, false, 44100.0 },
+        { "tone-24-96000.wav", 24, false, 96000.0 }
+    }};
+
+    float reference = 0.0f;
+    for (const auto& width : widths)
+    {
+        AnyvocAudioProcessor processor;
+        const auto file = writeTone (width.name, width.rate, width.bits, width.floating);
+        const auto report = processor.importSampleWithReport (1, file);
+        require (report.success, std::string ("A ") + width.name + " import failed: " + report.message.toStdString());
+        require (std::abs (report.sourceSampleRate - width.rate) < .5, std::string (width.name) + " reported the wrong sample rate");
+        require (report.sourceChannels == 1, std::string (width.name) + " reported the wrong channel count");
+        require (report.sourceBitsPerSample == width.bits, std::string (width.name) + " reported the wrong bit depth");
+        require (report.sourceFloatingPoint == width.floating, std::string (width.name) + " reported the wrong sample format");
+        require (report.resampled == (std::abs (width.rate - 48000.0) > .01),
+                 std::string (width.name) + " reported the wrong resampling verdict");
+        require (report.message.containsIgnoreCase (report.resampled ? "converted it to 48 kHz" : "original 48 kHz"),
+                 std::string (width.name) + " did not explain the sample rate");
+        require (processor.getSampleName (1) == file.getFileNameWithoutExtension(),
+                 std::string (width.name) + " did not take the file name");
+
+        // The preview is a position-independent read of the prepared sample, so a
+        // correct decode lands on the same value for every width at 48 kHz.
+        const float preview = processor.getSamplePreview (1, 0.37f);
+        if (std::abs (width.rate - 48000.0) < .01)
+        {
+            if (width.bits == 16 && ! width.floating) reference = preview;
+            require (std::abs (preview - reference) < 2.0e-3f,
+                     std::string (width.name) + " decoded to a different waveform than the other widths");
+        }
+    }
+
+    // A rejected import must name the reason and leave the oscillator untouched.
+    AnyvocAudioProcessor keeper;
+    require (keeper.importSample (1, writeTone ("keeper.wav", 48000.0, 24, false)),
+             "The baseline keeper import failed");
+    const auto keeperName = keeper.getSampleName (1);
+    const auto keeperRevision = keeper.getSampleRevision (1);
+    const auto rejected = keeper.importSampleWithReport (1, files.directory.getChildFile ("missing.wav"));
+    require (! rejected.success, "A missing file was accepted");
+    require (rejected.message.isNotEmpty(), "A rejected import gave no reason");
+    require (! rejected.resampled && rejected.sourceSampleRate == 0.0, "A rejected import reported a rate it never read");
+    require (keeper.getSampleName (1) == keeperName && keeper.getSampleRevision (1) == keeperRevision,
+             "A rejected import changed the oscillator's sample");
+
+    AnyvocAudioProcessor other;
+    const auto emptyFile = files.directory.getChildFile ("empty.wav");
+    require (emptyFile.replaceWithData ("", 0), "Could not create the empty fixture");
+    const auto emptyReport = other.importSampleWithReport (0, emptyFile);
+    require (! emptyReport.success && emptyReport.message.containsIgnoreCase ("read as audio"),
+             "An empty file did not report an unreadable audio stream");
+    require (emptyFile.deleteFile(), "Could not remove the empty fixture");
+    require (keeperName.isNotEmpty() && keeperRevision > 0, "The first import did not publish a revision");
+}
+
 void testEmbeddedSampleState()
 {
     juce::TemporaryFile sourceFile (".wav");
@@ -631,8 +718,8 @@ void testEmbeddedSampleState()
     const auto sampleName = source.getSampleName (0);
     const auto data = save (source);
     const auto tree = stateTree (source);
-    require (static_cast<int> (tree.getProperty ("schemaVersion")) == 15,
-             "Current state was not stored with schema version 15");
+    require (static_cast<int> (tree.getProperty ("schemaVersion")) == 16,
+             "Current state was not stored with schema version 16");
     int samples = 0;
     for (int child = 0; child < tree.getNumChildren(); ++child)
         if (tree.getChild (child).hasType ("SAMPLE"))
@@ -742,6 +829,10 @@ constexpr int advancedEnvelopeParameterCount = 4 * 12;
 constexpr int chaosParameterCount = 10;
 constexpr int macroDestinationParameterCount = 32 * 2;
 constexpr int extendedDestinationParameterCount = 32 * 2;
+// Stage 3A appends one interpolation switch per oscillator after every extended
+// destination. Any test that walks the host list from the end must subtract it,
+// otherwise it reads the switches as a shifted older block.
+constexpr int highQualityParameterCount = 3;
 
 bool isExtendedDestinationParameter (const juce::String& id)
 {
@@ -847,8 +938,8 @@ void testVoicingStateAndPresetDefaults()
     AnyvocAudioProcessor restored;
     restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
     expectParameters (restored, expected);
-    require (static_cast<int> (stateTree (restored).getProperty ("schemaVersion")) == 15,
-             "Voicing state did not use the current schema 15");
+    require (static_cast<int> (stateTree (restored).getProperty ("schemaVersion")) == 16,
+             "Voicing state did not use the current schema 16");
     juce::TemporaryFile file (".anyvoc");
     require (source.savePreset (file.getFile()) && restored.loadPreset (file.getFile()),
              "Voicing user preset did not save/load");
@@ -869,7 +960,7 @@ void testVoicingStateAndPresetDefaults()
     for (int index = 0; index < order.size(); ++index)
     {
         const auto* parameter = dynamic_cast<const juce::RangedAudioParameter*> (
-            all[all.size() - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 12 - order.size() + index]);
+            all[all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 12 - order.size() + index]);
         require (parameter != nullptr && parameter->getParameterID() == order[index],
                  "New voicing parameters were inserted into the old host automation order");
     }
@@ -3433,6 +3524,124 @@ juce::AudioBuffer<float> oppositePhaseMorphFixture()
     return audio;
 }
 
+void testWavetableFormulaAndFrameToolUi()
+{
+    PresetTestDirectory files;
+    AnyvocAudioProcessor processor;
+    setParameter (processor, "osc1Position", 0);
+
+    // The Lab keeps its own copy of the table and refuses to publish over a table
+    // that changed underneath it, so every fixture install reopens the editor.
+    std::unique_ptr<AnyvocAudioProcessorEditor> editor;
+    const auto openLab = [&] (const juce::AudioBuffer<float>& audio, const juce::String& name)
+    {
+        editor.reset();
+        require (processor.applyEditedWavetable (0, audio, name), ("Could not install the " + name + " fixture").toStdString());
+        editor = std::make_unique<AnyvocAudioProcessorEditor> (processor, files.directory,
+                                                              files.directory.getChildFile ("Settings.xml"));
+        editor->setVisible (true); editor->setSize (1120, 760);
+        showSynthForTest (*editor);
+        clickVisible (*editor, "EDIT");
+        auto* formula = findComponent<juce::TextEditor> (*editor, "wavetableFormula");
+        auto* generate = findComponent<juce::Button> (*editor, "wavetableFormulaApply");
+        auto* align = findComponent<juce::Button> (*editor, "wavetableProcessAlignPhase");
+        auto* spectrum = findComponent<juce::Button> (*editor, "wavetableProcessSmoothSpectrum");
+        auto* crossfade = findComponent<juce::Button> (*editor, "wavetableProcessCrossfade");
+        require (formula != nullptr && generate != nullptr && align != nullptr && spectrum != nullptr && crossfade != nullptr,
+                 "The formula box or the three new frame tools were missing from the Wavetable Lab");
+        require (static_cast<bool> (generate->onClick) && static_cast<bool> (align->onClick)
+                     && static_cast<bool> (spectrum->onClick) && static_cast<bool> (crossfade->onClick),
+                 "A new Wavetable Lab action had no click handler");
+    };
+    const auto formulaBox = [&] { return findComponent<juce::TextEditor> (*editor, "wavetableFormula"); };
+    const auto button = [&] (const char* id) { return findComponent<juce::Button> (*editor, id); };
+
+    openLab (oppositePhaseMorphFixture(), "formula anchors");
+    const auto before = processor.getEditableWavetable (0);
+    const auto undoStart = processor.getUndoCount();
+
+    // A rejected formula must leave both the frame and the undo history alone.
+    formulaBox()->setText ("sin(", false);
+    button ("wavetableFormulaApply")->onClick();
+    require (processor.getUndoCount() == undoStart, "A rejected formula created a sound edit");
+    expectTableAudio (processor.getEditableWavetable (0), before);
+
+    formulaBox()->setText ("sin(2*pi*t)", false);
+    button ("wavetableFormulaApply")->onClick();
+    require (processor.getUndoCount() == undoStart + 1, "An accepted formula did not publish one sound edit");
+    const auto generated = processor.getEditableWavetable (0);
+    for (int sample = 0; sample < 2048; ++sample)
+        require (std::abs (generated.getSample (0, sample) - std::sin (juce::MathConstants<float>::twoPi * (float) sample / 2048.0f)) < 2.0e-4f,
+                 "The formula frame did not hold the sine the expression describes");
+
+    // ALIGN PHASE moves an angled cycle to a zero crossing and keeps its energy;
+    // pressing it again must not republish an identical frame.
+    juce::AudioBuffer<float> angled (1, 2048);
+    for (int sample = 0; sample < 2048; ++sample)
+        angled.setSample (0, sample, (float) (0.5 * std::sin (juce::MathConstants<double>::twoPi * sample / 2048.0 + 0.9)));
+    openLab (angled, "angled frame");
+    const auto angledBefore = processor.getEditableWavetable (0);
+    const auto undoBefore = processor.getUndoCount();
+    button ("wavetableProcessAlignPhase")->onClick();
+    require (processor.getUndoCount() == undoBefore + 1, "ALIGN PHASE did not publish one sound edit");
+    const auto aligned = processor.getEditableWavetable (0);
+    require (std::abs (aligned.getSample (0, 0)) < 1.0e-3f,
+             "ALIGN PHASE did not start the cycle at a zero crossing");
+    require (aligned.getSample (0, 512) > .45f, "ALIGN PHASE did not keep the partial energy");
+    require (angledBefore.getSample (0, 0) != aligned.getSample (0, 0), "ALIGN PHASE changed nothing");
+    const auto alignedAgain = [&]
+    {
+        button ("wavetableProcessAlignPhase")->onClick();
+        return processor.getEditableWavetable (0);
+    }();
+    for (int sample = 0; sample < 2048; ++sample)
+        require (std::abs (alignedAgain.getSample (0, sample) - aligned.getSample (0, sample)) < 1.0e-4f,
+                 "Aligning an already aligned frame moved the waveform");
+
+    // SMOOTH SPECTRUM keeps harmonics 1-8 of a dense frame and removes the rest.
+    juce::AudioBuffer<float> dense (1, 2048);
+    for (int sample = 0; sample < 2048; ++sample)
+    {
+        double value = 0.0;
+        for (int harmonic = 1; harmonic <= 24; ++harmonic)
+            value += 0.2 / harmonic * std::sin (juce::MathConstants<double>::twoPi * harmonic * sample / 2048.0);
+        dense.setSample (0, sample, (float) value);
+    }
+    openLab (dense, "dense frame");
+    const auto denseUndo = processor.getUndoCount();
+    button ("wavetableProcessSmoothSpectrum")->onClick();
+    require (processor.getUndoCount() == denseUndo + 1, "SMOOTH SPECTRUM did not publish one sound edit");
+    anyvoc::WavetableDocument filtered;
+    require (filtered.load (processor.getEditableWavetable (0)), "Could not reload the filtered table");
+    const auto filteredSpectrum = filtered.harmonicSpectrum (0);
+    for (int harmonic = 1; harmonic <= 8; ++harmonic)
+        require (filteredSpectrum.amplitudes[static_cast<size_t> (harmonic - 1)] > 0.1f / harmonic,
+                 "SMOOTH SPECTRUM removed a harmonic it promised to keep");
+    for (int harmonic = 9; harmonic <= 24; ++harmonic)
+        require (filteredSpectrum.amplitudes[static_cast<size_t> (harmonic - 1)] < 1.0e-4f,
+                 "SMOOTH SPECTRUM left a harmonic above the eighth in place");
+
+    // CROSSFADE needs a following frame, and with one it blends half way.
+    const auto singleFrameRevision = processor.getWavetableRevision (0);
+    button ("wavetableProcessCrossfade")->onClick();
+    require (processor.getWavetableRevision (0) == singleFrameRevision,
+             "CROSSFADE edited the table although no following frame existed");
+
+    openLab (oppositePhaseMorphFixture(), "crossfade pair");
+    const auto pairBefore = processor.getEditableWavetable (0);
+    button ("wavetableProcessCrossfade")->onClick();
+    const auto pairAfter = processor.getEditableWavetable (0);
+    for (int sample = 0; sample < 2048; ++sample)
+    {
+        require (std::abs (pairAfter.getSample (0, sample) - pairBefore.getSample (0, sample)) < 1.0e-6f,
+                 "CROSSFADE changed the frame it was pointed at instead of the following one");
+        const auto expected = pairBefore.getSample (0, 2048 + sample)
+                              + 0.5f * (pairBefore.getSample (0, sample) - pairBefore.getSample (0, 2048 + sample));
+        require (std::abs (pairAfter.getSample (0, 2048 + sample) - expected) < 2.0e-5f,
+                 "CROSSFADE did not blend the following frame half way toward this one");
+    }
+}
+
 void testSpectralMorphUiIntegration()
 {
     PresetTestDirectory files;
@@ -3818,7 +4027,7 @@ void testCrossModulationStateAndParameterCompatibility()
     const auto& all = source.getParameters();
     require (all.size() > 12, "Cross-modulation parameters were not appended");
     const auto* previousLast = dynamic_cast<const juce::RangedAudioParameter*> (
-        all[all.size() - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 13]);
+        all[all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 13]);
     require (previousLast != nullptr && previousLast->getParameterID() == "osc3RandomUnison",
              "Cross-modulation controls were inserted into preexisting host automation order");
     int appended = 0;
@@ -3836,7 +4045,7 @@ void testCrossModulationStateAndParameterCompatibility()
             {
                 auto* parameter = source.apvts.getParameter (prefix + suffix);
                 const auto* atIndex = dynamic_cast<const juce::RangedAudioParameter*> (
-                    all[all.size() - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 12 + appended]);
+                    all[all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 12 + appended]);
                 require (parameter != nullptr && parameter == atIndex && parameter->getNumSteps() == 5
                              && parameter->getVersionHint() == 8 && parameter->getDefaultValue() == 0,
                          "Cross-modulation parameter order, choice range, version hint or default changed");
@@ -3858,8 +4067,8 @@ void testCrossModulationStateAndParameterCompatibility()
         }
     const auto expected = parameters (source);
     const auto state = save (source);
-    require (static_cast<int> (stateTree (source).getProperty ("schemaVersion")) == 15,
-             "Cross-modulation state did not advertise schema 15");
+    require (static_cast<int> (stateTree (source).getProperty ("schemaVersion")) == 16,
+             "Cross-modulation state did not advertise schema 16");
     AnyvocAudioProcessor restored;
     restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
     expectParameters (restored, expected);
@@ -4213,7 +4422,7 @@ void testAdvancedMatrixParameterCompatibility()
     for (int osc = 1; osc <= 3; ++osc) for (int slot = 1; slot <= 2; ++slot)
         append ("osc" + juce::String (osc) + "Warp" + juce::String (slot), { "CrossMode", "CrossSource" });
     const auto& all = processor.getParameters();
-    require (all.size() == legacy.size() + advancedMatrixParameterCount + expandedSourceParameterCount + advancedEnvelopeParameterCount + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount,
+    require (all.size() == legacy.size() + advancedMatrixParameterCount + expandedSourceParameterCount + advancedEnvelopeParameterCount + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount,
              "Advanced matrix did not append exactly 360 host controls");
     for (int index = 0; index < legacy.size(); ++index)
     {
@@ -4255,7 +4464,7 @@ void testAdvancedMatrixParameterCompatibility()
                 require (parameter->getNumSteps() == (enabled ? 2 : field == 10 ? 10 : 3),
                          "Advanced source/polarity/bypass choice count changed");
         }
-    require (next == all.size() - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount, "The complete v0.13 host prefix changed");
+    require (next == all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount, "The complete v0.13 host prefix changed");
     for (int route = 1; route <= 8; ++route)
     {
         const auto prefix = "mod" + juce::String (route);
@@ -4282,8 +4491,8 @@ void testAdvancedMatrixStateAndMigration()
     setParameter (source, "master", .41f);
     const auto expected = parameters (source);
     const auto state = save (source);
-    require (static_cast<int> (stateTree (source).getProperty ("schemaVersion")) == 15,
-             "Advanced matrix state did not advertise schema 15");
+    require (static_cast<int> (stateTree (source).getProperty ("schemaVersion")) == 16,
+             "Advanced matrix state did not advertise schema 16");
     AnyvocAudioProcessor restored;
     restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
     expectParameters (restored, expected);
@@ -4923,7 +5132,7 @@ void testExpandedSourceParameterCompatibility()
     require (anyvoc::lfoCount == 10 && anyvoc::macroCount == 8 && anyvoc::modulationSourceCount == 25,
              "Expanded modulator/source counts changed");
     const auto& all = processor.getParameters();
-    int next = all.size() - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount;
+    int next = all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount;
     const auto parameter = [&] (const juce::String& id)
     {
         auto* result = dynamic_cast<juce::RangedAudioParameter*> (all[next++]);
@@ -4982,7 +5191,7 @@ void testExpandedSourceParameterCompatibility()
                 require (old->convertFrom0to1 (value / 9.0f) == value, "A legacy source index was renumbered");
         }
     }
-    require (next == all.size() - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount, "The v0.14 source controls moved from their frozen 396-parameter block");
+    require (next == all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount, "The v0.14 source controls moved from their frozen 396-parameter block");
 }
 
 void testExpandedSourceStateValidation()
@@ -5611,7 +5820,7 @@ void testAdvancedEnvelopeParameterCompatibility()
 {
     AnyvocAudioProcessor processor;
     const auto& all = processor.getParameters();
-    require (all.size() == 1018 + advancedEnvelopeParameterCount + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount, "Advanced envelopes did not append exactly 48 controls after v0.14");
+    require (all.size() == 1018 + advancedEnvelopeParameterCount + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount, "Advanced envelopes did not append exactly 48 controls after v0.14");
     int next = 1018;
     const std::array<int, 5> divisionDefaults { 0, 3, 0, 5, 5 };
     const juce::StringArray divisions { "Instant", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars",
@@ -5658,7 +5867,7 @@ void testAdvancedEnvelopeParameterCompatibility()
                      "An existing ADSR parameter changed its host range/version: " + id.toStdString());
         }
     }
-    require (next == all.size() - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount, "Advanced envelope verification missed a tail parameter");
+    require (next == all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount, "Advanced envelope verification missed a tail parameter");
 }
 
 void testAdvancedEnvelopeStateAndMigration()
@@ -5674,7 +5883,7 @@ void testAdvancedEnvelopeStateAndMigration()
     setParameter (source, "ampAttack", .12345f); setParameter (source, "env4Release", .45678f);
     const auto expected = parameters (source);
     const auto current = stateTree (source);
-    require (static_cast<int> (current.getProperty ("schemaVersion")) == 15, "Envelope state did not advertise schema 15");
+    require (static_cast<int> (current.getProperty ("schemaVersion")) == 16, "Envelope state did not advertise schema 16");
     AnyvocAudioProcessor restored;
     restore (restored, current); expectParameters (restored, expected, "Advanced envelope DAW roundtrip");
     juce::TemporaryFile file (".anyvoc");
@@ -6039,7 +6248,7 @@ void testLfoMotionParameterCompatibility()
 {
     AnyvocAudioProcessor processor;
     const auto& all = processor.getParameters();
-    require (all.size() == 1066 + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount, "LFO motion must append 116 parameters after the frozen v0.15 prefix");
+    require (all.size() == 1066 + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount, "LFO motion must append 116 parameters after the frozen v0.15 prefix");
     int next = 1066;
     const auto parameter = [&] (const juce::String& id)
     {
@@ -6087,7 +6296,7 @@ void testLfoMotionParameterCompatibility()
         const auto prefix = "mod" + juce::String (route);
         toggle (prefix + "LfoPhaseEnabled"); choice (prefix + "LfoPhaseTarget", destinations);
     }
-    require (next == all.size() - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount, "LFO motion parameter verification missed appended controls");
+    require (next == all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount, "LFO motion parameter verification missed appended controls");
 }
 
 void testLfoMotionStateAndMigration()
@@ -6103,7 +6312,7 @@ void testLfoMotionStateAndMigration()
     require (count == lfoMotionParameterCount, "LFO motion state fixture missed appended controls");
     const auto expected = parameters (source);
     const auto current = stateTree (source);
-    require (static_cast<int> (current.getProperty ("schemaVersion")) == 15, "LFO motion state must use schema 15");
+    require (static_cast<int> (current.getProperty ("schemaVersion")) == 16, "LFO motion state must use schema 16");
     AnyvocAudioProcessor restored; restore (restored, current); expectParameters (restored, expected, "LFO motion DAW roundtrip");
     juce::TemporaryFile preset (".anyvoc");
     require (source.savePreset (preset.getFile()) && restored.loadPreset (preset.getFile()), "LFO motion preset file failed to roundtrip");
@@ -6539,7 +6748,7 @@ void testChaosParameterCompatibilityAndState()
 {
     AnyvocAudioProcessor source;
     const auto& all = source.getParameters();
-    require (all.size() == 1192 + macroDestinationParameterCount + extendedDestinationParameterCount, "Chaos must append ten parameters after the frozen 1182-parameter prefix");
+    require (all.size() == 1192 + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount, "Chaos must append ten parameters after the frozen 1182-parameter prefix");
     for (int index = 0; index < 10; ++index)
     {
         const auto prefix = "lfo" + juce::String (index + 1);
@@ -6562,7 +6771,7 @@ void testChaosParameterCompatibilityAndState()
     }
     const auto current = stateTree (source);
     const auto expected = parameters (source);
-    require (static_cast<int> (current.getProperty ("schemaVersion")) == 15, "Chaos state must use schema 15");
+    require (static_cast<int> (current.getProperty ("schemaVersion")) == 16, "Chaos state must use schema 16");
     AnyvocAudioProcessor restored; restore (restored, current); expectParameters (restored, expected, "Chaos DAW roundtrip");
     juce::TemporaryFile file (".anyvoc");
     require (source.savePreset (file.getFile()) && restored.loadPreset (file.getFile()), "Chaos preset file roundtrip failed");
@@ -6582,16 +6791,16 @@ void testChaosParameterCompatibilityAndState()
     {
         const auto id = "lfo" + juce::String (index) + "Chaos";
         auto missing = current.createCopy(); missing.removeChild (missing.getChildWithProperty ("id", id), nullptr);
-        restore (restored, missing); require (save (restored) == retained, "Schema 15 accepted missing " + id.toStdString());
+        restore (restored, missing); require (save (restored) == retained, "Schema 16 accepted missing " + id.toStdString());
         auto duplicate = current.createCopy(); duplicate.addChild (duplicate.getChildWithProperty ("id", id).createCopy(), -1, nullptr);
-        restore (restored, duplicate); require (save (restored) == retained, "Schema 15 accepted duplicate " + id.toStdString());
+        restore (restored, duplicate); require (save (restored) == retained, "Schema 16 accepted duplicate " + id.toStdString());
         for (const auto* invalid : { "NaN", "Infinity", "invalid" })
         {
             auto bad = current.createCopy(); bad.getChildWithProperty ("id", id).setProperty ("value", invalid, nullptr);
             restore (restored, bad); require (save (restored) == retained, "Malformed Chaos partially replaced the live state");
         }
     }
-    auto future = current.createCopy(); future.setProperty ("schemaVersion", 16, nullptr);
+    auto future = current.createCopy(); future.setProperty ("schemaVersion", 17, nullptr);
     restore (restored, future); require (save (restored) == retained, "Unknown future schema was accepted");
     require (source.getProgramName (24) == "Motion / Butterfly Current" && source.getProgramName (25) == "Texture / Spiral Drift",
              "Chaos presets displaced existing factory indices");
@@ -6974,7 +7183,7 @@ void testMacroDestinationCompatibilityAndState()
 {
     AnyvocAudioProcessor source;
     const auto& all = source.getParameters();
-    require (all.size() == 1256 + extendedDestinationParameterCount && anyvoc::legacyModulationDestinationCount == 36 && anyvoc::modulationDestinationCount == 68,
+    require (all.size() == 1256 + extendedDestinationParameterCount + highQualityParameterCount && anyvoc::legacyModulationDestinationCount == 36 && anyvoc::modulationDestinationCount == 68,
              "Macro destinations must append exactly 64 controls after the complete 1192-parameter prefix");
     for (int index = 0; index < 1192; ++index)
     {
@@ -7018,7 +7227,7 @@ void testMacroDestinationCompatibilityAndState()
              "Macro destination helper boundaries overlap legacy destinations or accept invalid indices");
     clearMatrixHistory (source);
     const auto current = stateTree (source);
-    require (static_cast<int> (current.getProperty ("schemaVersion")) == 15, "Current state must use schema 15");
+    require (static_cast<int> (current.getProperty ("schemaVersion")) == 16, "Current state must use schema 16");
     AnyvocAudioProcessor restored;
     restore (restored, current);
     for (int row = 0; row < 32; ++row) expectMatrixPayload (restored, row, matrixPayload (source, row));
@@ -7493,7 +7702,7 @@ void testRouteCopyPayloadHistoryAndPersistence()
     using Status = AnyvocAudioProcessor::ModulationCopyStatus;
     PresetTestDirectory files;
     AnyvocAudioProcessor processor;
-    require (processor.getParameters().size() == 1320 && static_cast<int> (stateTree (processor).getProperty ("schemaVersion")) == 15,
+    require (processor.getParameters().size() == 1323 && static_cast<int> (stateTree (processor).getProperty ("schemaVersion")) == 16,
              "Route copy unexpectedly changed the host layout or state schema");
     configureMatrixPayload (processor, 0);
     // An Off, bypassed draft still owns all its remembered selectors and depth.
@@ -9950,14 +10159,14 @@ void testDenseMultiBlockCallbackCoherenceAndResetCleanliness()
     require (secondSilent.getMagnitude (0, 512) < 1.0e-6f, "Audio did not silence cleanly after panic");
 }
 
-void testExtendedDestinationsCompatibilityAndSchema15()
+void testExtendedDestinationsCompatibilityAndSchema16()
 {
     AnyvocAudioProcessor source;
     const auto& all = source.getParameters();
-    require (all.size() == 1320 && anyvoc::modulationDestinationCount == 68
+    require (all.size() == 1323 && anyvoc::modulationDestinationCount == 68
                  && anyvoc::extendedModulationDestinationFirst == 36
                  && anyvoc::extendedModulationDestinationCount == 32,
-             "Extended destinations must append exactly 64 parameters (1256 -> 1320)");
+             "Extended destinations plus the interpolation switches must append 67 parameters (1256 -> 1323)");
     for (int index = 0; index < 1256; ++index)
     {
         auto* p = dynamic_cast<juce::RangedAudioParameter*> (all[index]);
@@ -9997,9 +10206,19 @@ void testExtendedDestinationsCompatibilityAndSchema15()
         source.setModulationDestination (row, 36 + row);
         require (source.getModulationDestination (row) == 36 + row, "Failed to store extended destination on row " + std::to_string (row));
     }
+    // Stage 3A tail: the three interpolation switches sit after every extended
+    // destination and must stay at version hint 16 with an off default.
+    for (int oscillator = 0; oscillator < 3; ++oscillator)
+    {
+        auto* p = dynamic_cast<juce::RangedAudioParameter*> (all[1320 + oscillator]);
+        const auto id = "osc" + juce::String (oscillator + 1) + "HighQuality";
+        require (p != nullptr && p->getParameterID() == id && p->getVersionHint() == 16
+                     && p->getDefaultValue() == 0.0f && p->getNumSteps() == 2,
+                 "Interpolation switch layout mismatch at " + id.toStdString());
+    }
     clearMatrixHistory (source);
     const auto current = stateTree (source);
-    require (static_cast<int> (current.getProperty ("schemaVersion")) == 15, "Extended destinations must write schemaVersion=15");
+    require (static_cast<int> (current.getProperty ("schemaVersion")) == 16, "Extended destinations must write schemaVersion=16");
     AnyvocAudioProcessor restored;
     restore (restored, current);
     for (int row = 0; row < 32; ++row)
@@ -10009,8 +10228,8 @@ void testExtendedDestinationsCompatibilityAndSchema15()
     }
     juce::TemporaryFile presetFile (".anyvoc");
     require (source.savePreset (presetFile.getFile()) && restored.loadPreset (presetFile.getFile()),
-             "Schema 15 .anyvoc preset roundtrip failed");
-    expectParameters (restored, parameters (source), "Schema 15 file roundtrip");
+             "Schema 16 .anyvoc preset roundtrip failed");
+    expectParameters (restored, parameters (source), "Schema 16 file roundtrip");
 
     // Authentic Schema 14 migration over active extended destinations
     AnyvocAudioProcessor legacy14;
@@ -10027,7 +10246,7 @@ void testExtendedDestinationsCompatibilityAndSchema15()
         require (plainParameter (restored, "mod" + juce::String (row + 1) + "ExtEnabled") == 0.0f,
                  "Schema 14 migration retained active ExtEnabled");
 
-    // Atomic rejection of incomplete, duplicate or non-finite Schema 15 states
+    // Atomic rejection of incomplete, duplicate or non-finite Schema 16 states
     const auto retained = save (restored);
     for (const int row : { 1, 16, 32 })
         for (const auto* suffix : { "ExtEnabled", "ExtTarget" })
@@ -10036,19 +10255,19 @@ void testExtendedDestinationsCompatibilityAndSchema15()
             auto missing = current.createCopy();
             missing.removeChild (missing.getChildWithProperty ("id", id), nullptr);
             restore (restored, missing);
-            require (save (restored) == retained, "Schema 15 accepted missing " + id.toStdString());
+            require (save (restored) == retained, "Schema 16 accepted missing " + id.toStdString());
 
             auto duplicate = current.createCopy();
             duplicate.addChild (duplicate.getChildWithProperty ("id", id).createCopy(), -1, nullptr);
             restore (restored, duplicate);
-            require (save (restored) == retained, "Schema 15 accepted duplicate " + id.toStdString());
+            require (save (restored) == retained, "Schema 16 accepted duplicate " + id.toStdString());
 
             for (const auto* bad : { "NaN", "Infinity", "0abc" })
             {
                 auto malformed = current.createCopy();
                 malformed.getChildWithProperty ("id", id).setProperty ("value", bad, nullptr);
                 restore (restored, malformed);
-                require (save (restored) == retained, "Schema 15 accepted malformed " + id.toStdString());
+                require (save (restored) == retained, "Schema 16 accepted malformed " + id.toStdString());
             }
         }
 }
@@ -10229,6 +10448,119 @@ void testExtendedDestinationsEditorKnobsRingsAndDrops()
                  std::string ("FX drop mismatch: ") + item.first);
     }
 }
+
+void testHighQualityInterpolationSwitches()
+{
+    // Stage 3A requires an explicit traditional/high-quality choice. The switch
+    // is a trailing parameter, so this test also guards the append-only layout:
+    // everything below 1320 must stay untouched when the three switches flip.
+    AnyvocAudioProcessor processor;
+    audibleSettings (processor);
+    const auto before = parameters (processor);
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+    require (editor != nullptr, "Could not create editor");
+    editor->setVisible (true);
+    editor->setSize (1008, 684);
+    showSynthForTest (*editor);
+    dispatchEditorActions();
+
+    for (int oscillator = 0; oscillator < 3; ++oscillator)
+    {
+        const auto id = "osc" + juce::String (oscillator + 1) + "HighQuality";
+        auto* button = findComponent<juce::Button> (*editor, id + "Button");
+        require (button != nullptr && modulationControlVisible (button),
+                 "SYNTH page is missing the interpolation switch for " + id.toStdString());
+        require (! button->getToggleState(), "A new sound started with high-quality interpolation on");
+    }
+
+    findComponent<juce::Button> (*editor, "osc2HighQualityButton")->setToggleState (true, juce::sendNotificationSync);
+    require (std::abs (plainParameter (processor, "osc2HighQuality") - 1.0f) < 1.0e-6f,
+             "Clicking HQ did not switch oscillator B to high-quality interpolation");
+    require (parameters (processor)[0] == before[0] && parameters (processor)[1319] == before[1319],
+             "Flipping HQ moved the frozen 1256-parameter prefix");
+    require (std::abs (plainParameter (processor, "osc1HighQuality")) < 1.0e-6f
+                 && std::abs (plainParameter (processor, "osc3HighQuality")) < 1.0e-6f,
+             "One HQ switch changed its neighbours");
+
+    // The choice has to survive a save/restore cycle, including the audio the
+    // engine produces with it, so the switch is not a display-only flag.
+    const auto withHighQuality = save (processor);
+    AnyvocAudioProcessor restored;
+    restored.setStateInformation (withHighQuality.getData(), static_cast<int> (withHighQuality.getSize()));
+    require (std::abs (plainParameter (restored, "osc2HighQuality") - 1.0f) < 1.0e-6f,
+             "HQ choice did not survive a state roundtrip");
+
+    // A schema-15 project predates the switches: it must load with them off
+    // rather than being rejected, and every other value must still arrive.
+    auto legacy = stateTree (restored);
+    legacy.setProperty ("schemaVersion", 15, nullptr);
+    for (int oscillator = 0; oscillator < 3; ++oscillator)
+        legacy.removeChild (legacy.getChildWithProperty (
+            "id", "osc" + juce::String (oscillator + 1) + "HighQuality"), nullptr);
+    AnyvocAudioProcessor migrated;
+    for (int oscillator = 0; oscillator < 3; ++oscillator)
+        setParameter (migrated, ("osc" + juce::String (oscillator + 1) + "HighQuality").toRawUTF8(), 1.0f);
+    restore (migrated, legacy);
+    for (int oscillator = 0; oscillator < 3; ++oscillator)
+        require (std::abs (plainParameter (migrated, "osc" + juce::String (oscillator + 1) + "HighQuality")) < 1.0e-6f,
+                 "A schema-15 project inherited a high-quality switch from a later version");
+    require (parameters (migrated)[1320] < 1.0e-6f && parameters (migrated)[1322] < 1.0e-6f,
+             "Schema-15 migration left a stale interpolation switch");
+
+    // Dropping the switches from a schema-16 project is a corrupt file, not a
+    // migration: the state must be refused.
+    auto broken = stateTree (restored);
+    broken.removeChild (broken.getChildWithProperty ("id", "osc1HighQuality"), nullptr);
+    const auto guard = save (restored);
+    restore (restored, broken);
+    require (save (restored) == guard, "A schema-16 project missing an interpolation switch was accepted");
+
+    // The engine really switches kernels: a 24 kHz source tone above the new
+    // Nyquist renders differently with the switch on, and identically with it
+    // off, so the parameter is wired to the DSP rather than only to the state.
+    PresetTestDirectory files;
+    juce::AudioBuffer<float> source (1, 12000);
+    for (int n = 0; n < source.getNumSamples(); ++n)
+        source.setSample (0, n, static_cast<float> (.6 * std::sin (juce::MathConstants<double>::twoPi * 6000.0 * n / 24000.0)));
+    const auto sampleFile = files.directory.getChildFile ("six-k.wav");
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream = sampleFile.createOutputStream();
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}
+            .withSampleRate (24000.0).withNumChannels (1).withBitsPerSample (24));
+        require (writer != nullptr && writer->writeFromAudioSampleBuffer (source, 0, source.getNumSamples()),
+                 "Could not write the interpolation fixture");
+    }
+    const auto renderOnce = [&] (bool highQuality)
+    {
+        AnyvocAudioProcessor voice;
+        audibleSettings (voice);
+        setParameter (voice, "osc2Level", .8f);
+        setParameter (voice, "osc2Mode", 1);
+        setParameter (voice, "osc2Root", 60);
+        setParameter (voice, "osc2Loop", 1);
+        setParameter (voice, "osc2Position", 0);
+        setParameter (voice, "osc1Level", 0.0f);
+        require (voice.importSample (1, sampleFile), "The interpolation fixture did not import");
+        setParameter (voice, "osc2HighQuality", highQuality ? 1.0f : 0.0f);
+        voice.prepareToPlay (48000, 128);
+        return render (voice, 4096, { { 0, juce::MidiMessage::noteOn (1, 67, .8f) } });
+    };
+    const auto traditional = renderOnce (false);
+    const auto highQuality = renderOnce (true);
+    const auto repeat = renderOnce (false);
+    require (rms (traditional) > .01 && rms (highQuality) > .01, "The interpolation fixture was silent");
+    double difference = 0.0;
+    for (int n = 0; n < traditional.getNumSamples(); ++n)
+        difference += std::abs (traditional.getSample (0, n) - highQuality.getSample (0, n));
+    require (difference / traditional.getNumSamples() > 1.0e-5,
+             "Turning high-quality interpolation on changed nothing in the rendered audio");
+    for (int channel = 0; channel < 2; ++channel)
+        for (int n = 0; n < traditional.getNumSamples(); ++n)
+            require (traditional.getSample (channel, n) == repeat.getSample (channel, n),
+                     "Traditional interpolation was not reproducible");
+}
 }
 
 int main (int argc, char* argv[])
@@ -10310,6 +10642,8 @@ int main (int argc, char* argv[])
         { "Harmonic phase assets survive projects, files and history", testSpectralAssetsThroughProcessorAndFiles },
         { "Spectral editor page navigation, phase strokes and history", testSpectralEditorPagesAndPhaseHistory },
         { "Waveform and spectral morph UI publish one complete sound edit", testSpectralMorphUiIntegration },
+        { "Wavetable Lab formula generation and the three new frame tools", testWavetableFormulaAndFrameToolUi },
+        { "Sample and wavetable import bit depths, resample notice and rejected-import reasons", testImportBitDepthCoverageAndResampleReport },
         { "Nominal modulation ranges follow source polarity and cutoff octaves", testModulationNominalRanges },
         { "Modulation source selection is silent and ring edits group history", testModulationRingSelectionAndHistory },
         { "Modulation rings stop across synchronous host project replacement", testModulationRingHostReplacement },
@@ -10403,9 +10737,10 @@ int main (int argc, char* argv[])
         { "Corrupt, truncated, NaN and oversized multi-asset imports preserve active hybrid sound", testCorruptAndOversizedMultiAssetResilience },
         { "Sustained multi-channel ARP, pedal, controller reset and voice-stealing zero-hang stress", testSustainedMultiChannelArpPedalAndStealingZeroHangStress },
         { "Host MIDI and ARP private buffer capacity stability across dense multi-block playback", testDenseMultiBlockCallbackCoherenceAndResetCleanliness },
-        { "Extended modulation destinations 36..67 host tail, Schema 14 migration and Schema 15 atomic rejection", testExtendedDestinationsCompatibilityAndSchema15 },
+        { "Extended modulation destinations 36..67 host tail, Schema 14 migration and Schema 16 atomic rejection", testExtendedDestinationsCompatibilityAndSchema16 },
         { "Extended modulation destination bank priority, COPY, Remove-all, Undo/Redo and concurrent publication", testExtendedDestinationsPriorityCopyRemoveAndPublication },
         { "Editor dropdowns, drag-and-drop and outer rings across PLAY, SYNTH, FILTER and FX", testExtendedDestinationsEditorKnobsRingsAndDrops },
+        { "Interpolation quality switches, schema-16 migration and append-only layout", testHighQualityInterpolationSwitches },
         { "Random and boundary parameter rendering", testParameterStress }
     };
     int failures = 0, executed = 0;

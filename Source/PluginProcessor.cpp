@@ -61,6 +61,11 @@ bool isSampleParameter(const juce::String& id)
         if(id=="osc"+juce::String(n)+suffix)return true;
     return false;
 }
+bool isHighQualityParameter(const juce::String& id)
+{
+    for(int n=1;n<=3;++n)if(id=="osc"+juce::String(n)+"HighQuality")return true;
+    return false;
+}
 bool isLfoParameter(const juce::String& id)
 {
     if(id=="tempo")return true;
@@ -884,6 +889,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout AnyvocAudioProcessor::makePa
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{id+"ExtEnabled",15},name+"Extended Destination",false));
         layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{id+"ExtTarget",15},name+"Extended Target",extTargets,0));
     }
+    // Stage 3A tail: three interpolation switches. Kept as a trailing append so
+    // every 0.19..0.22 parameter index and every stored route field stays put.
+    for(int n=1;n<=3;++n){
+        const auto id="osc"+juce::String(n);
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{id+"HighQuality",16},
+            "Osc "+juce::String::charToString(static_cast<juce::juce_wchar>('A'+n-1))+" Interpolation",
+            false,juce::AudioParameterBoolAttributes{}.withLabel("High quality")));
+    }
     return layout;
 }
 
@@ -891,7 +904,7 @@ AnyvocAudioProcessor::AnyvocAudioProcessor()
  : AudioProcessor(BusesProperties().withOutput("Output",juce::AudioChannelSet::stereo(),true)), apvts(*this,nullptr,"ANYVOC",makeParameters())
 {
     auto p=[&](const juce::String& id){return apvts.getRawParameterValue(id);};
-    for(int n=0;n<3;++n) { auto id="osc"+juce::String(n+1); oscParams[static_cast<size_t>(n)]={p(id+"Position"),p(id+"Level"),p(id+"Semi"),p(id+"Fine"),p(id+"Unison"),p(id+"Detune"),p(id+"Pan"),p(id+"Mode"),p(id+"Root"),p(id+"Loop"),p(id+"Reverse"),p(id+"GrainSize"),p(id+"GrainDensity"),p(id+"GrainSpray")}; }
+    for(int n=0;n<3;++n) { auto id="osc"+juce::String(n+1); oscParams[static_cast<size_t>(n)]={p(id+"Position"),p(id+"Level"),p(id+"Semi"),p(id+"Fine"),p(id+"Unison"),p(id+"Detune"),p(id+"Pan"),p(id+"Mode"),p(id+"Root"),p(id+"Loop"),p(id+"Reverse"),p(id+"GrainSize"),p(id+"GrainDensity"),p(id+"GrainSpray"),p(id+"HighQuality")}; }
     for(size_t n=0;n<envParams.size();++n){
         const auto id=n==0?juce::String("amp"):(n==1?juce::String("env"):"env"+juce::String(static_cast<int>(n)+1));
         envParams[n]={p(id+"Attack"),p(id+"Decay"),p(id+"Sustain"),p(id+"Release"),p(id+"Delay"),p(id+"Hold"),
@@ -1022,7 +1035,7 @@ anyvoc::SynthSettings AnyvocAudioProcessor::readSettings()
     anyvoc::SynthSettings s;
     s.voiceMode=static_cast<int>(v(voiceMode));s.glideTime=v(glideTime);s.glideAlways=v(glideAlways)>.5f;
     for(size_t osc=0;osc<3;++osc){s.osc[osc].phase=v(oscPhases[osc]);s.osc[osc].phaseRandom=v(oscPhaseRandom[osc]);s.osc[osc].randomUnison=v(oscRandomUnison[osc])>.5f;}
-    for(size_t n=0;n<3;++n) { const auto& p=oscParams[n];auto& o=s.osc[n];o.position=v(p.position);o.level=v(p.level);o.semitone=v(p.semi);o.fine=v(p.fine);o.unison=static_cast<int>(v(p.unison));o.detune=v(p.detune);o.pan=v(p.pan);o.mode=static_cast<int>(v(p.mode));o.rootNote=static_cast<int>(v(p.root));o.sampleLoop=v(p.loop)>.5f;o.sampleReverse=v(p.reverse)>.5f;o.grainSize=v(p.grainSize);o.grainDensity=v(p.grainDensity);o.grainSpray=v(p.grainSpray); }
+    for(size_t n=0;n<3;++n) { const auto& p=oscParams[n];auto& o=s.osc[n];o.position=v(p.position);o.level=v(p.level);o.semitone=v(p.semi);o.fine=v(p.fine);o.unison=static_cast<int>(v(p.unison));o.detune=v(p.detune);o.pan=v(p.pan);o.mode=static_cast<int>(v(p.mode));o.rootNote=static_cast<int>(v(p.root));o.sampleLoop=v(p.loop)>.5f;o.sampleReverse=v(p.reverse)>.5f;o.grainSize=v(p.grainSize);o.grainDensity=v(p.grainDensity);o.grainSpray=v(p.grainSpray);o.highQuality=v(p.highQuality)>.5f; }
     for(size_t osc=0;osc<3;++osc)for(size_t slot=0;slot<2;++slot){
         s.osc[osc].warpMode[slot]=static_cast<int>(v(warpModes[osc][slot]));s.osc[osc].warpAmount[slot]=v(warpAmounts[osc][slot]);
         s.osc[osc].crossMode[slot]=static_cast<int>(v(crossModes[osc][slot]));s.osc[osc].crossSource[slot]=static_cast<int>(v(crossSources[osc][slot]));
@@ -1246,7 +1259,7 @@ void AnyvocAudioProcessor::applyProgram(int index,bool userEdit)
         engine.setUserWavetable(n,nullptr);++wavetableRevisions[osc];
         std::atomic_store(&sampleAssets[osc],bell?factorySampleAsset:std::shared_ptr<const WaveAsset>{});
         std::atomic_store(&preparedSamples[osc],bell?factorySample:std::shared_ptr<const anyvoc::SampleData>{});
-        engine.setUserSample(n,bell?factorySample:nullptr);
+        engine.setUserSample(n,bell?factorySample:nullptr);++sampleRevisions[osc];
     }
     currentProgram.store(index);
     const juce::String name = presets[static_cast<size_t> (index)].name;
@@ -1257,7 +1270,7 @@ void AnyvocAudioProcessor::applyProgram(int index,bool userEdit)
 juce::ValueTree AnyvocAudioProcessor::createState() const
 {
     auto state=const_cast<juce::AudioProcessorValueTreeState&>(apvts).copyState();
-    state.setProperty("schemaVersion",15,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
+    state.setProperty("schemaVersion",16,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
     const auto identity = std::atomic_load (&presetIdentity);
     const auto name = identity ? identity->name : juce::String (presets[static_cast<size_t> (juce::jlimit (0, static_cast<int> (presets.size()) - 1, currentProgram.load()))].name);
     state.setProperty ("presetName", name, nullptr);
@@ -1277,7 +1290,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     if(recordUserEdit && history->isPublishing())return false;
     const auto initialGeneration=history->generation();
     const int version=static_cast<int>(incoming.getProperty("schemaVersion",0));
-    if(!incoming.hasType("ANYVOC") || version<1 || version>15)return false;
+    if(!incoming.hasType("ANYVOC") || version<1 || version>16)return false;
     const int incomingProgram = juce::jlimit (0, getNumPrograms() - 1, static_cast<int> (incoming.getProperty ("program", 0)));
     const bool hasName = incoming.hasProperty ("presetName"), hasId = incoming.hasProperty ("presetId");
     if (hasName != hasId) return false;
@@ -1340,7 +1353,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     }
     for(auto* base:getParameters())if(auto* param=dynamic_cast<juce::RangedAudioParameter*>(base)){
         if(seenParameters.contains(param->paramID))continue;
-        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID))))return false;
+        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID))))return false;
         cleaned.getChildWithProperty("id",param->paramID).setProperty("value",param->convertFrom0to1(param->getDefaultValue()),nullptr);
     }
     if(recordUserEdit && (history->isPublishing() || history->generation()!=initialGeneration))return false;
@@ -1371,7 +1384,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     }
     for(int n=0;n<3;++n){const auto osc=static_cast<size_t>(n);
         std::atomic_store(&assets[osc],newAssets[osc]);std::atomic_store(&preparedTables[osc],newTables[osc]);engine.setUserWavetable(n,newTables[osc]);++wavetableRevisions[osc];
-        std::atomic_store(&sampleAssets[osc],newSampleAssets[osc]);std::atomic_store(&preparedSamples[osc],newSamples[osc]);engine.setUserSample(n,newSamples[osc]);}
+        std::atomic_store(&sampleAssets[osc],newSampleAssets[osc]);std::atomic_store(&preparedSamples[osc],newSamples[osc]);engine.setUserSample(n,newSamples[osc]);++sampleRevisions[osc];}
     currentProgram.store(incomingProgram);
     std::atomic_store (&presetIdentity, std::make_shared<const PresetIdentity> (PresetIdentity { restoredName, restoredId }));
     soundResetRequested.store(true);return true;
@@ -1415,25 +1428,43 @@ bool AnyvocAudioProcessor::loadPreset(const juce::File& file)
 
 bool AnyvocAudioProcessor::importWavetable(int oscillator,const juce::File& file)
 {
+    return importWavetableWithReport(oscillator,file).success;
+}
+AnyvocAudioProcessor::ImportReport AnyvocAudioProcessor::importWavetableWithReport(int oscillator,const juce::File& file)
+{
+    ImportReport report;
     const bool userEdit=SoundHistory::onMessageThread();
-    if(userEdit && history->isPublishing())return false;
+    if(userEdit && history->isPublishing()){report.message="Another sound edit is being published.";return report;}
     const auto initialGeneration=history->generation();
     SoundHistory::Scope edit(history.get(),"Import wavetable");
-    if(oscillator<0 || oscillator>2)return false;
+    if(oscillator<0 || oscillator>2){report.message="Oscillator selection is out of range.";return report;}
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
-    if(!reader || reader->lengthInSamples<32 || reader->lengthInSamples>65536)return false;
-    juce::AudioBuffer<float> wave(1,static_cast<int>(reader->lengthInSamples));if(!reader->read(&wave,0,wave.getNumSamples(),0,true,false))return false;
-    if(!validWaveSamples(wave))return false;
+    if(!reader){report.message="This file could not be read as audio.";return report;}
+    report.sourceSampleRate=reader->sampleRate;
+    report.sourceChannels=reader->numChannels;
+    report.sourceBitsPerSample=reader->bitsPerSample;
+    report.sourceFloatingPoint=reader->usesFloatingPointData;
+    if(reader->lengthInSamples<32 || reader->lengthInSamples>65536){report.message="Wavetables must hold between 32 and 65536 frames.";return report;}
+    juce::AudioBuffer<float> wave(1,static_cast<int>(reader->lengthInSamples));
+    if(!reader->read(&wave,0,wave.getNumSamples(),0,true,false)){report.message="The audio could not be decoded.";return report;}
+    if(!validWaveSamples(wave)){report.message="The audio contains a non-finite sample.";return report;}
     const bool normalise=reader->metadataValues.getValue(juce::WavAudioFormat::riffInfoComment,{})!=editableWaveComment;
-    if(!normalise && (reader->numChannels!=1 || wave.getNumSamples()%2048!=0))return false;
-    auto table=anyvoc::SynthEngine::makeWavetable(wave,juce::jmin(2048,wave.getNumSamples()),normalise);if(!table)return false;
-    auto asset=encodeWavetable(wave,file.getFileNameWithoutExtension(),normalise);if(!asset)return false;
-    if(userEdit && (history->isPublishing() || history->generation()!=initialGeneration))return false;
+    if(!normalise && (reader->numChannels!=1 || wave.getNumSamples()%2048!=0)){report.message="A saved Anyvoc table must be mono with a 2048-frame multiple.";return report;}
+    auto table=anyvoc::SynthEngine::makeWavetable(wave,juce::jmin(2048,wave.getNumSamples()),normalise);if(!table){report.message="The table could not be built from this audio.";return report;}
+    auto asset=encodeWavetable(wave,file.getFileNameWithoutExtension(),normalise);if(!asset){report.message="The table could not be stored.";return report;}
+    if(userEdit && (history->isPublishing() || history->generation()!=initialGeneration)){report.message="Another sound edit replaced this import.";return report;}
     SoundHistory::ExternalPublication publication(history.get(),!userEdit);
     std::atomic_store(&assets[static_cast<size_t>(oscillator)],asset);
     std::atomic_store(&preparedTables[static_cast<size_t>(oscillator)],table);
     engine.setUserWavetable(oscillator,table);++wavetableRevisions[static_cast<size_t>(oscillator)];
-    updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true));return true;
+    updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true));
+    report.success=true;
+    report.message=normalise
+        ? "Imported as a " + juce::String(reader->bitsPerSample) + "-bit "
+            + (reader->usesFloatingPointData ? juce::String("float") : juce::String("integer"))
+            + " table and normalised every frame."
+        : "Reimported an Anyvoc table without touching its stored samples.";
+    return report;
 }
 juce::AudioBuffer<float> AnyvocAudioProcessor::getEditableWavetable(int oscillator) const
 {
@@ -1536,28 +1567,48 @@ std::shared_ptr<const AnyvocAudioProcessor::WaveAsset> AnyvocAudioProcessor::enc
 
 bool AnyvocAudioProcessor::importSample(int oscillator,const juce::File& file)
 {
+    return importSampleWithReport(oscillator,file).success;
+}
+AnyvocAudioProcessor::ImportReport AnyvocAudioProcessor::importSampleWithReport(int oscillator,const juce::File& file)
+{
+    ImportReport report;
     const bool userEdit=SoundHistory::onMessageThread();
-    if(userEdit && history->isPublishing())return false;
+    if(userEdit && history->isPublishing()){report.message="Another sound edit is being published.";return report;}
     const auto initialGeneration=history->generation();
     SoundHistory::Scope edit(history.get(),"Import sample");
-    if(oscillator<0 || oscillator>2 || file.getSize()>64*1024*1024)return false;
+    if(oscillator<0 || oscillator>2){report.message="Oscillator selection is out of range.";return report;}
+    if(file.getSize()>64*1024*1024){report.message="The file is larger than 64 MB.";return report;}
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
-    if(!reader || reader->numChannels<1 || reader->numChannels>2 || reader->sampleRate<8000 || reader->sampleRate>192000 || reader->lengthInSamples<2 || reader->lengthInSamples>reader->sampleRate*20)return false;
+    if(!reader){report.message="This file could not be read as audio.";return report;}
+    report.sourceSampleRate=reader->sampleRate;
+    report.sourceChannels=reader->numChannels;
+    report.sourceBitsPerSample=reader->bitsPerSample;
+    report.sourceFloatingPoint=reader->usesFloatingPointData;
+    if(reader->numChannels<1 || reader->numChannels>2){report.message="Samples must be mono or stereo.";return report;}
+    if(reader->sampleRate<8000 || reader->sampleRate>192000){report.message="Sample rate must be between 8 kHz and 192 kHz.";return report;}
+    if(reader->lengthInSamples<2 || reader->lengthInSamples>reader->sampleRate*20){report.message="Samples must be between 2 frames and 20 seconds long.";return report;}
     juce::AudioBuffer<float> audio(static_cast<int>(reader->numChannels),static_cast<int>(reader->lengthInSamples));
-    if(!reader->read(&audio,0,audio.getNumSamples(),0,true,true))return false;
+    if(!reader->read(&audio,0,audio.getNumSamples(),0,true,true)){report.message="The audio could not be decoded.";return report;}
     for(int c=0;c<audio.getNumChannels();++c)for(int n=0;n<audio.getNumSamples();++n){
-        const float value=audio.getSample(c,n);if(!std::isfinite(value))return false;
+        const float value=audio.getSample(c,n);if(!std::isfinite(value)){report.message="The audio contains a non-finite sample.";return report;}
         audio.setSample(c,n,juce::jlimit(-1.0f,1.0f,value));
     }
+    report.resampled=std::abs(reader->sampleRate-48000.0)>=.01;
     auto normalized=toSampleRate48k(audio,reader->sampleRate);
-    auto sample=anyvoc::SynthEngine::makeSample(normalized,48000);if(!sample)return false;
-    auto asset=encodeSample(normalized,file.getFileNameWithoutExtension());if(!asset)return false;
-    if(userEdit && (history->isPublishing() || history->generation()!=initialGeneration))return false;
+    auto sample=anyvoc::SynthEngine::makeSample(normalized,48000);if(!sample){report.message="The audio was too short after preparation.";return report;}
+    auto asset=encodeSample(normalized,file.getFileNameWithoutExtension());if(!asset){report.message="The audio could not be stored.";return report;}
+    if(userEdit && (history->isPublishing() || history->generation()!=initialGeneration)){report.message="Another sound edit replaced this import.";return report;}
     SoundHistory::ExternalPublication publication(history.get(),!userEdit);
     std::atomic_store(&sampleAssets[static_cast<size_t>(oscillator)],asset);
     std::atomic_store(&preparedSamples[static_cast<size_t>(oscillator)],sample);
     engine.setUserSample(oscillator,sample);
-    updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true));return true;
+    ++sampleRevisions[static_cast<size_t>(oscillator)];
+    updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true));
+    report.success=true;
+    report.message=report.resampled
+        ? "Imported " + juce::String(report.sourceSampleRate/1000.0,3) + " kHz audio and converted it to 48 kHz."
+        : "Imported at its original 48 kHz rate.";
+    return report;
 }
 juce::String AnyvocAudioProcessor::getSampleName(int oscillator) const
 {
