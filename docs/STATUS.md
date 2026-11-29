@@ -62,7 +62,7 @@ Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独�
 1. **Stage 3B**：多采样／SFZ 键区与频谱声源。**Stage 3C**：效果总线与完整元数据管理。阶段与完成条件见[路线图](ROADMAP.md)与[分阶段开发计划](DEVELOPMENT_PLAN.md)。
 2. 外接 MIDI／MPE 控制器、真人听音、ASIO 独占与 FL Studio 等 DAW 工程验收仍未有结论；用户需要 DAW 时先验证 FL Studio。
 3. 原生实机手工验收（独立版里走 `Remove all`／拖放／外环／Undo-Redo／SAVE→退出→重启→LOAD）仍是 0.22.0 与 0.23.0 共同的缺口。
-4. 云端 CI 在 0.22.0 的 `main` = `7f6d8da` 上跑通（运行 `46295228019`，230 组 + 20／12／7／27 项工具自检），证据见 [GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md)；**0.23.0 的提交仍须按各自 HEAD SHA 另核**。
+4. 云端 CI 在 0.23.0 的 `main` = `f4ebac1` 上跑通（运行 `46310022758`，236 组 + 20／12／7／27 项工具自检），证据见 [GITHUB-CI-0.23.0.md](GITHUB-CI-0.23.0.md)；0.22.0 的 `7f6d8da` 结论见 [GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md)；**后续新提交仍须按各自 HEAD SHA 另核**。
 
 目前没有外接 MIDI、真人听音或跨 DAW 的验收结论。逐字节回归只覆盖固定的四份演示与 27 份缓存 fixture，不代表任意音色或任意素材；离线平均性能与静音探针不保证实时无掉音。
 
@@ -70,7 +70,7 @@ Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独�
 
 | 版本 | 交付范围与独立证据 |
 | --- | --- |
-| 0.23.0 | 音质与波表编辑升级（逐振荡器高质量插值、公式生成器、三种新帧工具、导入报告；1,320→1,323 参数、schema 15→16）；[本机验证](VALIDATION-0.23.0.md)、[插值质量说明](AUDIO_QUALITY.md)、[混叠量化报告](aliasing-report-0.23.0.json)、[pluginval](pluginval-0.23.0.txt)。 |
+| 0.23.0 | 音质与波表编辑升级（逐振荡器高质量插值、公式生成器、三种新帧工具、导入报告；1,320→1,323 参数、schema 15→16）；[本机验证](VALIDATION-0.23.0.md)、[插值质量说明](AUDIO_QUALITY.md)、[混叠量化报告](aliasing-report-0.23.0.json)、[pluginval](pluginval-0.23.0.txt)、[云端 CI](GITHUB-CI-0.23.0.md)。 |
 | 0.22.0 | 扩展调制目标（36→68 目标、1,256→1,320 参数、schema 14→15、19→21 字段）；[本机验证](VALIDATION-0.22.0.md)、[8 场景实机回调记录](REALTIME-0.22.0.md)、[目标合同](MODULATION_TARGETS_V2.md)、[云端 CI](GITHUB-CI-0.22.0.md)。 |
 | 0.21.0 | 实时性能攻坚与可靠性闭环（Chaos／颗粒／共享控制／矩阵热路径）；[本机验证](VALIDATION-0.21.0.md)、[254 块低缓冲与并发实时记录](REALTIME-0.21.0.md)。原发行包保持冻结。 |
 | 0.20.4 | ARP 私有 MIDI 缓冲，消除前五 fixture 的 43 次 HeapBlock 分配；[本机验证](VALIDATION-0.20.4.md)、[云端 CI](GITHUB-CI-0.20.4.md)、[实机基线](REALTIME-0.20.4.md)。 |

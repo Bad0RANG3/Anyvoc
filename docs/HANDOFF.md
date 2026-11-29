@@ -3,15 +3,15 @@
 日期：**2026-11-30 05:10（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.22.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）均已完成、通过全部门禁并已打包。** 上一份交接（0.20.4 暂停）保存在 Git 历史 `af1ebdd`；Stage 2 的完成版交接保存在 `cf2bcc8`。
 
 > [!IMPORTANT]
-> 1. `main` 当前等于 `origin/main` = `cf2bcc8`（0.22.0 云端复核后的文档修正提交）。Stage 3A 在 `feat/stage3a-audio-quality` 分支上完成，合入后另行推送。
+> 1. `main` 当前等于 `origin/main` = `f4ebac1`（Stage 3A 合入提交）。Stage 3A 在 `feat/stage3a-audio-quality` 分支上完成并经 `--no-ff` 合入，已推送。
 > 2. 0.23.0 的 7 个 PE 产物、92 张预览、混叠报告、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/aliasing-report-0.23.0.json`（混叠量化）与 `docs/images/`（92 张界面图）**，其余只能在本机复现。
-> 3. 0.23.0 **尚未推送、云端 CI 未运行**。`main = 7f6d8da` 上跑通的 0.22.0 运行 `46295228019` 不能延伸套用到 0.23.0。
+> 3. 0.23.0 **已推送并完成云端复核**：`main` = `f4ebac1`，Actions 运行 `46310022758` success，见 [GITHUB-CI-0.23.0.md](GITHUB-CI-0.23.0.md)。后续新提交仍须按各自 HEAD SHA 另行核对。
 
 ## 一、仓库与环境
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 分支 | `feat/stage3a-audio-quality`（从 `main@cf2bcc8` 分出），完成后合入 `main` |
+| 分支 | `feat/stage3a-audio-quality`（从 `main@cf2bcc8` 分出），已合入 `main` = `f4ebac1` |
 | 版本 | `0.23.0` · schema **16** · 宿主参数 **1,323** · 调制目标 **68** · 每行路由 **21** 字段 |
 | Git 作者 | 已在仓库本地配置 `Bad0RANG3 <110911829+Bad0RANG3@users.noreply.github.com>` |
 | JUCE | 子模块固定 `29396c22c93392d6738e021b83196283d6e4d850`（8.0.12），未改动 |
@@ -74,15 +74,16 @@
 | 全量测试 | **236/236（79 / 139 / 12 / 6）**，0 FAIL，204.78 秒 |
 | pluginval | strictness 5 `SUCCESS`，seed **`0x50173ef`**，日志 [pluginval-0.23.0.txt](pluginval-0.23.0.txt) |
 | 预览图 | 92 张全量重生成；84 张与上一版逐字节相同，8 张（LFO 曲线／Chaos 动态页）因实时轨迹噪声不同而重写；已替换 `docs/images/` |
-| 文档 | [VALIDATION-0.23.0.md](VALIDATION-0.23.0.md)、[AUDIO_QUALITY.md](AUDIO_QUALITY.md)；STATUS／README／BUILDING／TESTING／ROADMAP／USER_GUIDE／DEVELOPMENT_PLAN／VALIDATION 全部改为 0.23.0 口径 |
+| 文档 | [VALIDATION-0.23.0.md](VALIDATION-0.23.0.md)、[AUDIO_QUALITY.md](AUDIO_QUALITY.md)、[GITHUB-CI-0.23.0.md](GITHUB-CI-0.23.0.md)；STATUS／README／BUILDING／TESTING／ROADMAP／USER_GUIDE／DEVELOPMENT_PLAN／VALIDATION 全部改为 0.23.0 口径 |
 | 发行包 | `dist/Anyvoc-0.23.0-Windows-x64.zip`、`-Source.zip`、`-PackageVerification.json` 校验通过 |
+| 云端 CI | `main` = `f4ebac1`，运行 `46310022758` success（16 分 32 秒）：236 组（79／139／12／6，JUnit 232.153 秒）+ 20／12／7／27 项工具自检；7 成员附件 12,492 字节逐字节归档为 `docs/github-ci-0.23.0-*` |
 
 **与计划完成标准的差距，需如实保留：**
 
 - 「完整资源快照」只做到**逐帧撤销**（`WavetableDocument` 的 undo 历史，上限 20 步），**没有做整个资源（多帧 + 相位 + 谐波批量）的一次性快照与恢复**。Stage 3A 的 Exit Gate 已按此打勾并注明未完成项。
 - 插值升级只做到 **4 点 Catmull-Rom**，**没有做带限 Sinc 重采样**。混叠报告已量化说明：多 partial 与 Warp 场景的带外能量由 mip 带限与 Warp 自身谐波决定，换更宽的核收益接近 0；真正的带限重采样留给后续阶段。
 - 0.23.0 **没有重跑 60 秒实机回调采集**，实时数据沿用 0.22.0 的 `build/realtime-probe-0.22.0`（EXE 哈希不同，不能直接引用为 0.23.0 结论）。HQ 开启后的实时表现只有离线 `wall/audio` 数字。
-- 0.23.0 **尚未推送，云端 CI 未运行**。Stage 3A 的 G6 只有本地证据。
+- 0.23.0 **已推送，云端 CI 已成功**：`main` = `f4ebac1`，运行 `46310022758`，236 组（79／139／12／6）+ 20／12／7／27 项工具自检全绿，7 成员附件（12,492 字节）逐字节归档为 `docs/github-ci-0.23.0-*` 并记入 [GITHUB-CI-0.23.0.md](GITHUB-CI-0.23.0.md)。云端仍未开音频设备，也未跑 pluginval、混叠报告或插值基准。
 - 真人听音、外接 MIDI/MPE、ASIO 独占、DAW（FL Studio）工程验收、独立版退出重启手工流程，全部仍未做。
 - 96 kHz 实测仍不可做：设备在共享模式下只开放 48 kHz。
 

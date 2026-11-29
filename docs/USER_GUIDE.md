@@ -4,7 +4,7 @@
 
 本版把「读样本」这件事本身做得更准，并让波表可以自己写公式造。每个振荡器都有一个 **HQ** 开关（默认关闭）：关着时走的是 0.22.0 完全相同的代码路径，旧音色逐字节不变；打开后级内相位与采样位置改用四点 Catmull-Rom 插值，同一段 24 kHz 素材的中频纯音带外能量从 −26.4 dB 压到 −42.8 dB。波表 Lab 新增**公式生成器**（变量 `t`、常量 `pi`／`tau`／`e`、五个运算符与 19 个函数）与三个新帧工具：**ALIGN PHASE**（把每个 partial 旋转到正弦相位，帧间交叉淡化不再在循环点咔哒）、**SMOOTH SPECTRUM**（只保留前 8 次谐波）、**CROSSFADE**（把当前帧按 50% 混入下一帧）。导入失败现在会告诉你具体原因，并报告文件是否被转换到 48 kHz。宿主参数由 1,320 增至 1,323，插件状态 schema 升到 16，前 1,320 个参数与全部历史目标完全未动。详见[插值质量说明](AUDIO_QUALITY.md)、[混叠量化报告](aliasing-report-0.23.0.json)与[0.23.0 验证报告](VALIDATION-0.23.0.md)。
 
-**当前已是 0.23.0 正式版。正式无插桩 Release、完整 236 组（204.78 秒）、pluginval strictness 5（seed `0x50173ef`）已通过；四份演示与冻结 0.20.4 基线逐字节相同，27 份缓存回归逐字节一致；14 个混叠量化 case 中门禁行改善 16.45 dB，HQ 打开状态的开销已由 `--benchmark-interpolation` 记录（采样 +4.0～4.3%、颗粒 +41.1%、波表 16 声部 unison +54.1%）。Windows／完整源码发行包校验 PASS；本版没有重跑实机探针，云端 CI 须按实际推送 head 另核。** 本轮仍然没有真人听音、外接 MIDI／MPE、ASIO 独占或 DAW 工程的通过结论。
+**当前已是 0.23.0 正式版。正式无插桩 Release、完整 236 组（204.78 秒）、pluginval strictness 5（seed `0x50173ef`）已通过；四份演示与冻结 0.20.4 基线逐字节相同，27 份缓存回归逐字节一致；14 个混叠量化 case 中门禁行改善 16.45 dB，HQ 打开状态的开销已由 `--benchmark-interpolation` 记录（采样 +4.0～4.3%、颗粒 +41.1%、波表 16 声部 unison +54.1%）。Windows／完整源码发行包校验 PASS；本版没有重跑实机探针；云端 CI 已在 `main` = `f4ebac1` 上跑通（运行 `46310022758`，236 组 79／139／12／6 与工具 20／12／7／27 项），见 [GITHUB-CI-0.23.0.md](GITHUB-CI-0.23.0.md)。** 本轮仍然没有真人听音、外接 MIDI／MPE、ASIO 独占或 DAW 工程的通过结论。
 
 [0.20.3 候选及原生失败记录](VALIDATION-0.20.3.md)、[a956 的成功 CI](GITHUB-CI-0.20.3.md)和旧包保持冻结，不覆盖后续版本。此前已交付的 `dist/Anyvoc-0.22.0-Windows/Anyvoc.exe`、`dist/Anyvoc-0.21.0-Windows/Anyvoc.exe`、`dist/Anyvoc-0.20.4-Windows/Anyvoc.exe` 与各自旧 ZIP 保留；目录存在不代表当前构建。0.20.2 的绿色电平、0.20 的 [PLAY](ui-play-native-0.20.json)、[COPY](native-copy-0.20.json)和[采样重启恢复](NATIVE_RESTART-0.20.md)记录的是当时的二进制。GitHub 尚无二进制 Release 附件。
 

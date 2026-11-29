@@ -69,7 +69,7 @@ PLAY 集中常用控制，深入时再进入 **SYNTH / FILTER / MOD / FX**。所
 | 混叠量化 | 14 个 case：门禁行（24 kHz 源 6 kHz 纯音 ×1.498）带外能量 **−26.39 → −42.84 dB（改善 16.45 dB）**；其余 13 个 case 改善在 ±0.03 dB 内，原因逐条说明。 |
 | CPU 代价 | `--benchmark-interpolation`：采样 **+4.0～4.3%**、颗粒 **+41.1%**、16 声部波表 unison **+54.1%**；最重一档占 5.333 ms 块预算约 32%。默认关闭时路径与 0.22.0 完全一致。 |
 | 波表编辑 | 公式解析器覆盖 19 个被拒表达式、2 个溢出、19 个被接受表达式的精确值与 undo 逐字节还原；三个新帧工具均有数值与撤销测试。 |
-| 发行包 | 候选包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.23.0-PackageVerification.json` 为准。云端 CI 的 0.22.0 归档见 [GITHUB-CI-0.22.0.md](docs/GITHUB-CI-0.22.0.md)，0.23.0 的提交须按各自 HEAD SHA 另核。 |
+| 发行包 | 候选包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.23.0-PackageVerification.json` 为准。云端 CI 已在 `main` = `f4ebac1` 上全绿（运行 `46310022758`：236 组 79／139／12／6 与工具 20／12／7／27 项），见 [0.23.0 云端 CI](docs/GITHUB-CI-0.23.0.md)。 |
 | 人工与硬件边界 | **仍未验收**：独立版里手工走 `Remove all`／拖放／外环／Undo-Redo／SAVE→退出→重启→LOAD，以及真人听音、外接 MIDI／MPE 硬件、FL Studio 工程操作与 ASIO 独占，均未由自动化、离屏快照或静音探针冒充。 |
 
 **还在路上：**多采样／SFZ、频谱声源、效果总线、锁相 ARP、Clip、MPE 和其他平台。FL Studio 等 DAW、外接 MIDI、真人听音及高负载下的长期稳定性仍待分别验收。完整缺口和完成条件见[项目现状](docs/STATUS.md)与[路线图](docs/ROADMAP.md)。
@@ -95,7 +95,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1
 | :--- | :--- |
 | [构建指南](docs/BUILDING.md) | 环境、编译、演示渲染与打包。 |
 | [测试与验收](docs/TESTING.md) | 操作步骤、通过标准、自动测试与人工验收边界。 |
-| [0.23.0 验证报告](docs/VALIDATION-0.23.0.md) | 本版高质量插值、公式生成器、帧工具与导入报告的合同、门禁结果与证据边界；[插值质量说明](docs/AUDIO_QUALITY.md) 解释两种度量与为何多数 case 增益为零。 |
+| [0.23.0 验证报告](docs/VALIDATION-0.23.0.md) | 本版高质量插值、公式生成器、帧工具与导入报告的合同、门禁结果与证据边界；[插值质量说明](docs/AUDIO_QUALITY.md) 解释两种度量与为何多数 case 增益为零；[云端 CI](docs/GITHUB-CI-0.23.0.md) 归档 `f4ebac1` 的 236 组运行与 7 份原始证据。 |
 | [历史记录](docs/VALIDATION.md) | 各版本本机验证、指定提交 CI 与原生操作证据。 |
 
 ---

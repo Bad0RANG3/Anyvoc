@@ -7,7 +7,7 @@
 四份核心演示与冻结 0.20.4 逐字节相同，27 份缓存回归 audio_bytes_exact 为真；混叠量化报告 14 个用例，24 kHz 源 6 kHz 纯音在 ×1.498 变调下带外能量 −26.39→−42.84 dB。HQ 的 CPU 代价见 docs/AUDIO_QUALITY.md：采样 +4%、颗粒 +41%、16 声部波表 unison +54%。
 本机发行版入口：dist/Anyvoc-0.23.0-Windows/Anyvoc.exe。Windows ZIP 请完整解压，再运行根目录 Anyvoc.exe；不要把隔离诊断 EXE 当作独立版。
 0.22.0、0.21.0、0.20.4、0.20.3、0.20.2 的旧包保持冻结，不覆盖；旧目录存在不表示当前声卡已恢复。
-0.23.0 的云端 CI 尚未运行，只有本地证据；0.22.0 在 main = 7f6d8da 上的全绿结论不延伸，推送后须按新的 HEAD SHA 另行核对。
+0.23.0 的云端 CI 已在 main = f4ebac1 上全绿（运行 46310022758：236 组 79／139／12／6 与工具 20／12／7／27 项），证据见 docs/GITHUB-CI-0.23.0.md；0.22.0 在 7f6d8da 上的结论不延伸，后续新提交仍须按各自 HEAD SHA 另核。
 真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收；静音探针不证明实时无掉音。0.23.0 也没有重跑 60 秒实机回调采集。
 
 1. 先让它发出声音
@@ -73,7 +73,7 @@ CC120/CC123 只停止本通道，保留其踏板值：CC120 立即停止，CC123
 本版分项测试与待验范围见 docs/VALIDATION-0.23.0.md，插值质量与 CPU 代价见 docs/AUDIO_QUALITY.md，量化数据见 docs/aliasing-report-0.23.0.json，上一版的目标规则见 docs/MODULATION_TARGETS_V2.md。
 0.23.0 的 HQ 开关在 SYNTH 页每个振荡器的波形下方，标着 HQ；默认关，按钮亮起才启用四点三次插值，只影响这个振荡器。0.22.0 新增的矩阵目标在矩阵页的下拉里，68 个选项按 Off、历史 36 项、新增 32 项的顺序排列；选中后该行立即生效，界面也会给对应旋钮画出调制外环。0.20.2 的绿色电平、0.20 的 PLAY/COPY/采样重启和 0.20.1 启动检查都是旧版证据，不算本轮通过。
 已交付且冻结的旧版本机入口包括 dist/Anyvoc-0.22.0-Windows/Anyvoc.exe 与 dist/Anyvoc-0.20.2-Windows/Anyvoc.exe；使用 ZIP 时先完整解压，再运行 Anyvoc.exe。
-0.23.0 包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.23.0-PackageVerification.json 为准。0.23.0 的云端 CI 尚未运行，只能引用本地证据；不能套用 0.22.0 的结论。
+0.23.0 包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.23.0-PackageVerification.json 为准。0.23.0 的云端 CI 已在 f4ebac1 上跑通，见 docs/GITHUB-CI-0.23.0.md；但 0.22.0 的结论不能套用到本版。
 真人听音、外接 MIDI、多通道设备和 DAW 仍需另外实测。
 需要自行构建时再看 docs/BUILDING.md。
 如果从源码的 docs 目录打开本文件，上述说明就在同一目录。
