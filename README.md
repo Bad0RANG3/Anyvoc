@@ -5,7 +5,7 @@
 
   <p>
     <a href="https://github.com/Bad0RANG3/Anyvoc/actions/workflows/windows.yml"><img src="https://github.com/Bad0RANG3/Anyvoc/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows build and tests"></a>
-    <a href="docs/VALIDATION-0.20.4.md"><img src="https://img.shields.io/badge/version-0.20.4_candidate-e9ba78?style=flat-square&labelColor=1b2130" alt="源码版本 0.20.4 候选版"></a>
+    <a href="docs/VALIDATION-0.21.0.md"><img src="https://img.shields.io/badge/version-0.21.0-5ad8a6?style=flat-square&labelColor=1b2130" alt="源码版本 0.21.0"></a>
     <img src="https://img.shields.io/badge/platform-Windows_x64-75baff?style=flat-square&labelColor=1b2130" alt="Windows x64">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-b59bff?style=flat-square&labelColor=1b2130" alt="AGPL-3.0 license"></a>
   </p>
@@ -19,8 +19,6 @@
 
 <p align="center"><sub>PLAY 页面预览 · 图来自 0.20 文档快照，当前版本的实际验收范围见版本记录。</sub></p>
 
-**开发暂停（2026-11-18，用户要求）。** 恢复前先读[暂停交接](docs/HANDOFF.md)。当前候选未宣布整版发布，完整目标尚未完成。
-
 ## 🎹 先弹起来
 
 **选一个音色，按下琴键，再慢慢调出自己的声音。**
@@ -30,7 +28,7 @@
 3. 按住底部钢琴键，用 **TONE / NOTE SHAPE / SPACE** 调整明暗、起音和空间感。
 4. 点 **SAVE** 保存为 `.anyvoc`，用 **UNDO / REDO** 撤销或恢复修改。
 
-**当前源码为 0.20.4 候选版，尚未宣布整版交付。** ARP 私有 MIDI 存储修复已通过真实隔离诊断比较；正式 Release、完整 220 组、pluginval 与四份演示回归也已通过。Windows／完整源码候选包完整性校验 PASS；最新推送 CI 须按实际 head 另核，暂停时未确认，原生和实时验收仍未完成。候选独立版位于 **`dist/Anyvoc-0.20.4-Windows/Anyvoc.exe`**，收到 ZIP 请完整解压。既有 `dist/Anyvoc-0.20.3-Windows/Anyvoc.exe` 是冻结的上一版候选，`dist/Anyvoc-0.20.2-Windows/Anyvoc.exe` 是此前已交付版，均不代表本轮通过。声卡仍待占用程序释放后重验；收到已校验 Windows ZIP 时应完整解压再运行。
+**当前源码版本为 0.21.0（Stage 1 实时性能优化与可靠性闭环版）。** 本机发行目录位于 **`dist/Anyvoc-0.21.0-Windows/Anyvoc.exe`**，收到 ZIP 请完整解压。详见 [0.21.0 验证报告](docs/VALIDATION-0.21.0.md) 与 [0.21.0 实时测量记录](docs/REALTIME-0.21.0.md)。历史 `dist/Anyvoc-0.20.4-Windows`、`0.20.3` 与 `0.20.2` 保持只读归档。
 
 > **关于下载**：GitHub 仓库目前提供源码、文档与验证记录，尚未上传可直接运行的 Release 附件。“Download ZIP” 下载的是源码。自行构建见[构建指南](docs/BUILDING.md)。
 

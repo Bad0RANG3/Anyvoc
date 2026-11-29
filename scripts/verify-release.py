@@ -104,6 +104,17 @@ FEATURE_POLICIES = {
                     "scripts/compare-midi-allocation-probe.py",
                     "docs/MIDI_ALLOCATION_PROFILING.md"),
     },
+    "0.21.0": {
+        "demos": (MOTION_DEMO, CHAOS_DEMO, MACRO_DEMO),
+        "headers": ("Source/ModulationRoute.h", "Source/EnvelopeModel.h",
+                    "Source/LfoModel.h", "Source/ChaosLfoModel.h",
+                    "Source/LfoCurveDocument.h", "Source/LfoCurveDocument.cpp",
+                    "Source/PluginProcessor.h", "Source/PluginProcessor.cpp",
+                    "Source/PluginEditor.cpp", "Source/SynthEngine.cpp",
+                    "Tests/EngineTests.cpp", "Tests/ProcessorTests.cpp",
+                    "scripts/compare-cache-regression.py",
+                    "scripts/analyze_realtime_probe.py"),
+    },
 }
 CHUNK_SIZE = 1024 * 1024
 

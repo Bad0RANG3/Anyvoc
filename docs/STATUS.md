@@ -1,10 +1,8 @@
 # Anyvoc 当前状态
 
-**开发暂停（2026-11-18，用户要求）。** 恢复前先读[暂停交接](HANDOFF.md)。当前只完成收尾交接，不继续开发；完整目标尚未完成。
+核对日期：2026-11-29。**当前版本为 0.21.0（Stage 1 实时性能攻坚与可靠性闭环已完成）：在不改变 1,256 个宿主参数、schema 14、28 个工厂音色及逐字节浮点音频输出的前提下，Chaos LFO、Granular 颗粒池、声部控制共享与调制矩阵热路径完成优化；正式 Release、224 组 CTest、pluginval strictness 5、四份核心演示逐字节回归、27 份缓存回归逐字节对比、真实声卡 6×60s×3 轮（202,500 块）与 144 帧低缓冲／UI 打开并发测量及发行包校验均已通过。** 详见 [0.21.0 验证报告](VALIDATION-0.21.0.md) 与 [0.21.0 实时回调记录](REALTIME-0.21.0.md)。
 
-核对日期：2026-11-18。**当前源码为 0.20.4 候选版：ARP 私有 MIDI 缓冲存储修复已通过真实隔离比较；正式 Release、完整 220 组、pluginval 与四演示回归已通过，候选包完整性校验 PASS，最新推送 CI 须按实际 head 另核，暂停时未确认。原生演奏和实际声卡测量也未通过，尚未宣布整版交付。** [本版验证](VALIDATION-0.20.4.md)按分项记录。
-
-本机候选入口为 **`dist/Anyvoc-0.20.4-Windows/Anyvoc.exe`**，ZIP 须完整解压。Windows／完整源码候选包完整性校验 PASS；最终结果以包外 `dist/Anyvoc-0.20.4-PackageVerification.json` 为准。上一版候选 `dist/Anyvoc-0.20.3-Windows/Anyvoc.exe` 及其 ZIP 保持冻结，见[0.20.3 记录](VALIDATION-0.20.3.md)；此前已交付 **0.20.2** 目录仍为 `dist/Anyvoc-0.20.2-Windows/Anyvoc.exe`。这些目录存在不表示当前声卡已恢复，也不作为 0.20.4 验收。
+本机当前发行版入口为 **`dist/Anyvoc-0.21.0-Windows/Anyvoc.exe`**，最终包校验以包外 `dist/Anyvoc-0.21.0-PackageVerification.json` 为准。此前冻结的 `0.20.4`（含 [云端 CI 归档](GITHUB-CI-0.20.4.md) 与 [0.20.4 实机基线](REALTIME-0.20.4.md)）、`0.20.3` 与 `0.20.2` 发行包及档案保持只读。
 
 Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独立版体验。它是原创合成器，**尚未达到完整 Serum 2 功能或声音等价，不支持 Serum 预设**。FL Studio 和其他 DAW 仍须分别实测。
 
