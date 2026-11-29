@@ -1,0 +1,263 @@
+{
+  "scope": "Exact cloud head af1ebddf: build, four CTest suites and no-device tooling (including MIDI allocation comparator self-tests). Excludes real-device capture, pluginval, native playing, release packages and isolated instrumented probe execution.",
+  "evidence_consistency_verified": true,
+  "overall_ci_success": true,
+  "recorded_utc": "2026-11-29T12:18:00Z",
+  "commit": "af1ebddf78965047d5d763ab2bddf9b590a7d537",
+  "run": {
+    "id": 44302253865,
+    "html_url": "https://github.com/Bad0RANG3/Anyvoc/actions/runs/44302253865",
+    "head_sha": "af1ebddf78965047d5d763ab2bddf9b590a7d537",
+    "event": "push",
+    "head_branch": "main",
+    "run_attempt": 1,
+    "created_at": "2026-11-18T12:15:52Z",
+    "updated_at": "2026-11-18T12:26:56Z",
+    "status": "completed",
+    "conclusion": "success"
+  },
+  "job": {
+    "id": 134794684597,
+    "html_url": "https://github.com/Bad0RANG3/Anyvoc/actions/runs/44302253865/job/134794684597",
+    "name": "windows",
+    "labels": [
+      "windows-2022"
+    ],
+    "started_at": "2026-11-18T12:15:55Z",
+    "completed_at": "2026-11-18T12:26:55Z",
+    "status": "completed",
+    "conclusion": "success",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-11-18T12:15:55Z",
+        "completed_at": "2026-11-18T12:15:56Z"
+      },
+      {
+        "name": "Checkout source and pinned JUCE",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-11-18T12:15:56Z",
+        "completed_at": "2026-11-18T12:16:08Z"
+      },
+      {
+        "name": "Verify dependency",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-11-18T12:16:08Z",
+        "completed_at": "2026-11-18T12:16:09Z"
+      },
+      {
+        "name": "Configure",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-11-18T12:16:09Z",
+        "completed_at": "2026-11-18T12:17:23Z"
+      },
+      {
+        "name": "Build Release",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-11-18T12:17:23Z",
+        "completed_at": "2026-11-18T12:24:00Z"
+      },
+      {
+        "name": "Run all four test suites",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-11-18T12:24:00Z",
+        "completed_at": "2026-11-18T12:26:46Z"
+      },
+      {
+        "name": "Check profiler tooling without opening an audio device",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-11-18T12:26:46Z",
+        "completed_at": "2026-11-18T12:26:52Z"
+      },
+      {
+        "name": "Keep test evidence",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 8,
+        "started_at": "2026-11-18T12:26:52Z",
+        "completed_at": "2026-11-18T12:26:53Z"
+      },
+      {
+        "name": "Post Checkout source and pinned JUCE",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 16,
+        "started_at": "2026-11-18T12:26:53Z",
+        "completed_at": "2026-11-18T12:26:54Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 17,
+        "started_at": "2026-11-18T12:26:54Z",
+        "completed_at": "2026-11-18T12:26:54Z"
+      }
+    ]
+  },
+  "artifact": {
+    "id": 14426438423,
+    "name": "windows-test-evidence",
+    "bytes": 11726,
+    "created_at": "2026-11-18T12:26:53Z",
+    "expired": false,
+    "sha256": "8c757a9cc714328e0372704761b67eeec1a0ff0325b944cc82360d1de098ccb4",
+    "github_api_digest": "sha256:8c757a9cc714328e0372704761b67eeec1a0ff0325b944cc82360d1de098ccb4",
+    "digest_matches": true,
+    "zip_crc_valid": true,
+    "safe_unique_paths": true,
+    "exact_member_set": [
+      "Testing/Temporary/CTestCostData.txt",
+      "Testing/Temporary/LastTest.log",
+      "cache-comparator-self-test.json",
+      "midi-allocation-comparator-tests.txt",
+      "realtime-probe-analyzer-self-test.json",
+      "realtime-runner-tests.txt",
+      "test-results.xml"
+    ]
+  },
+  "junit": {
+    "programs": 4,
+    "failures": 0,
+    "errors": 0,
+    "disabled": 0,
+    "skipped": 0,
+    "reported_root_seconds": 165.0,
+    "case_seconds_total": 165.420672
+  },
+  "complete_log": {
+    "pass": 220,
+    "fail": 0,
+    "ctest_passed_programs": 4,
+    "count_source": "Untruncated LastTest.log; truncated JUnit output is not used to count internal test groups."
+  },
+  "programs": [
+    {
+      "name": "EngineTests",
+      "complete_log_pass": 75,
+      "complete_log_fail": 0,
+      "junit_seconds": 6.504,
+      "junit_status": "run",
+      "junit_output_truncated": true,
+      "junit_visible_pass_lines": 22
+    },
+    {
+      "name": "ProcessorTests",
+      "complete_log_pass": 129,
+      "complete_log_fail": 0,
+      "junit_seconds": 158.266,
+      "junit_status": "run",
+      "junit_output_truncated": true,
+      "junit_visible_pass_lines": 18
+    },
+    {
+      "name": "WavetableTests",
+      "complete_log_pass": 10,
+      "complete_log_fail": 0,
+      "junit_seconds": 0.048159,
+      "junit_status": "run",
+      "junit_output_truncated": false,
+      "junit_visible_pass_lines": 10
+    },
+    {
+      "name": "PresetLibraryTests",
+      "complete_log_pass": 6,
+      "complete_log_fail": 0,
+      "junit_seconds": 0.602513,
+      "junit_status": "run",
+      "junit_output_truncated": false,
+      "junit_visible_pass_lines": 6
+    }
+  ],
+  "tooling": {
+    "analyzer_self_tests": {
+      "pass": 20,
+      "fail": 0,
+      "scope": "Synthetic script validation only; no audio device or production DSP was run"
+    },
+    "comparator_self_tests": {
+      "pass": 12,
+      "fail": 0,
+      "scope": "Synthetic comparator controls only; no DSP render"
+    },
+    "runner_tests": {
+      "pass": 7,
+      "fail": 0,
+      "seconds": 0.089,
+      "scope": "Temporary fake executable and simulated children; no audio device or DSP run."
+    },
+    "midi_allocation_comparator_tests": {
+      "pass": 27,
+      "fail": 0,
+      "seconds": 1.614,
+      "scope": "Synthetic MIDI allocation comparator controls only; no instrumented JUCE build or real capture."
+    },
+    "counted_with_ctest": false,
+    "device_opened": false
+  },
+  "raw_evidence": [
+    {
+      "repository_path": "docs/github-ci-0.20.4-CTestCostData.txt",
+      "artifact_path": "Testing/Temporary/CTestCostData.txt",
+      "bytes": 110,
+      "sha256": "7dc0d24bce3c3e33acb4710b611aab305682430058cfc223ac1c277d19b2c917"
+    },
+    {
+      "repository_path": "docs/github-ci-0.20.4-LastTest.log",
+      "artifact_path": "Testing/Temporary/LastTest.log",
+      "bytes": 20054,
+      "sha256": "9f8d5c984e40dac7f06b7e490c14924c743b00b5d9d9a3539ecac11673ff5e1b"
+    },
+    {
+      "repository_path": "docs/github-ci-0.20.4-comparator-self-test.json",
+      "artifact_path": "cache-comparator-self-test.json",
+      "bytes": 489,
+      "sha256": "e545127e55fd737f0fd90eb5f296e803eb1bb6b04c5ad9de5d10fc1492fbcb8f"
+    },
+    {
+      "repository_path": "docs/github-ci-0.20.4-midi-allocation-comparator-tests.txt",
+      "artifact_path": "midi-allocation-comparator-tests.txt",
+      "bytes": 4643,
+      "sha256": "1a7bf847197eafd2c510af2b3e7bed87dfdac1a5335ed381ed82b85f96d3cafe"
+    },
+    {
+      "repository_path": "docs/github-ci-0.20.4-analyzer-self-test.json",
+      "artifact_path": "realtime-probe-analyzer-self-test.json",
+      "bytes": 4241,
+      "sha256": "a9856533c41194f00e8dbf326f2ab97a21ae6b8258509918e6624604439633bd"
+    },
+    {
+      "repository_path": "docs/github-ci-0.20.4-runner-tests.txt",
+      "artifact_path": "realtime-runner-tests.txt",
+      "bytes": 1180,
+      "sha256": "ce3ce9f9974b11a71b7f86ed29a51d69103a12b9ce6ab6efa74a3f60a214b74f"
+    },
+    {
+      "repository_path": "docs/github-ci-0.20.4-test-results.xml",
+      "artifact_path": "test-results.xml",
+      "bytes": 4160,
+      "sha256": "8713c4d2c920148fc502a33e2443a4ba986d47b3c42e4486e34220dd48cc829f"
+    }
+  ],
+  "limitations": [
+    "220 CTest groups, 20 analyzer checks, 12 cache comparator controls, 7 runner tests and 27 MIDI allocation comparator checks are separate counting units.",
+    "The workflow does not build instrumented JUCE snapshots or run real-device audio callbacks.",
+    "No actual audio device, pluginval, native playing, human listening, external MIDI or DAW conclusion is derived from cloud CI.",
+    "The conclusion covers af1ebddf78965047d5d763ab2bddf9b590a7d537 only."
+  ]
+}

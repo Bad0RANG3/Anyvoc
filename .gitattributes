@@ -98,3 +98,12 @@ docs/midi-allocation-0.20.4/** -text -whitespace
 
 # Preserve uninstrumented 0.20.4 production validation originals.
 docs/validation-0.20.4/** -text -whitespace
+
+# Preserve all seven exact-head 0.20.4 CI artifact members byte-for-byte.
+docs/github-ci-0.20.4-CTestCostData.txt -text -whitespace
+docs/github-ci-0.20.4-LastTest.log -text -whitespace
+docs/github-ci-0.20.4-test-results.xml -text -whitespace
+docs/github-ci-0.20.4-analyzer-self-test.json -text -whitespace
+docs/github-ci-0.20.4-comparator-self-test.json -text -whitespace
+docs/github-ci-0.20.4-runner-tests.txt -text -whitespace
+docs/github-ci-0.20.4-midi-allocation-comparator-tests.txt -text -whitespace
