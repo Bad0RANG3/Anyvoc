@@ -26,7 +26,7 @@ CSV_FIELDS = (
     "hardware_nonzero_after_clear",
 )
 FLOAT_FIELDS = {"sample_rate", "sum_squares", "peak"}
-PARAMETER_COUNT = 1256
+PARAMETER_COUNT = 1320
 MAX_REPORT_BYTES = 4 * 1024 * 1024
 MAX_CSV_BYTES = 512 * 1024 * 1024
 MAX_ROWS = 2_000_000

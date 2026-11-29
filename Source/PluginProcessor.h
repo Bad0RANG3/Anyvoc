@@ -78,7 +78,7 @@ public:
     void moveModulationRoute(int from, int to);
     enum class ModulationCopyStatus { copied, emptySource, noEmptySlot, busy, cancelled, invalidRoute };
     struct ModulationCopyResult { ModulationCopyStatus status; int destination = -1; };
-    // A row is empty only when all 19 stored fields equal their defaults.
+    // A row is empty only when all 21 stored fields equal their defaults.
     // Copies to the first such row without shifting or merging existing routes.
     bool isModulationRouteEmpty(int route) const;
     ModulationCopyResult copyModulationRoute(int source, const std::function<bool()>& isCurrent = {});
@@ -137,7 +137,7 @@ private:
         std::atomic<float>* retriggerLegato;
     };
     struct RouteParams { std::atomic<float> *source,*dest,*amount,*bank,*filterTarget,*warpEnabled,*warpTarget,
-        *enabled,*polarity,*curve,*auxSource,*auxPolarity,*auxCurve,*sourceExtra,*auxSourceExtra,*lfoPhaseEnabled,*lfoPhaseTarget,*macroEnabled,*macroTarget; };
+        *enabled,*polarity,*curve,*auxSource,*auxPolarity,*auxCurve,*sourceExtra,*auxSourceExtra,*lfoPhaseEnabled,*lfoPhaseTarget,*macroEnabled,*macroTarget,*extEnabled,*extTarget; };
     std::array<OscParams,3> oscParams;
     std::array<std::array<std::atomic<float>*,2>,3> warpModes,warpAmounts;
     std::array<std::array<std::atomic<float>*,2>,3> crossModes,crossSources;
@@ -148,7 +148,7 @@ private:
     // Fixed storage owned only by prepareToPlay/processBlock. A bounded read
     // keeps the last complete graph while a compound editor/state edit runs.
     std::array<anyvoc::ModRoute,anyvoc::modulationRouteCount> audioRoutes {};
-    static constexpr size_t storedRouteFieldCount = 19;
+    static constexpr size_t storedRouteFieldCount = 21;
     std::array<std::atomic<float>,anyvoc::modulationRouteCount * storedRouteFieldCount> publishedRouteFields {};
     std::vector<int> routeFieldForParameter; // Constructed once, never resized after listeners attach.
     std::atomic<std::uint32_t> routePublications { 0 };

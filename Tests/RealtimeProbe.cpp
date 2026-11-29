@@ -42,7 +42,7 @@ void help()
     std::cout
         << "AnyvocRealtimeProbe - developer-only silent WASAPI shared callback measurement\n"
         << "  --list                       List shared output endpoints/rates/buffers; no stream opened\n"
-        << "  --case baseline|unison|matrix|chaos|chaos-rossler|granular  (default baseline)\n"
+        << "  --case baseline|unison|matrix|matrix-extended|matrix-fx|chaos|chaos-rossler|granular  (default baseline)\n"
         << "  --seconds N                  Measured audio seconds, 0.1..3600 (default 60)\n"
         << "  --warmup N                   Excluded warmup seconds, 0..60 (default 3)\n"
         << "  --sample-rate N              Requested Hz, or 0 for device default (default 48000)\n"
@@ -92,7 +92,7 @@ Options parseOptions (int argc, char** argv)
         else if (key == "--output") options.output = juce::String (value);
         else throw std::runtime_error ("Unknown argument: " + key);
     }
-    const std::set<std::string> cases { "baseline", "unison", "matrix", "chaos", "chaos-rossler", "granular" };
+    const std::set<std::string> cases { "baseline", "unison", "matrix", "matrix-extended", "matrix-fx", "chaos", "chaos-rossler", "granular" };
     require (cases.count (options.scenario) != 0, "Unknown case");
     require (options.seconds >= .1 && options.seconds <= 3600, "Seconds must be in 0.1..3600");
     require (options.warmup >= 0 && options.warmup <= 60, "Warmup must be in 0..60");
@@ -194,6 +194,78 @@ juce::var configure (AnyvocAudioProcessor& processor, const Options& options)
                      "Matrix fixture route was not installed");
         }
         field (workload, "description", "16 voices; 32 curved primary/AUX routes with macro and phase feedback, matching macro benchmark topology; actual host-quantised values in parameters");
+    }
+    else if (options.scenario == "matrix-extended")
+    {
+        // Stage 2 exit gate: the same 32-route topology as "matrix", but with
+        // every route moved onto a Stage 2 target. Leaving every other
+        // parameter identical keeps the comparison with "matrix" honest.
+        // There are exactly 32 Stage 2 targets (36..67) and exactly 32 routes,
+        // so route r takes extended target r and the fixture covers every one of
+        // them: routes 0..24 land on the per-voice targets 36..60 and routes
+        // 25..31 on the globally aggregated FX targets 61..67.
+        for (int r = 0; r < 32; ++r)
+        {
+            const auto prefix = "mod" + juce::String (r + 1);
+            const int destination = anyvoc::extendedDestinationId (r);
+            processor.setModulationSource (r, r % 3 == 0 ? anyvoc::lfoSourceId (r % 10) : anyvoc::macroSourceId (r % 8));
+            processor.setModulationDestination (r, destination);
+            processor.setModulationSource (r, r % 2 == 0 ? 4 : anyvoc::macroSourceId ((r + 2) % 8), true);
+            set (processor, prefix + "Amount", r % 2 == 0 ? .15f : -.15f);
+            set (processor, prefix + "Polarity", static_cast<float> (r % 3));
+            set (processor, prefix + "AuxPolarity", static_cast<float> ((r + 1) % 3));
+            set (processor, prefix + "Curve", -.8f + static_cast<float> (r) * 1.6f / 31.0f);
+            set (processor, prefix + "AuxCurve", .75f - static_cast<float> (r) * 1.5f / 31.0f);
+            require (processor.getModulationRoute (r).source != 0
+                         && processor.getModulationDestination (r) == destination,
+                     "Extended matrix fixture route was not installed");
+        }
+        // The Stage 2 acceptance plan asks for the 32-route matrix stress fixture
+        // to cover high-speed LFO modulation of the new targets, so every LFO
+        // used as a source here runs at audio rate instead of its free rate.
+        for (int lfo = 0; lfo < 10; ++lfo)
+        {
+            const auto prefix = "lfo" + juce::String (lfo + 1);
+            set (processor, prefix + "AudioRateEnabled", 1);
+            set (processor, prefix + "AudioRateHz", 400);
+        }
+        field (workload, "lfo_audio_rate_hz", 400);
+        field (workload, "description", "16 voices; the matrix topology with all 32 curved primary/AUX routes moved onto Stage 2 targets, one route per target, so targets 36..60 (per voice) and 61..67 (global FX aggregate) are all exercised, with every LFO source running at 400 Hz audio rate; every other parameter identical to the matrix case");
+    }
+    else if (options.scenario == "matrix-fx")
+    {
+        // Worst case for the new global FX aggregation contract: all 32 routes
+        // target 61..67, so voice averaging, the smoother and the 16-sample FX
+        // slice run on every block while the FX blocks are audibly engaged.
+        for (int r = 0; r < 32; ++r)
+        {
+            const auto prefix = "mod" + juce::String (r + 1);
+            const int destination = anyvoc::extendedDestinationId (25 + r % 7);
+            processor.setModulationSource (r, r % 3 == 0 ? anyvoc::lfoSourceId (r % 10) : anyvoc::macroSourceId (r % 8));
+            processor.setModulationDestination (r, destination);
+            processor.setModulationSource (r, r % 2 == 0 ? 4 : anyvoc::macroSourceId ((r + 2) % 8), true);
+            set (processor, prefix + "Amount", r % 2 == 0 ? .15f : -.15f);
+            set (processor, prefix + "Polarity", static_cast<float> (r % 3));
+            set (processor, prefix + "AuxPolarity", static_cast<float> ((r + 1) % 3));
+            set (processor, prefix + "Curve", -.8f + static_cast<float> (r) * 1.6f / 31.0f);
+            set (processor, prefix + "AuxCurve", .75f - static_cast<float> (r) * 1.5f / 31.0f);
+            require (processor.getModulationRoute (r).source != 0
+                         && processor.getModulationDestination (r) == destination,
+                     "FX matrix fixture route was not installed");
+        }
+        // High-speed LFO modulation of the global FX targets is the specific case
+        // the Stage 2 acceptance plan names, so drive every source at audio rate.
+        for (int lfo = 0; lfo < 10; ++lfo)
+        {
+            const auto prefix = "lfo" + juce::String (lfo + 1);
+            set (processor, prefix + "AudioRateEnabled", 1);
+            set (processor, prefix + "AudioRateHz", 400);
+        }
+        field (workload, "lfo_audio_rate_hz", 400);
+        set (processor, "drive", .3f); set (processor, "chorusMix", .3f);
+        set (processor, "delayMix", .3f); set (processor, "delayFeedback", .3f);
+        set (processor, "reverbMix", .3f); set (processor, "reverbSize", .5f);
+        field (workload, "description", "16 voices; all 32 curved primary/AUX routes on the seven global FX targets 61..67 with all four FX blocks audibly engaged, so voice averaging, the smoother and the 16-sample FX slice run on every block");
     }
     else if (options.scenario == "chaos" || options.scenario == "chaos-rossler")
     {

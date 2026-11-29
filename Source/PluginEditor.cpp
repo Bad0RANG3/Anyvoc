@@ -472,12 +472,12 @@ juce::Colour modulationSourceColour (int source)
 
 bool matrixHierarchyVisible (const juce::Component* component);
 
-constexpr size_t matrixRouteFieldCount = 19;
+constexpr size_t matrixRouteFieldCount = 21;
 using MatrixRouteSnapshot = std::array<float, matrixRouteFieldCount>;
 MatrixRouteSnapshot matrixRouteSnapshot (AnyvocAudioProcessor& processor, int route)
 {
     const std::array<const char*, matrixRouteFieldCount> suffixes { "Source", "Dest", "Amount", "DestBank", "FilterTarget", "WarpEnabled", "WarpTarget",
-        "Enabled", "Polarity", "Curve", "AuxSource", "AuxPolarity", "AuxCurve", "SourceExtra", "AuxSourceExtra", "LfoPhaseEnabled", "LfoPhaseTarget", "MacroEnabled", "MacroTarget" };
+        "Enabled", "Polarity", "Curve", "AuxSource", "AuxPolarity", "AuxCurve", "SourceExtra", "AuxSourceExtra", "LfoPhaseEnabled", "LfoPhaseTarget", "MacroEnabled", "MacroTarget", "ExtEnabled", "ExtTarget" };
     MatrixRouteSnapshot snapshot{};
     const auto prefix = "mod" + juce::String (route + 1);
     for (size_t i = 0; i < snapshot.size(); ++i) snapshot[i] = processor.apvts.getParameter (prefix + suffixes[i])->getValue();
@@ -941,7 +941,16 @@ const juce::StringArray modulationDestinationNames { "Off", "Filter A Cutoff", "
                                                     "Pitch", "Level", "Pan", "Filter B Cutoff", "Filter A Resonance", "Filter B Resonance", "Parallel Balance",
                                                     "Osc A Warp 1", "Osc A Warp 2", "Osc B Warp 1", "Osc B Warp 2", "Osc C Warp 1", "Osc C Warp 2",
                                                     "LFO 1 Phase", "LFO 2 Phase", "LFO 3 Phase", "LFO 4 Phase", "LFO 5 Phase", "LFO 6 Phase", "LFO 7 Phase", "LFO 8 Phase", "LFO 9 Phase", "LFO 10 Phase",
-                                                    "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Macro 5", "Macro 6", "Macro 7", "Macro 8" };
+                                                    "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Macro 5", "Macro 6", "Macro 7", "Macro 8",
+                                                    "Osc A Level", "Osc B Level", "Osc C Level",
+                                                    "Osc A Pan", "Osc B Pan", "Osc C Pan",
+                                                    "Osc A Detune", "Osc B Detune", "Osc C Detune",
+                                                    "Osc A Fine", "Osc B Fine", "Osc C Fine",
+                                                    "Osc A Grain Size", "Osc B Grain Size", "Osc C Grain Size",
+                                                    "Osc A Grain Density", "Osc B Grain Density", "Osc C Grain Density",
+                                                    "Osc A Grain Spray", "Osc B Grain Spray", "Osc C Grain Spray",
+                                                    "Sub Level", "Noise Level", "Filter A Key Track", "Filter B Key Track",
+                                                    "Drive", "Chorus Mix", "Delay Mix", "Delay Time", "Delay Feedback", "Reverb Mix", "Reverb Size" };
 
 class ModulationDestinationChoice final : public juce::Component
 {
@@ -965,7 +974,7 @@ public:
             if (safe != nullptr) refresh();
         };
         const auto prefix = "mod" + juce::String (route + 1);
-        const std::array<const char*, 9> suffixes { "Dest", "DestBank", "FilterTarget", "WarpEnabled", "WarpTarget", "LfoPhaseEnabled", "LfoPhaseTarget", "MacroEnabled", "MacroTarget" };
+        const std::array<const char*, 11> suffixes { "Dest", "DestBank", "FilterTarget", "WarpEnabled", "WarpTarget", "LfoPhaseEnabled", "LfoPhaseTarget", "MacroEnabled", "MacroTarget", "ExtEnabled", "ExtTarget" };
         for (size_t i = 0; i < parameters.size(); ++i) parameters[i] = processor.apvts.getParameter (prefix + suffixes[i]);
         const juce::Component::SafePointer<ModulationDestinationChoice> safe (this);
         for (size_t i = 0; i < attachments.size(); ++i)
@@ -975,7 +984,8 @@ public:
     void refresh()
     {
         const auto plain = [this] (size_t i) { return juce::roundToInt (parameters[i]->convertFrom0to1 (parameters[i]->getValue())); };
-        const int destination = plain (7) != 0 ? anyvoc::macroDestinationId (plain (8))
+        const int destination = plain (9) != 0 ? anyvoc::extendedDestinationId (plain (10))
+                              : plain (7) != 0 ? anyvoc::macroDestinationId (plain (8))
                               : plain (5) != 0 ? 18 + plain (6) : plain (3) != 0 ? 12 + plain (4)
                               : plain (1) != 0 ? 8 + plain (2) : plain (0);
         box.setSelectedItemIndex (destination, juce::dontSendNotification);
@@ -986,8 +996,8 @@ private:
     AnyvocAudioProcessor& processor;
     int route;
     juce::ComboBox box;
-    std::array<juce::RangedAudioParameter*, 9> parameters{};
-    std::array<std::unique_ptr<juce::ParameterAttachment>, 9> attachments;
+    std::array<juce::RangedAudioParameter*, 11> parameters{};
+    std::array<std::unique_ptr<juce::ParameterAttachment>, 11> attachments;
 };
 
 class ModulationSourceChoice final : public juce::Component
@@ -4444,6 +4454,7 @@ public:
     }
 
     Knob& positionControl() { return *position; }
+    Knob& grainControl (int index) { return *grains[(size_t) index]; }
 
     void refresh()
     {
@@ -5228,8 +5239,26 @@ private:
         if (id == "resonance") registerModulationTarget (reference, 9);
         if (id == "filter2Resonance") registerModulationTarget (reference, 10);
         if (id == "filterBalance") registerModulationTarget (reference, 11);
+        if (id == "subLevel") registerModulationTarget (reference, 57);
+        if (id == "noiseLevel") registerModulationTarget (reference, 58);
+        if (id == "filterKeyTrack") registerModulationTarget (reference, 59);
+        if (id == "filter2KeyTrack") registerModulationTarget (reference, 60);
+        if (id == "drive") registerModulationTarget (reference, 61);
+        if (id == "chorusMix") registerModulationTarget (reference, 62);
+        if (id == "delayMix") registerModulationTarget (reference, 63);
+        if (id == "delayTime") registerModulationTarget (reference, 64);
+        if (id == "delayFeedback") registerModulationTarget (reference, 65);
+        if (id == "reverbMix") registerModulationTarget (reference, 66);
+        if (id == "reverbSize") registerModulationTarget (reference, 67);
         for (int i = 0; i < 3; ++i)
-            if (id == "osc" + juce::String (i + 1) + "Position") registerModulationTarget (reference, i + 2);
+        {
+            const auto oscPrefix = "osc" + juce::String (i + 1);
+            if (id == oscPrefix + "Position") registerModulationTarget (reference, i + 2);
+            if (id == oscPrefix + "Level") registerModulationTarget (reference, 36 + i);
+            if (id == oscPrefix + "Pan") registerModulationTarget (reference, 39 + i);
+            if (id == oscPrefix + "Detune") registerModulationTarget (reference, 42 + i);
+            if (id == oscPrefix + "Fine") registerModulationTarget (reference, 45 + i);
+        }
         knobs.push_back (std::move (control));
         return reference;
     }
@@ -5829,6 +5858,9 @@ private:
                  [this, i] (const juce::File& file) { importWave (i, file); });
             addChildComponent (*details[(size_t) i]);
             registerModulationTarget (details[(size_t) i]->positionControl(), i + 2);
+            registerModulationTarget (details[(size_t) i]->grainControl (0), 48 + i);
+            registerModulationTarget (details[(size_t) i]->grainControl (1), 51 + i);
+            registerModulationTarget (details[(size_t) i]->grainControl (2), 54 + i);
             wavetableDetails[(size_t) i] = std::make_unique<WavetableDetail> (processor, i, colours[(size_t) i]);
             addChildComponent (*wavetableDetails[(size_t) i]);
             warpDetails[(size_t) i] = std::make_unique<WarpDetail> (processor, i, colours[(size_t) i],
@@ -6022,6 +6054,8 @@ private:
                 const int lfo = anyvoc::lfoIndexForPhaseDestination (dest);
                 if (lfo >= 0) return matrixHierarchyVisible (target.getComponent()) && target->isEnabled()
                                      && lfoHasPhase (safe->processor.getLfoShape (lfo));
+                if (dest >= 48 && dest <= 56)
+                    return matrixHierarchyVisible (target.getComponent()) && target->isEnabled();
                 return anyvoc::macroIndexForDestination (dest) < 0
                     || (matrixHierarchyVisible (target.getComponent()) && target->isEnabled());
             });

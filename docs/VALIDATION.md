@@ -1,11 +1,14 @@
 # Anyvoc 验证记录入口
 
-当前源码为 **0.20.4 候选版**。[本版验证](VALIDATION-0.20.4.md)记录 ARP 私有 MIDI 缓冲修复：真实隔离两侧 9 案有效、3 手写 oracle 精确，五类有界私有调用 43→0，12 个音频文件及 fixture manifest 逐字节一致。诊断 CMake 均为 0.20.3；正式无插桩 0.20.4 Release、220 组（210.62 秒）、pluginval strictness 5（seed `0xc83e3a`）、四演示对冻结 0.20.3 的字节回归和宏分析已通过。Windows／完整源码候选包完整性校验 PASS；候选入口为 `dist/Anyvoc-0.20.4-Windows/Anyvoc.exe`，最终结果以包外 `dist/Anyvoc-0.20.4-PackageVerification.json` 为准。最新推送 CI 须按实际 head 另核，暂停时未确认。方法见 [MIDI 分配诊断](MIDI_ALLOCATION_PROFILING.md)。
+当前源码为 **0.22.0（Stage 2 扩展调制目标）**。[本版验证](VALIDATION-0.22.0.md)记录调制目标 36→68、参数 1,256→1,320、`storedRouteFieldCount` 19→21、schema 14→15：正式无插桩 Release、**230 组（78／136／10／6，207.82 秒）**、pluginval strictness 5（seed `0x53014f5`）、四份核心演示对冻结 0.20.4 的逐字节回归、27 份 raw float32 缓存回归（`3,250,368` 字节、`audio_bytes_exact: true`）、92 张界面预览与候选包完整性校验全部通过。[本版实时记录](REALTIME-0.22.0.md)记录 8 场景 × 60 秒 × 3 轮（270,000 块）实机回调，其中 `matrix-extended` 与 `matrix-fx` 两组新增满载场景各 0 次超预算。候选入口为 `dist/Anyvoc-0.22.0-Windows/Anyvoc.exe`，最终结果以包外 `dist/Anyvoc-0.22.0-PackageVerification.json` 为准。**云端 CI 未运行**，须在推送后按实际 HEAD SHA 另核。规则见[扩展调制目标实现合同](MODULATION_TARGETS_V2.md)。
 
-用户确认其他程序独占声卡，尚未释放重测；本轮没有原生演奏或实际实时通过结论。范围内分配结果不等于全回调零分配、零锁或无掉音。
+原生演奏、真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收；`matrix` 场景的残余超预算计数经同机交替 A/B 证明会随时段漂移，不作为版本判据。离线平均性能与静音探针不保证实时无掉音。
 
+- [0.22.0 扩展调制目标](VALIDATION-0.22.0.md)、[实时记录](REALTIME-0.22.0.md)、[pluginval 日志](pluginval-0.22.0.txt)、[目标合同](MODULATION_TARGETS_V2.md)。
+- [0.21.0 实时性能与可靠性](VALIDATION-0.21.0.md)：DSP 热路径优化、四演示与 27 例缓存逐字节不变、224 组；[实时记录](REALTIME-0.21.0.md)。
+- [0.20.4 候选记录](VALIDATION-0.20.4.md)：ARP 私有 MIDI 缓冲修复，五类有界私有调用 43→0，12 个音频文件及 manifest 逐字节一致；[云端 CI](GITHUB-CI-0.20.4.md) 与 [实机基线](REALTIME-0.20.4.md)。
 - [0.20.3 冻结候选记录](VALIDATION-0.20.3.md)：精确曲率缓存、完整本机 220 组与 27 例 raw 回归、候选包校验及原生设备受阻。
-- [0.20.3 指定 a956 云端验证](GITHUB-CI-0.20.3.md)：SUCCESS，220 组及独立工具 20／12／7 项通过，不覆盖本次 ARP 修改。
+- [0.20.3 指定 a956 云端验证](GITHUB-CI-0.20.3.md)：SUCCESS，220 组及独立工具 20／12／7 项通过，不覆盖后续修改。
 - [0.20.2 已交付版本](VALIDATION-0.20.2.md)：ARP 通道及重复按键所有权；冻结本机目录和 ZIP 保留。
 - [0.20.2 发布后真实设备回调测量](REALTIME-0.20.2.md)：六种固定负载各 60 秒、三轮，18 次数据有效；正式块中有 206 次超预算。不改称 0.20.3 的测量，也不宣称实时无掉音。
 - [0.20.2 指定提交 `2acc71db` 云端验证](GITHUB-CI-0.20.2.md)：220 PASS、0 FAIL，约 179.53 秒；仅适用于该 head。

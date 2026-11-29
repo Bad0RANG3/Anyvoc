@@ -108,16 +108,16 @@ bool isCrossModulationParameter(const juce::String& id)
     return false;
 }
 
-constexpr std::array<const char*,19> modulationRouteSuffixes {
+constexpr std::array<const char*,21> modulationRouteSuffixes {
     "Source", "Dest", "Amount", "DestBank", "FilterTarget", "WarpEnabled", "WarpTarget",
     "Enabled", "Polarity", "Curve", "AuxSource", "AuxPolarity", "AuxCurve", "SourceExtra", "AuxSourceExtra",
-    "LfoPhaseEnabled", "LfoPhaseTarget", "MacroEnabled", "MacroTarget"
+    "LfoPhaseEnabled", "LfoPhaseTarget", "MacroEnabled", "MacroTarget", "ExtEnabled", "ExtTarget"
 };
 enum RouteField : size_t {
     routeSource, routeDestination, routeAmount, routeDestinationBank, routeFilterTarget,
     routeWarpEnabled, routeWarpTarget, routeEnabled, routePolarity, routeCurve,
     routeAuxSource, routeAuxPolarity, routeAuxCurve, routeSourceExtra, routeAuxSourceExtra,
-    routeLfoPhaseEnabled, routeLfoPhaseTarget, routeMacroEnabled, routeMacroTarget, routeFieldCount
+    routeLfoPhaseEnabled, routeLfoPhaseTarget, routeMacroEnabled, routeMacroTarget, routeExtEnabled, routeExtTarget, routeFieldCount
 };
 static_assert(routeFieldCount==modulationRouteSuffixes.size());
 static_assert(std::atomic<float>::is_always_lock_free && std::atomic<std::uint32_t>::is_always_lock_free
@@ -184,6 +184,14 @@ bool isMacroDestinationParameter(const juce::String& id)
 {
     for(int n=1;n<=static_cast<int>(anyvoc::modulationRouteCount);++n)
         for(const auto* suffix:{"MacroEnabled","MacroTarget"})
+            if(id=="mod"+juce::String(n)+suffix)return true;
+    return false;
+}
+
+bool isExtendedDestinationParameter(const juce::String& id)
+{
+    for(int n=1;n<=static_cast<int>(anyvoc::modulationRouteCount);++n)
+        for(const auto* suffix:{"ExtEnabled","ExtTarget"})
             if(id=="mod"+juce::String(n)+suffix)return true;
     return false;
 }
@@ -859,6 +867,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout AnyvocAudioProcessor::makePa
         layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{id+"MacroEnabled",14},name+"Macro Destination",false));
         layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{id+"MacroTarget",14},name+"Macro Target",macroTargets,0));
     }
+    // Append only: all 1,256 parameters of 0.19..0.21 retain their exact mappings.
+    const juce::StringArray extTargets {
+        "Osc A Level", "Osc B Level", "Osc C Level",
+        "Osc A Pan", "Osc B Pan", "Osc C Pan",
+        "Osc A Detune", "Osc B Detune", "Osc C Detune",
+        "Osc A Fine", "Osc B Fine", "Osc C Fine",
+        "Osc A Grain Size", "Osc B Grain Size", "Osc C Grain Size",
+        "Osc A Grain Density", "Osc B Grain Density", "Osc C Grain Density",
+        "Osc A Grain Spray", "Osc B Grain Spray", "Osc C Grain Spray",
+        "Sub Level", "Noise Level", "Filter A Key Track", "Filter B Key Track",
+        "Drive", "Chorus Mix", "Delay Mix", "Delay Time", "Delay Feedback", "Reverb Mix", "Reverb Size"
+    };
+    for(int n=1;n<=static_cast<int>(anyvoc::modulationRouteCount);++n){
+        const auto id="mod"+juce::String(n),name="Mod "+juce::String(n)+" ";
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{id+"ExtEnabled",15},name+"Extended Destination",false));
+        layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{id+"ExtTarget",15},name+"Extended Target",extTargets,0));
+    }
     return layout;
 }
 
@@ -873,7 +898,7 @@ AnyvocAudioProcessor::AnyvocAudioProcessor()
             p(id+"AttackCurve"),p(id+"DecayCurve"),p(id+"ReleaseCurve"),p(id+"TempoSync"),
             {p(id+"DelayDivision"),p(id+"AttackDivision"),p(id+"HoldDivision"),p(id+"DecayDivision"),p(id+"ReleaseDivision")},p(id+"RetriggerLegato")};
     }
-    for(size_t n=0;n<routeParams.size();++n) { auto id="mod"+juce::String(static_cast<int>(n)+1);routeParams[n]={p(id+"Source"),p(id+"Dest"),p(id+"Amount"),p(id+"DestBank"),p(id+"FilterTarget"),p(id+"WarpEnabled"),p(id+"WarpTarget"),p(id+"Enabled"),p(id+"Polarity"),p(id+"Curve"),p(id+"AuxSource"),p(id+"AuxPolarity"),p(id+"AuxCurve"),p(id+"SourceExtra"),p(id+"AuxSourceExtra"),p(id+"LfoPhaseEnabled"),p(id+"LfoPhaseTarget"),p(id+"MacroEnabled"),p(id+"MacroTarget")}; }
+    for(size_t n=0;n<routeParams.size();++n) { auto id="mod"+juce::String(static_cast<int>(n)+1);routeParams[n]={p(id+"Source"),p(id+"Dest"),p(id+"Amount"),p(id+"DestBank"),p(id+"FilterTarget"),p(id+"WarpEnabled"),p(id+"WarpTarget"),p(id+"Enabled"),p(id+"Polarity"),p(id+"Curve"),p(id+"AuxSource"),p(id+"AuxPolarity"),p(id+"AuxCurve"),p(id+"SourceExtra"),p(id+"AuxSourceExtra"),p(id+"LfoPhaseEnabled"),p(id+"LfoPhaseTarget"),p(id+"MacroEnabled"),p(id+"MacroTarget"),p(id+"ExtEnabled"),p(id+"ExtTarget")}; }
     static_assert(storedRouteFieldCount==routeFieldCount);
     routeFieldForParameter.assign(static_cast<size_t>(getParameters().size()),-1);
     for(size_t row=0;row<routeParams.size();++row)for(size_t field=0;field<storedRouteFieldCount;++field){
@@ -978,7 +1003,8 @@ void AnyvocAudioProcessor::readAudioModulationRoutes(
                 const auto* p=fields.data()+n*storedRouteFieldCount;auto& route=audioRoutes[n];
                 route.source=p[routeSourceExtra]>0?static_cast<int>(p[routeSourceExtra])+9:static_cast<int>(p[routeSource]);
                 route.auxSource=p[routeAuxSourceExtra]>0?static_cast<int>(p[routeAuxSourceExtra])+9:static_cast<int>(p[routeAuxSource]);
-                if(p[routeMacroEnabled]>.5f)route.destination=anyvoc::macroDestinationId(static_cast<int>(p[routeMacroTarget]));
+                if(p[routeExtEnabled]>.5f)route.destination=anyvoc::extendedDestinationId(static_cast<int>(p[routeExtTarget]));
+                else if(p[routeMacroEnabled]>.5f)route.destination=anyvoc::macroDestinationId(static_cast<int>(p[routeMacroTarget]));
                 else if(p[routeLfoPhaseEnabled]>.5f)route.destination=18+static_cast<int>(p[routeLfoPhaseTarget]);
                 else if(p[routeWarpEnabled]>.5f)route.destination=12+static_cast<int>(p[routeWarpTarget]);
                 else route.destination=p[routeDestinationBank]>.5f?8+static_cast<int>(p[routeFilterTarget]):static_cast<int>(p[routeDestination]);
@@ -1231,7 +1257,7 @@ void AnyvocAudioProcessor::applyProgram(int index,bool userEdit)
 juce::ValueTree AnyvocAudioProcessor::createState() const
 {
     auto state=const_cast<juce::AudioProcessorValueTreeState&>(apvts).copyState();
-    state.setProperty("schemaVersion",14,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
+    state.setProperty("schemaVersion",15,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
     const auto identity = std::atomic_load (&presetIdentity);
     const auto name = identity ? identity->name : juce::String (presets[static_cast<size_t> (juce::jlimit (0, static_cast<int> (presets.size()) - 1, currentProgram.load()))].name);
     state.setProperty ("presetName", name, nullptr);
@@ -1251,7 +1277,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     if(recordUserEdit && history->isPublishing())return false;
     const auto initialGeneration=history->generation();
     const int version=static_cast<int>(incoming.getProperty("schemaVersion",0));
-    if(!incoming.hasType("ANYVOC") || version<1 || version>14)return false;
+    if(!incoming.hasType("ANYVOC") || version<1 || version>15)return false;
     const int incomingProgram = juce::jlimit (0, getNumPrograms() - 1, static_cast<int> (incoming.getProperty ("program", 0)));
     const bool hasName = incoming.hasProperty ("presetName"), hasId = incoming.hasProperty ("presetId");
     if (hasName != hasId) return false;
@@ -1314,7 +1340,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     }
     for(auto* base:getParameters())if(auto* param=dynamic_cast<juce::RangedAudioParameter*>(base)){
         if(seenParameters.contains(param->paramID))continue;
-        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID))))return false;
+        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID))))return false;
         cleaned.getChildWithProperty("id",param->paramID).setProperty("value",param->convertFrom0to1(param->getDefaultValue()),nullptr);
     }
     if(recordUserEdit && (history->isPublishing() || history->generation()!=initialGeneration))return false;
@@ -1608,6 +1634,7 @@ int AnyvocAudioProcessor::getModulationDestination(int route) const
 {
     if(route<0 || route>=static_cast<int>(routeParams.size()))return 0;
     const auto& p=routeParams[static_cast<size_t>(route)];
+    if(v(p.extEnabled)>.5f)return anyvoc::extendedDestinationId(static_cast<int>(v(p.extTarget)));
     if(v(p.macroEnabled)>.5f)return anyvoc::macroDestinationId(static_cast<int>(v(p.macroTarget)));
     if(v(p.lfoPhaseEnabled)>.5f)return 18+static_cast<int>(v(p.lfoPhaseTarget));
     if(v(p.warpEnabled)>.5f)return 12+static_cast<int>(v(p.warpTarget));
@@ -1619,26 +1646,31 @@ void AnyvocAudioProcessor::setModulationDestination(int route,int destination,co
     const auto id="mod"+juce::String(route+1);
     std::vector<std::pair<juce::RangedAudioParameter*,float>> edits;
     // Guard all destination selectors, including the remembered inactive ones.
-    for(const auto* suffix:{"Dest","FilterTarget","DestBank","WarpTarget","WarpEnabled","LfoPhaseTarget","LfoPhaseEnabled","MacroTarget","MacroEnabled"}){
+    for(const auto* suffix:{"Dest","FilterTarget","DestBank","WarpTarget","WarpEnabled","LfoPhaseTarget","LfoPhaseEnabled","MacroTarget","MacroEnabled","ExtTarget","ExtEnabled"}){
         auto* parameter=apvts.getParameter(id+suffix);edits.emplace_back(parameter,parameter->getValue());
     }
     auto set=[&](size_t index,int plain){
         edits[index].second=edits[index].first->convertTo0to1(static_cast<float>(plain));
     };
-    const int macro=anyvoc::macroIndexForDestination(destination);
-    if(macro>=0){set(7,macro);set(8,1);}
+    const int ext=anyvoc::extendedIndexForDestination(destination);
+    if(ext>=0){set(9,ext);set(10,1);}
     else {
-        if(destination>=18){set(5,destination-18);set(6,1);}
+        const int macro=anyvoc::macroIndexForDestination(destination);
+        if(macro>=0){set(7,macro);set(8,1);}
         else {
-            if(destination>=12){set(3,destination-12);set(4,1);}
+            if(destination>=18){set(5,destination-18);set(6,1);}
             else {
-                if(destination<8){set(0,destination);set(2,0);}
-                else {set(1,destination-8);set(2,1);}
-                set(4,0);
+                if(destination>=12){set(3,destination-12);set(4,1);}
+                else {
+                    if(destination<8){set(0,destination);set(2,0);}
+                    else {set(1,destination-8);set(2,1);}
+                    set(4,0);
+                }
+                set(6,0);
             }
-            set(6,0);
+            set(8,0);
         }
-        set(8,0);
+        set(10,0);
     }
     applyModulationEdits("Change modulation destination",edits,isCurrent);
 }
@@ -1725,7 +1757,8 @@ bool AnyvocAudioProcessor::resetModulationRoutesToDestination(
         const auto plain=[&](size_t field){return parameters[field]->convertFrom0to1(captured[field]);};
         const int extra=static_cast<int>(plain(routeSourceExtra));
         const int source=extra>0?extra+9:static_cast<int>(plain(routeSource));
-        const int target=plain(routeMacroEnabled)>.5f?anyvoc::macroDestinationId(static_cast<int>(plain(routeMacroTarget)))
+        const int target=plain(routeExtEnabled)>.5f?anyvoc::extendedDestinationId(static_cast<int>(plain(routeExtTarget)))
+            :plain(routeMacroEnabled)>.5f?anyvoc::macroDestinationId(static_cast<int>(plain(routeMacroTarget)))
             :plain(routeLfoPhaseEnabled)>.5f?18+static_cast<int>(plain(routeLfoPhaseTarget))
             :plain(routeWarpEnabled)>.5f?12+static_cast<int>(plain(routeWarpTarget))
             :plain(routeDestinationBank)>.5f?8+static_cast<int>(plain(routeFilterTarget)):static_cast<int>(plain(routeDestination));
@@ -1835,6 +1868,8 @@ bool AnyvocAudioProcessor::assignModulation(int source,int destination,float amo
         else if(suffix=="LfoPhaseTarget" && anyvoc::lfoIndexForPhaseDestination(destination)>=0)plain=static_cast<float>(destination-18);
         else if(suffix=="MacroEnabled")plain=anyvoc::macroIndexForDestination(destination)>=0?1.0f:0.0f;
         else if(suffix=="MacroTarget" && anyvoc::macroIndexForDestination(destination)>=0)plain=static_cast<float>(anyvoc::macroIndexForDestination(destination));
+        else if(suffix=="ExtEnabled")plain=anyvoc::extendedIndexForDestination(destination)>=0?1.0f:0.0f;
+        else if(suffix=="ExtTarget" && anyvoc::extendedIndexForDestination(destination)>=0)plain=static_cast<float>(anyvoc::extendedIndexForDestination(destination));
         edits.emplace_back(parameter,parameter->convertTo0to1(plain));
     }
     auto* sourceParameter=apvts.getParameter(prefix+"Source");
