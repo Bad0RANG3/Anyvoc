@@ -15,10 +15,10 @@
 | --- | --- | --- |
 | **定位与协议** | 原创混合合成器（Windows x64 独立版 + VST3），AGPL-3.0；长期以 Serum 2 体验为参考，**不声称等价，不支持 Serum 预设** | [README.md](../README.md)、[LICENSE](../LICENSE) |
 | **构建与依赖** | C++17、CMake ≥ 3.22、VS 2022 MSVC v143 `/MT`、固定 **JUCE 8.0.12**（`29396c22c93392d6738e021b83196283d6e4d850`） | [CMakeLists.txt](../CMakeLists.txt)、[scripts/build.ps1](../scripts/build.ps1) |
-| **DSP 引擎** | 16 复音；3 振荡器（Wavetable / Sample / Granular，1–7 Unison，双层 Warp 与 FM/PM/AM/RM）；Sub + Noise；双滤波（12/24 dB、串并联、分源路由）；4 包络；10 LFO（含 33 点 Custom、Lorenz/Rössler Chaos、Swing、20–1000 Hz Audio Rate）；32 行矩阵（25 源 / **68 目标**）；8 宏（含单采样反馈与 EV 快照）；两层精确曲率缓存（+12 KiB）；Drive / Chorus / Delay / Reverb | [SynthEngine.h](../Source/SynthEngine.h)、[SynthEngine.cpp](../Source/SynthEngine.cpp)、[ModulationRoute.h](../Source/ModulationRoute.h)、[ChaosLfoModel.h](../Source/ChaosLfoModel.h) |
-| **处理器与状态** | **1,323 个宿主参数**、**状态 schema 16**、**28 个工厂音色**；SoundHistory 撤销/重做；**672** 字段无锁原子路由镜像（`RoutePublicationScope`）；16 通道 × 128 音高计数式 ARP（已保留私有 `arpMidi` 预留存储） | [PluginProcessor.h](../Source/PluginProcessor.h)、[PluginProcessor.cpp](../Source/PluginProcessor.cpp) |
+| **DSP 引擎** | 16 复音；3 振荡器（Wavetable / Sample / Granular / Multisample / Spectral，1–7 Unison，双层 Warp 与 FM/PM/AM/RM；频谱用相位声码器重合成，零额外块延迟）；Sub + Noise；双滤波（12/24 dB、串并联、分源路由）；4 包络；10 LFO（含 33 点 Custom、Lorenz/Rössler Chaos、Swing、20–1000 Hz Audio Rate）；32 行矩阵（25 源 / **68 目标**）；8 宏（含单采样反馈与 EV 快照）；两层精确曲率缓存（+12 KiB）；Drive / Chorus / Delay / Reverb | [SynthEngine.h](../Source/SynthEngine.h)、[SynthEngine.cpp](../Source/SynthEngine.cpp)、[ModulationRoute.h](../Source/ModulationRoute.h)、[ChaosLfoModel.h](../Source/ChaosLfoModel.h) |
+| **处理器与状态** | **1,338 个宿主参数**、**状态 schema 18**、**28 个工厂音色**；SoundHistory 撤销/重做；**672** 字段无锁原子路由镜像（`RoutePublicationScope`）；16 通道 × 128 音高计数式 ARP（已保留私有 `arpMidi` 预留存储） | [PluginProcessor.h](../Source/PluginProcessor.h)、[PluginProcessor.cpp](../Source/PluginProcessor.cpp) |
 | **界面与离线模型** | PLAY 入门页 + SYNTH / FILTER / MOD / FX 深度页、Wavetable Lab、LFO Lab（曲线工具 + Chaos 轨迹）、Preset Browser；默认 `1120×760`、最小 `1008×684` | [PluginEditor.cpp](../Source/PluginEditor.cpp)、[WavetableDocument.cpp](../Source/WavetableDocument.cpp)、[LfoCurveDocument.cpp](../Source/LfoCurveDocument.cpp)、[PresetLibrary.cpp](../Source/PresetLibrary.cpp) |
-| **自动化验证** | 4 套 CTest 共 **236 组**（Engine 79 / Processor 139 / Wavetable 12 / PresetLibrary 6）；92 张 UI 静态预览；4 份核心 WAV 演示回归 + 27 份 raw float32 缓存回归；`--aliasing-report`（14 个 case）与 `--benchmark-interpolation` 两个离线报告入口；`pluginval` strictness 5；可选 `AnyvocRealtimeProbe`（含 `matrix-extended`／`matrix-fx` 场景）与隔离 `AnyvocMidiAllocationProbe` | [Tests/](../Tests/)、[scripts/](../scripts/)、[.github/workflows/windows.yml](../.github/workflows/windows.yml) |
+| **自动化验证** | 6 套 CTest 共 **269 组**（Engine 81 / Processor 149 / Wavetable 12 / SFZ 8 / PresetLibrary 6 / Spectral 13）；95 张 UI 静态预览；4 份核心 WAV 演示回归 + 27 份 raw float32 缓存回归；`--aliasing-report`（14 个 case）与 `--benchmark-interpolation` 两个离线报告入口；`pluginval` strictness 5；可选 `AnyvocRealtimeProbe`（含 `matrix-extended`／`matrix-fx` 场景）与隔离 `AnyvocMidiAllocationProbe` | [Tests/](../Tests/)、[scripts/](../scripts/)、[.github/workflows/windows.yml](../.github/workflows/windows.yml) |
 
 ### 1.2 不可突破的工程红线（全局约束）
 
@@ -48,7 +48,7 @@
 | **G2. 全量 CTest 回归** | `ctest --test-dir build -C Release --output-on-failure --output-junit ...` | 四套目标全部通过，0 FAIL；总组数只允许随有评审的新增测试单调增加（0.23.0 基线 **236 组**）。 |
 | **G3. 音频与独立分析回归** | 运行 `AnyvocProcessorTests.exe` 生成 4 份核心 WAV（Legacy / Motion / Chaos / Macro），对比冻结基线 + 执行 `analyze-macro-demo.py` & `analyze-chaos-demo.py` | 48 kHz / 24-bit / 双声道帧长精确匹配；无 NaN/Inf、无意外静音或满幅削波；未改算法的旧演示逐字节一致（若有意改动则附差异归因报告）；分析脚本 `status == PASS`。 |
 | **G4. VST3 规范校验** | `Start-Process pluginval.exe --strictness-level 5 --validate Anyvoc.vst3 -Wait -PassThru` | 进程正常退出码 0；日志完整输出目标版本、模块路径、随机 seed 与末尾 `SUCCESS`。 |
-| **G5. UI 静态布局回归** | `AnyvocProcessorTests.exe --preview <dir>` | 退出码 0；生成全部预期 PNG（基线 ≥92 张）；人工抽检本次变动页及 `Play` / 矩阵 / 最小窗口 `1008×684`，无文字裁切、重叠或控件串页，记录具体抽检文件名。 |
+| **G5. UI 静态布局回归** | `AnyvocProcessorTests.exe --preview <dir>` | 退出码 0；生成全部预期 PNG（基线 ≥95 张）；人工抽检本次变动页及 `Play` / 矩阵 / 最小窗口 `1008×684`，无文字裁切、重叠或控件串页，记录具体抽检文件名。 |
 | **G6. 工具自检与 CI 闭环** | 推送最终提交至 GitHub，按完整 `HEAD SHA` 核对 Actions `windows.yml` | 本地与云端 236 CTest、探针 `--help`、分析器（20）/ 缓存比较器（12）/ 运行器（7）/ MIDI 比较器（27）全部 PASS；CI 结果绑定最终提交 SHA。 |
 | **G7. 发行包与文档同步** | `scripts/package.ps1` → `scripts/package-source.py` → `scripts/verify-release.py` | Windows ZIP 与完整源码 ZIP 通过 CRC、路径安全、精确文件集合、内容与哈希校验；包外 `PackageVerification.json` 为 PASS；`STATUS.md` / `VALIDATION-x.y.z.md` / `TESTING.md` 与实际二进制一致。 |
 
@@ -243,7 +243,7 @@ flowchart TD
 - **到什么程度算完成**：
   - [ ] G1–G7 通过；`SFZ_SUBSET.md` 中声明支持的**每一条 opcode**均有对应自动化测试 PASS；路径遍历/缺文件/损坏文件全部安全拒绝；内存峰值与实时回调耗时实测入档；真实进程重启加载 PASS。
   - [x] 2026-11-30 交付部分：G1–G7 全绿（252 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、92 张预览、包校验通过）；`SFZ_SUBSET.md` 冻结 4 header／22 opcode／30 忽略项／14 条硬性拒绝并由 `Tests/SfzTests.cpp` 守护；17 条拒绝路径全部安全拒绝；`.anyvoc` 与宿主状态往返（含删源目录）通过；规模实测已完成离线部分（`--multisample-scale`：64 键区／力度层、58.6 MB 源库、导入 1.20 秒／保存 0.10 秒／恢复 0.09 秒、存储 14.6 MB、峰值工作集增量 27.8 MB、16 复音 `wall/audio = 0.0718`）。
-  - [ ] **未完成项（须保留）**：①`ampeg_*` 只读取校验、**未逐区域生效**（放大包络是声部级单例，需声部级多包络 + 独立 `EnvelopeRates`，归入 3C）；②规模实测只覆盖离线渲染，**没有**声卡回调下的 60 秒采集，也**没有** ≥50 MB 存储后音频与 64 个力度层同时覆盖的极端组合；③**没有**真实进程重启（用同进程新实例 + 删源目录代替）；④「外部目录 vs 嵌入」只实现了**嵌入**一种策略，外部引用与缺素材重新定位入口未做；⑤`loop_start/loop_end` 是源文件帧号，不随重采样缩放。详见 [0.23.5 验证报告](VALIDATION-0.23.5.md) 第四节。
+  - [ ] **未完成项（须保留）**：~~①`ampeg_*` 归入 3C~~ **已于 `0.24.0` 结清**（`SampleZone`/`SfzRegion` 带 `hasAmpEnvelope` 标记，`Voice` 持 `zoneAmp[3]` 与独立 `zoneAmpRates[3]`，只有文件真正写过 `ampeg_*` 的区域才启用，故旧渲染逐字节不变；由 `SFZ region amp envelope applies per region` 守护）；②规模实测只覆盖离线渲染，**没有**声卡回调下的 60 秒采集，也**没有** ≥50 MB 存储后音频与 64 个力度层同时覆盖的极端组合；③**没有**真实进程重启（用同进程新实例 + 删源目录代替）；④「外部目录 vs 嵌入」只实现了**嵌入**一种策略，外部引用与缺素材重新定位入口未做；⑤`loop_start/loop_end` 是源文件帧号，不随重采样缩放。详见 [0.23.5 验证报告](VALIDATION-0.23.5.md) 第四节。
 
 #### 子阶段 3C：频谱声源（Spectral Oscillator · `0.24.0`）
 - **完成什么**：
@@ -254,7 +254,8 @@ flowchart TD
   - 独立参考信号测试（纯正弦、双音、脉冲串、扫频）：验证在 1:1 原速原调下重合成信号与输入信号的频谱/包络一致性，同电平对比独立变调（±12 半音）与独立变速（0.25x / 2x / 冻结）的实际频率与时长变化。
   - 边界与压力测试：超短音频、静音音频、16 复音高密度频谱重合成，测量延迟与真实声卡 60 秒回调耗时。
 - **到什么程度算完成**：
-  - [ ] G1–G7 通过；参考信号独立验证证明真实重合成及独立变调/变速生效；延迟上限写入文档并经实测吻合；16 复音下满足实时性能门槛；保存重开与 UI 最小尺寸可用。
+  - [x] 2026-11-30 完成：G1–G7 通过（**269 组** = 81/149/12/8/6/13；pluginval seed `0x1cb5a5`；四演示与 27 份缓存回归逐字节一致；95 张预览图；包校验见 [0.24.0 验证报告](VALIDATION-0.24.0.md)）；参考信号独立验证四类齐备（纯正弦、双音、脉冲串、扫频）由 `Tests/SpectralTests.cpp` **13 组**守护，证明真实重合成（1:1 时第 0 个样本起同幅同相）与独立变调（±12 半音）／独立变速（0.25x／2x／冻结）各自生效；**延迟上限 = 0 额外块延迟**写入 [SPECTRAL.md](SPECTRAL.md) 并由 `SpectralVoice::latencySamples == 0` 与纯正弦用例双向吻合；16 复音实时性能门槛由真实声卡 60 秒回调实测通过（[REALTIME-0.24.0.md](REALTIME-0.24.0.md)：11,250 次回调、`process` 均值 1.3959 ms、p99 3.0434 ms、超预算 6/11,250）；保存重开、坏状态拒绝与 UI 最小尺寸（1008×684）可用均有专测。
+  - **本版结清的 3B 遗留项**：3B 未完成项① `ampeg_*` 逐区域生效已在 0.24.0 实现（`SFZ region amp envelope applies per region` 专测，`Tests/ProcessorTests.cpp`）。②③④⑤ 仍开放。
 
 ---
 

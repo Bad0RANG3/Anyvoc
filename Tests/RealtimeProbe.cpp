@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -42,7 +43,7 @@ void help()
     std::cout
         << "AnyvocRealtimeProbe - developer-only silent WASAPI shared callback measurement\n"
         << "  --list                       List shared output endpoints/rates/buffers; no stream opened\n"
-        << "  --case baseline|unison|matrix|matrix-extended|matrix-fx|chaos|chaos-rossler|granular  (default baseline)\n"
+        << "  --case baseline|unison|matrix|matrix-extended|matrix-fx|chaos|chaos-rossler|granular|spectral\n"        << "                               (default baseline)\n"
         << "  --seconds N                  Measured audio seconds, 0.1..3600 (default 60)\n"
         << "  --warmup N                   Excluded warmup seconds, 0..60 (default 3)\n"
         << "  --sample-rate N              Requested Hz, or 0 for device default (default 48000)\n"
@@ -92,7 +93,7 @@ Options parseOptions (int argc, char** argv)
         else if (key == "--output") options.output = juce::String (value);
         else throw std::runtime_error ("Unknown argument: " + key);
     }
-    const std::set<std::string> cases { "baseline", "unison", "matrix", "matrix-extended", "matrix-fx", "chaos", "chaos-rossler", "granular" };
+    const std::set<std::string> cases { "baseline", "unison", "matrix", "matrix-extended", "matrix-fx", "chaos", "chaos-rossler", "granular", "spectral" };
     require (cases.count (options.scenario) != 0, "Unknown case");
     require (options.seconds >= .1 && options.seconds <= 3600, "Seconds must be in 0.1..3600");
     require (options.warmup >= 0 && options.warmup <= 60, "Warmup must be in 0..60");
@@ -316,6 +317,62 @@ juce::var configure (AnyvocAudioProcessor& processor, const Options& options)
             require (processor.getSampleName (o).isNotEmpty(), "Granular oscillator has no sample");
         }
         field (workload, "description", "16 voices; three loaded stereo granular oscillators, .5 s grains, 80 Hz density, loop on, unison 7; about 40 simultaneous grains/voice/osc after warmup, not 7 times that count");
+    }
+    else if (options.scenario == "spectral")
+    {
+        // Stage 3C exit gate: three audible spectral oscillators on all sixteen
+        // voices, which is the densest resynthesis the engine can be asked for.
+        // The source has to be long enough to give the analyser real frames but
+        // short enough that the scan does not run off the end inside the warmup,
+        // so it is a three-second two-partial tone.
+        TemporarySample temporary;
+        temporary.file = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getNonexistentChildFile ("Anyvoc-RealtimeProbe-spectral", ".wav", false);
+        juce::AudioBuffer<float> audio (1, 144000);
+        for (int n = 0; n < audio.getNumSamples(); ++n)
+        {
+            const double t = n / 48000.0;
+            audio.setSample (0, n, static_cast<float> (.25 * std::sin (juce::MathConstants<double>::twoPi * 220 * t)
+                + .12 * std::sin (juce::MathConstants<double>::twoPi * 663 * t)
+                + .06 * std::sin (juce::MathConstants<double>::twoPi * 1180 * t)));
+        }
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = temporary.file.createOutputStream();
+        require (stream != nullptr, "Cannot create isolated spectral WAV");
+        auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions{}
+            .withSampleRate (48000).withNumChannels (1).withBitsPerSample (24));
+        require (writer != nullptr && writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()), "Cannot write spectral WAV");
+        writer.reset();
+        field (workload, "sample_sha256", juce::SHA256 (temporary.file).toHexString());
+        field (workload, "sample_formula", "1ch, 144000 frames at 48000 Hz; .25*sin(2*pi*220*t)+.12*sin(2*pi*663*t)+.06*sin(2*pi*1180*t), PCM24 WAV");
+
+        // Every oscillator runs a different resynthesis setting so the run
+        // exercises the slow path (0.25x, which replicates each analysed frame
+        // four times), the formant path and the tilt path simultaneously.
+        const std::array<float, 3> speeds { { 1.0f, 0.25f, 2.0f } };
+        const std::array<float, 3> formants { { 0.0f, 7.0f, -5.0f } };
+        const std::array<float, 3> tilts { { 0.0f, -0.6f, 0.7f } };
+        for (int o = 0; o < 3; ++o)
+        {
+            const auto prefix = "osc" + juce::String (o + 1);
+            require (processor.importSample (o, temporary.file), "Spectral sample import failed");
+            processor.setSourceMode (o, 4);
+            require (processor.ensureSpectralCache (o), "Spectral analysis failed");
+            require (processor.getSpectralFrameCount (o) > 250, "Spectral analysis produced too few frames");
+            set (processor, prefix + "Level", .08f);
+            // Spectral playback reads only unison index 0, so unison 1 is the
+            // honest setting: a wider unison would add initialisation cost and
+            // no resynthesis work, which would flatter the measurement.
+            set (processor, prefix + "Unison", 1);
+            set (processor, prefix + "SpectralSpeed", speeds[static_cast<size_t> (o)]);
+            set (processor, prefix + "SpectralFormant", formants[static_cast<size_t> (o)]);
+            set (processor, prefix + "SpectralTilt", tilts[static_cast<size_t> (o)]);
+            require (processor.getSpectralName (o).isNotEmpty(), "Spectral oscillator has no analysis");
+        }
+        field (workload, "spectral_speeds", "1.0, 0.25, 2.0");
+        field (workload, "spectral_formants", "0, +7, -5 semitones");
+        field (workload, "spectral_tilts", "0, -0.6, +0.7");
+        field (workload, "description", "16 voices; three audible spectral oscillators analysing a three-second three-partial tone, unison 1 (spectral reads only unison index 0), speeds 1.0/0.25/2.0 with formant and tilt offsets, so the overlap-add, the frame replication branch, the formant branch and the tilt branch all run on every block");
     }
     return workload;
 }

@@ -1,18 +1,18 @@
 # 开发交接（2026-11-30）
 
-日期：**2026-11-30 08:55（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.23.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）、Stage 3B（`0.23.5` / schema 17）均已完成、通过全部门禁并已打包。** 上一份交接（0.23.0）保存在 Git 历史 `f4ebac1`；Stage 2 的完成版交接保存在 `cf2bcc8`。
+日期：**2026-11-30 15:30（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.23.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）、Stage 3B（`0.23.5` / schema 17）、Stage 3C（`0.24.0` / schema 18）均已完成、通过全部门禁并已打包。** 上一份交接（0.23.0）保存在 Git 历史 `f4ebac1`；Stage 2 的完成版交接保存在 `cf2bcc8`。
 
 > [!IMPORTANT]
-> 1. 0.23.5 在 `feat/stage3b-multisample-sfz` 分支上完成（从 `9f288ac` 分出）。**Stage 3B 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**；上一版 `main` = `f4ebac1`。
-> 2. 0.23.5 的 8 个 PE 产物、92 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（92 张界面图）、`docs/SFZ_SUBSET.md`（支持范围合同）与 `docs/VALIDATION-0.23.5.md`**，其余只能在本机复现。
-> 3. 0.23.5 **本地门禁全绿**（252 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致）。若已推送，须按完整 HEAD SHA 另核 Actions；**本轮不以本地结果代替云端结论**。
+> 1. 0.24.0 在 `feat/stage3c-spectral` 分支上完成（从 `e2d878e` 分出，`e2d878e` 即 0.23.5 收口后的 `main`）。**Stage 3C 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
+> 2. 0.24.0 的 9 个 PE 产物、95 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（95 张界面图）、`docs/SPECTRAL.md`（频谱声源技术合同）、`docs/REALTIME-0.24.0.md`（实机回调）与 `docs/VALIDATION-0.24.0.md`**，其余只能在本机复现。
+> 3. 0.24.0 **本地门禁全绿**（269 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、95 张预览、声卡 60 秒采集）。云端 CI **本轮未重新登记**；**不以本地结果代替云端结论**。
 
 ## 一、仓库与环境
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 分支 | `feat/stage3b-multisample-sfz`（从 `main@9f288ac` 分出） |
-| 版本 | `0.23.5` · schema **17** · 宿主参数 **1,326** · 调制目标 **68** · 每行路由 **21** 字段 |
+| 分支 | `feat/stage3c-spectral`（从 `main@e2d878e` 分出） |
+| 版本 | `0.24.0` · schema **18** · 宿主参数 **1,338** · 调制目标 **68** · 每行路由 **21** 字段 |
 | Git 作者 | 已在仓库本地配置 `Bad0RANG3 <110911829+Bad0RANG3@users.noreply.github.com>` |
 | JUCE | 子模块固定 `29396c22c93392d6738e021b83196283d6e4d850`（8.0.12），未改动 |
 | CMake | 不在默认 PATH。每条构建命令前先执行：`$env:PATH = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;$env:PATH"` |
@@ -60,7 +60,7 @@
 | 云端 CI | `main` = `7f6d8da`，运行 `46295228019` success（16 分 31 秒），7 成员附件逐字节归档为 `docs/github-ci-0.22.0-*`，见 [GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md) |
 | 发行包 | `dist/Anyvoc-0.22.0-Windows-x64.zip`、`-Source.zip`、`-PackageVerification.json` 校验通过 |
 
-### Stage 3A：0.23.0 音质与波表编辑升级（本轮完成）
+### Stage 3A：0.23.0 音质与波表编辑升级（已收口）
 
 | 项目 | 结果 |
 | --- | --- |
@@ -87,7 +87,7 @@
 - 真人听音、外接 MIDI/MPE、ASIO 独占、DAW（FL Studio）工程验收、独立版退出重启手工流程，全部仍未做。
 - 96 kHz 实测仍不可做：设备在共享模式下只开放 48 kHz。
 
-### Stage 3B：0.23.5 多采样与 SFZ 键区（本轮完成）
+### Stage 3B：0.23.5 多采样与 SFZ 键区（已收口；`ampeg_*` 遗留项已在 3C 结清）
 
 | 项目 | 结果 |
 | --- | --- |
@@ -118,6 +118,35 @@
 - **没有重跑 60 秒实机探针**：多采样与 Sample 共用 `sampleOscillator` 路径，默认工程不含 `.sfz`，实机数据沿用 0.22.0；开启多采样后的实时开销没有三轮数据。
 - 真人听音、外接 MIDI/MPE、ASIO 独占、DAW 工程验收、独立版退出重启手工流程，全部仍未做。
 
+### Stage 3C：0.24.0 频谱声源（本轮完成）
+
+| 项目 | 结果 |
+| --- | --- |
+| 分析内核 | 新文件 `Source/SpectralAnalysis.h/.cpp`：STFT（2,048 点 Hann／512 跳距／1,025 bin），幅度与相位量化成每 bin 4 字节的 `SpectralFrameCache`，`Σw²` 归一化（`steadyScale = 2/3`）。上限 20 秒／8,192 帧；拒绝 8–192 kHz 之外、少于 2,048 采样、多声道先平均成单声道 |
+| 重合成 | `SpectralVoice` 用 Laroche–Dolson 同相锁定（每帧两趟爬山让 bin 归属能量最大的邻域峰，**相位累加每区域只能做一次**），独立变速（扫描头逐样本积分，`head = position + travelled`）与变调（源 bin 划分、`ratio<1` 时对覆盖区幅度求和、`ratio≥1` 时线性插值并乘 `sqrt(ratio)`）。`latencySamples = 0` |
+| 引擎接入 | `OscSettings::mode == 4`；新增 `spectralSpeed`（0–4，1 = 原速、0 = 冻结）、`spectralFormant`（±24 半音，只移共振峰）、`spectralTilt`（±1，改亮度）。`Voice` 持 `std::array<SpectralVoice,3>` 与 `std::array<double,3> spectralHead`（扫描头放声部而非振荡器，改 Speed 不回溯已走音符） |
+| 参数与状态 | 尾部追加 12 个参数（version hint **18**）：`osc1..3Spectral`（bool）、`SpectralSpeed`（0–4，默认 1）、`SpectralFormant`（±24，默认 0）、`SpectralTilt`（±1，默认 0）。参数 **1,326 → 1,338**，schema **17 → 18**。`oscNMode` 仍然三项，第五态由 `oscNSpectral` 承载 |
+| 状态自包含 | `<SPECTRAL osc frames rate>` 只写标记，**不落盘 15 MB 级的 STFT**——分析是嵌入录音的确定函数。恢复时 marker 存在但没有音频直接拒绝；帧数／采样率越界、重复 marker 也整份拒绝 |
+| 真实频谱图 | `WaveDisplay::ensureSpectrogram` 按 `getSpectralRevision` 与图像尺寸缓存，逐像素映射。**两处真实缺陷由预览图暴露**：频率轴原本线性，音乐内容全压在底部一行 → 改对数轴（40 Hz–`min(sr/2, 20 kHz)`）；亮度原本 `sqrt(幅度)` → 改 −60 dB 映射 |
+| 界面 | 五态下拉（`SourceModeChoice` 加第五项，componentID 不变）；SOURCE LAB 里 GRAIN 与 SPECTRAL 两组旋钮同排 → **原用 `setAlpha(0.3f)` 幽灵化导致两套标签叠印不可读，改为按模式 `setVisible`**；SYNTH 页 position caption 补 `ZONE`／`POSITION` 两支并把 mode 来源改为 `effectiveMode`（否则 Multisample 也显示 CENTRE） |
+| 结清 3B 遗留项① | `ampeg_*` 现在**逐区域生效**：`SfzRegion`／`SampleZone` 增 `hasAmpEnvelope` 标记，`Voice` 增 `zoneAmp[3]`／`zoneAmpSettings[3]`／`zoneAmpRates[3]`／`zoneEnvActive[3]`，note-on 时按当前 BPM 现算速率。**没写过 `ampeg_*` 的区域继续走全局包络**，因此 0.23.5 及更早的渲染逐字节不变——靠标记而不是靠四个默认值猜 |
+| 新增测试 | `Tests/SpectralTests.cpp` **13 组**（纯正弦、双音、脉冲串、扫频、冻结、变速、变调、静音、边界、16 复音、状态往返、状态拒绝）；Processor **145 → 149** 组（频谱三例 + `SFZ region amp envelope applies per region`）。CTest **252 → 269** |
+| 逐字节保真 | 四份演示 SHA-256 与冻结 0.20.4 **完全一致**（`3140a289`／`29a826a0`／`4885d2a3`／`1d5e9aa5`）；27 份缓存回归 `audio_bytes_exact: true`（3,250,368 字节），`ampeg` 改动之后重跑确认 |
+| pluginval | strictness 5 `SUCCESS`，seed **`0x1cb5a5`**，日志 [pluginval-0.24.0.txt](pluginval-0.24.0.txt) |
+| 实机回调 | 新采集 `--case spectral`：`扬声器 (NICEHCK HiFi Audio)` 48 kHz／256，11,250 次回调／2,880,000 帧，`process` p99 **3.0434 ms**／预算 **5.333 ms**，超预算 6 次。记录 [REALTIME-0.24.0.md](REALTIME-0.24.0.md)、原始 [realtime-spectral-0.24.0.json](realtime-spectral-0.24.0.json) |
+| 预览图 | **95 张**全量重生成并替换 `docs/images/`（新增 `Spectral.png`、`Spectral-Lab.png`、`Spectral-Lab-small.png`）。首轮出图暴露出上面三处界面缺陷，修完重出 |
+| 文档 | [VALIDATION-0.24.0.md](VALIDATION-0.24.0.md)、[SPECTRAL.md](SPECTRAL.md)、[REALTIME-0.24.0.md](REALTIME-0.24.0.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／DEVELOPMENT_PLAN／SFZ_SUBSET／快速开始 改为 0.24.0 口径 |
+| 构建修复 | `CMakeLists.txt` 的 JUCE 资源依赖补丁循环漏了 `AnyvocSfzTests`，导致该 EXE 的 PE 版本一直停在 0.23.0；已补入 |
+
+**与计划完成标准的差距，需如实保留：**
+
+- **变调时单分音电平不守恒**：上移时部分分音落在输出 bin 之间，相邻 bin 按不同分析相位相加只部分相长（实测升 12 半音后 3 的倍数谐波约 0.97 倍、其余约 0.52 倍）。这是相位声码器的固有性质，不是 bug，但用户会听到音色略薄。脉冲串用例只断言「整族移动、保持有序、间隙为空」，不断言电平。
+- **频谱模式只读 Unison 索引 0**：把 UNISON 推高不会加厚频谱声源（7×unison×36 KB 的缓存装不下）。
+- **20 秒上限且强制单声道**：96 kHz 源在 24 kHz 以上没有内容，>20 秒的录音必须自己先裁剪。
+- **分析在导入线程完成**：导入 20 秒素材会让界面停顿一次（离线 16 复音渲染 wall 0.0525 秒，分析本身未单独计时）。
+- **实机采集只覆盖一条路径**：只测了频谱用法，Wavetable／Multisample 的 60 秒数据仍沿用旧版本。
+- **没有真实进程重启**：状态往返仍是同一进程内的新处理器实例。
+- 真人听音、外接 MIDI/MPE、ASIO 独占、DAW 工程验收、独立版退出重启手工流程，全部仍未做。
 ## 三、本轮踩到的坑与修正（供后续参考）
 
 1. **`Tests/ProcessorTests.cpp` 里所有「从参数表尾部倒数」的断言**必须先减去新增参数数：本轮新增 `constexpr int highQualityParameterCount = 3;`，并把 `all.size() - extendedDestinationParameterCount - N` 之类全部改成再减 3，聚合断言改成再加 3。漏掉任一处都会报「新参数被插进旧宿主自动化顺序」「did not append exactly … host controls」「A schema 10 parameter moved」这类误导性错误。
@@ -136,10 +165,18 @@
 14. **`save()` 字节比较对含浮点参数的工程不可靠**：`lfo1Rate` 在 0.05–20 Hz 上归一化，1.0 不是可精确表示的归一化值，往返后差 1 ulp（实测首个差异在偏移 8240：`1.000000238418579` vs `1.000000357627869`）。改用 `expectParameters(restored, parameters(source))`（容差 2e-5）+ 逐资产子树 `isEquivalentTo` 比较。
 15. **新增 `Component` 子类必须写 `resized()`**：`SourceModeChoice` 首版漏了它，内嵌 `ComboBox` 一直 0×0，纯自动测试全绿但 SYNTH 页根本看不到模式控件——**按预览图验收能抓到这一类缺陷**。
 16. **`edit` 的 `old_string` 以换行结尾而 `new_string` 没有，会把下一条语句粘到同一行**（曾出现 `raise VerificationError(...)    require(...)`），改完必须回读拼接处。
+17. **预览图是唯一能抓到「控件重叠／轴映射错误」的验收手段**：`OscillatorDetail` 的 GRAIN 与 SPECTRAL 两组旋钮同排同摆位，纯自动测试全绿，但只把另一组 `setAlpha(0.3f)` 幽灵化会让两套标签叠印；频谱图原本用线性频率轴，钟声在 90 像素高的图里只剩底部一条线。**每次改界面都要重出 95 张图并逐张看，不要只看构建结果。**
+18. **`WaveDisplay::ensureSpectrogram` 类的缓存必须同时比较「版本号」与「图像尺寸」**：只比版本号会在窗口缩放时留旧图；只比尺寸会在换素材时不刷新。
+19. **`Tests/ProcessorTests.cpp` 是 Latin-1 且 LF 行尾**：用 `[System.Text.Encoding]::GetEncoding(28591)` 读写，拼锚点时不要用 `` `r`n ``，会一直 MISS。`String.Replace` 只有两参数重载，三参数调用会抛 MethodException。
+20. **`getChildWithProperty("osc", 0)` 会命中 `<SAMPLE>` 子节点而不是 `<SPECTRAL>`**（两者都带 `osc` 属性）。查特定标记要 `hasType(...) && hasProperty("osc", ...)` 双条件。
+21. **`scripts/compare-cache-regression.py` 用 `open("x")` 预留输出文件**：同名报告第二次运行直接 `FileExistsError: [Errno 17] File exists`，每次换新文件名。
+22. **`AnyvocEngineTests.exe --demo <dir>` 是错的**：它把参数当**文件路径**再拼 `Anyvoc-Demo.wav`，会在仓库根建出 `--demo/` 目录。四个演示要用 `AnyvocProcessorTests.exe --demo`／`--lfo-motion-demo`／`--chaos-demo`／`--macro-demo`，各自接一个 wav 文件路径。
+23. **JUCE 8 资源依赖补丁的循环目标清单要手工维护**：`CMakeLists.txt` 里 `foreach(resourceTarget IN ITEMS ...)` 漏掉某个测试 target 时，增量构建不会重跑 `Info.txt` 资源生成，该 EXE 的 PE 版本会永远停在上一个版本号。新增 target 必须同时加进这个循环。
+24. **`docs/快速开始.txt` 是 UTF-8 BOM + LF，其余 docs 是 UTF-8 无 BOM**：`[System.IO.File]::WriteAllText` 一定会丢掉 BOM，改完必须手工把 `EF BB BF` 拼回去（`$blob` 前插三字节再 `WriteAllBytes`），否则 `git diff` 会把整份文件算成改写；用 Latin-1 读 UTF-8 文档会让所有 `Contains` 判断 MISS。
 
 ## 四、后续阶段（未开始）
 
-Stage 3C 是效果总线、完整元数据管理，以及把 `ampeg_*` 做成**逐区域包络**（需声部级多包络与独立 `EnvelopeRates`）；Stage 3D 起是频谱声源、锁相 ARP、Clip、MPE、滤波过采样、DAW 集成、本地化与 1.0。范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
+`ampeg_*` 逐区域包络与频谱声源都已在 0.24.0 交付。Stage 3D 起是效果总线与完整元数据管理、锁相 ARP、Clip、MPE、滤波过采样、DAW 集成、本地化与 1.0。范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
 
 以下几类验证都需要人工参与，不能用自动化替代：真人听音、外接 MIDI/MPE 硬件、FL Studio 中的交互验收、独立版退出重启流程（含导入 `.sfz` 与拖放）。
 
@@ -147,9 +184,9 @@ Stage 3C 是效果总线、完整元数据管理，以及把 `ampeg_*` 做成**�
 
 - `AnyvocRealtimeProbe --output` 必须使用**绝对路径**，且每次使用新的目录名，不会覆盖已有输出。
 - `run_realtime_probe.py` 会在每次采集前后校验探针 EXE 的哈希。采集期间不要重新构建，也不要运行高 CPU 负载任务；也不要改 `Tests/RealtimeProbe.cpp`。
-- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。0.23.5 的条目在 `:142-157` 附近，`headers` 里必须出现 `Source/SfzInstrument.*`、`Tests/SfzTests.cpp`、`docs/SFZ_SUBSET.md`、`docs/VALIDATION-0.23.5.md`。
-- 每次新增尾部参数，都要同步 `Tests/ProcessorTests.cpp` 的尾部计数常量（现为 `highQualityParameterCount = 3` + `multisampleParameterCount = 3`）、`:10172` 的总数与 `"must append N parameters"` 文案、所有 `schemaVersion` 断言、以及 `scripts/analyze_realtime_probe.py:29` 的 `PARAMETER_COUNT`（现为 **1326**）与 `scripts/verify-preset-roundtrip.py` 的 `SCHEMA_PARAMETER_COUNTS`（现 `{14:1256,15:1320,16:1323,17:1326}`）。
-- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`dist/Anyvoc-0.23.0-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`、`build/g3-0.22.0*`、`build/cache-regression-0.2[23]*`。
+- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。0.24.0 的条目紧跟 0.23.5 条目之后，`headers` 里必须出现 `Source/SpectralAnalysis.h/.cpp`、`Tests/SpectralTests.cpp`、`docs/SPECTRAL.md`、`docs/VALIDATION-0.24.0.md`。
+- 每次新增尾部参数，都要同步 `Tests/ProcessorTests.cpp` 的尾部计数常量（现为 `highQualityParameterCount = 3` + `multisampleParameterCount = 3` + `spectralParameterCount = 12`）、总数断言与 `"must append N parameters"` 文案、所有 `schemaVersion` 断言、以及 `scripts/analyze_realtime_probe.py:29` 的 `PARAMETER_COUNT`（现为 **1338**）与 `scripts/verify-preset-roundtrip.py` 的 `SCHEMA_PARAMETER_COUNTS`（现 `{14:1256,15:1320,16:1323,17:1326,18:1338}`）。
+- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`dist/Anyvoc-0.23.0-*`、`dist/Anyvoc-0.23.5-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`、`build/g3-0.22.0*`、`build/cache-regression-0.2[234]*`、`build/g3-0.24.0`、`build/preview-0.24.0`、`build/realtime-0.24.0`。
 - 正常构建必须保持 `ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`，不要分发带插桩的诊断二进制。
 - PowerShell 5 中，Python 子进程把内容写到 stderr 时，`Tee-Object` 会被当作错误；用 `> file 2>&1` 重定向即可。
 - 需要推送和查看云端 CI 时，先征得用户同意再 `git push`，然后按完整 HEAD SHA 核对 Actions 运行。

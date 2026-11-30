@@ -99,9 +99,22 @@ public:
     // wavetables, samples and parameters still fit the 40 MB state limit.
     static constexpr juce::int64 maximumProjectAudioBytes = 32 * 1024 * 1024;
     juce::int64 getStoredSampleMapBytes(int excludingOscillator = -1) const;
+    // Spectral source (Stage 3C). The source audio lives in the oscillator's
+    // ordinary sample slot, so a spectral voice plays exactly the file the
+    // sample engine plays. The analysis is a pure derivative of that audio: it
+    // is built on whichever thread asks for it first, cached against the sample
+    // it came from, and never rebuilt inside the audio callback. It is outside
+    // the undo history because an edit that restores a sample implies its
+    // analysis again.
+    bool ensureSpectralCache(int oscillator);
+    juce::String getSpectralName(int) const;
+    int getSpectralFrameCount(int) const;
+    double getSpectralDurationSeconds(int) const;
+    std::uint64_t getSpectralRevision(int oscillator) const { return oscillator>=0 && oscillator<3 ? spectralRevisions[static_cast<size_t>(oscillator)].load() : 0; }
+    std::shared_ptr<const anyvoc::SpectralFrameCache> getSpectralCache(int) const;
     // The mode choice keeps its three released entries so old projects and host
     // automation maps stay identical. Choosing a mode therefore writes the SFZ
-    // switch and the classic choice as one undoable step.
+    // switch, the spectral switch and the classic choice as one undoable step.
     void setSourceMode(int oscillator, int mode);
     bool assignModulation(int source, int destination, float amount = .25f,
                           const std::function<bool()>& isCurrent = {});
@@ -187,13 +200,25 @@ private:
     };
     std::array<std::shared_ptr<const SampleMapAsset>,3> sampleMapAssets;
     std::array<std::atomic<std::uint64_t>,3> sampleMapRevisions{};
+    // The analysed form of the oscillator's sample. Rebuilt from
+    // sampleAssets/sampleFrames, so it is deliberately outside the undo history:
+    // an edit that restores a sample reinvents its spectral cache from the same
+    // audio rather than keeping a second copy alive through every step.
+    std::array<std::shared_ptr<const anyvoc::SpectralFrameCache>,3> spectralAssets;
+    std::array<std::atomic<std::uint64_t>,3> spectralRevisions{};
+    // Which sample revision the stored cache was built from. Keeping the stamp
+    // beside the cache is what lets a replaced sample invalidate its analysis
+    // without analysing anything on the audio thread.
+    std::array<std::atomic<std::uint64_t>,3> spectralStamps{};
+    std::shared_ptr<const anyvoc::SpectralFrameCache> buildSpectralCache(const juce::AudioBuffer<float>&, double sampleRate) const;
     std::shared_ptr<const anyvoc::SampleMap> buildSampleMap(const anyvoc::SfzInstrument&, std::vector<SampleMapSource>&,
                                                             juce::StringArray&, juce::String& error);
     std::shared_ptr<const WaveAsset> factorySampleAsset;
     std::shared_ptr<const anyvoc::SampleData> factorySample;
     static std::shared_ptr<const WaveAsset> encodeSample(const juce::AudioBuffer<float>&, const juce::String&);
     static std::shared_ptr<const WaveAsset> encodeWavetable(const juce::AudioBuffer<float>&, const juce::String&, bool normalise);
-    struct OscParams { std::atomic<float> *position,*level,*semi,*fine,*unison,*detune,*pan,*mode,*root,*loop,*reverse,*grainSize,*grainDensity,*grainSpray,*highQuality,*multisample; };
+    struct OscParams { std::atomic<float> *position,*level,*semi,*fine,*unison,*detune,*pan,*mode,*root,*loop,*reverse,*grainSize,*grainDensity,*grainSpray,*highQuality,*multisample,
+        *spectral,*spectralSpeed,*spectralFormant,*spectralTilt; };
     struct EnvParams {
         std::atomic<float> *attack,*decay,*sustain,*release,*delay,*hold,*attackCurve,*decayCurve,*releaseCurve,*tempoSync;
         std::array<std::atomic<float>*,5> divisions;

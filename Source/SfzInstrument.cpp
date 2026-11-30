@@ -462,21 +462,25 @@ SfzInstrument SfzParser::parseText (const juce::String& rawText, const juce::Fil
         if (has ("ampeg_attack"))
         {
             if (! parseDouble (get ("ampeg_attack"), decimal) || decimal < 0.0005 || decimal > 20.0) { instrument.error = label + "ampeg_attack must be 0.0005..20 s."; return instrument; }
+            parsed.hasAmpEnvelope = true;
             parsed.ampegAttack = static_cast<float> (decimal);
         }
         if (has ("ampeg_decay"))
         {
             if (! parseDouble (get ("ampeg_decay"), decimal) || decimal < 0.001 || decimal > 20.0) { instrument.error = label + "ampeg_decay must be 0.001..20 s."; return instrument; }
+            parsed.hasAmpEnvelope = true;
             parsed.ampegDecay = static_cast<float> (decimal);
         }
         if (has ("ampeg_sustain"))
         {
             if (! parseDouble (get ("ampeg_sustain"), decimal) || decimal < 0.0 || decimal > 100.0) { instrument.error = label + "ampeg_sustain must be 0..100."; return instrument; }
+            parsed.hasAmpEnvelope = true;
             parsed.ampegSustain = static_cast<float> (decimal / 100.0);
         }
         if (has ("ampeg_release"))
         {
             if (! parseDouble (get ("ampeg_release"), decimal) || decimal < 0.002 || decimal > 30.0) { instrument.error = label + "ampeg_release must be 0.002..30 s."; return instrument; }
+            parsed.hasAmpEnvelope = true;
             parsed.ampegRelease = static_cast<float> (decimal);
         }
 
