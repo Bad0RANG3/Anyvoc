@@ -5,6 +5,7 @@
 #include "EnvelopeModel.h"
 #include "LfoModel.h"
 #include "SampleData.h"
+#include "SpectralAnalysis.h"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -20,10 +21,27 @@ struct OscSettings
     float phase = 0.0f, phaseRandom = 0.0f;
     bool randomUnison = true; // Other unison voices use a full random turn when enabled.
     int unison = 1;
-    int mode = 0; // 0: wavetable, 1: sample, 2: granular, 3: multisample map
+    // 4: spectral (phase-vocoder resynthesis of an analysed sample). Mode 4 is
+    // carried by its own parameter rather than by widening the wavetable /
+    // sample / granular choice, so every saved automation lane keeps its old
+    // normalised value; see PluginProcessor's oscMultisample / oscSpectral.
+    int mode = 0; // 0: wavetable, 1: sample, 2: granular, 3: multisample map, 4: spectral
     int rootNote = 60;
     bool sampleLoop = false, sampleReverse = false;
     float grainSize = 0.08f, grainDensity = 16.0f, grainSpray = 0.1f;
+    // Spectral scan head: the Position knob (plus its existing modulation
+    // destination) drives 0..1 over the analysed file, in the same units as
+    // wavetable position, so no extra destination is needed. Speed is analysis
+    // frames per synthesis frame: 1 restores the source rate, 0 freezes, 2
+    // doubles. It is double because the head accumulates over a whole note and
+    // a float head loses a sample of alignment after a few seconds of scanning.
+    // Pitch stays on semitone/fine: a phase vocoder shifts the partial grid
+    // without changing duration, which is already what those two knobs mean.
+    double spectralSpeed = 1.0;
+    // Independent of that pitch: shifting a resynthesised partial grid and
+    // warping its spectral envelope are different musical operations.
+    double spectralFormant = 0.0; // semitones of envelope warp, -24..24
+    double spectralTilt = 0.0;    // -1 darkens, +1 brightens
     // Traditional keeps every released 0.19..0.22 render byte-identical: it is
     // linear interpolation in wavetable phase and in sample position. High
     // quality swaps in a four-point Catmull-Rom kernel for the same two reads,
@@ -114,6 +132,13 @@ struct SampleZone
     bool loop = false;
     std::int64_t loopStart = 0, loopEnd = 0;
 
+    // Per-region amplifier envelope, from the SFZ ampeg_* opcodes. Only a region
+    // that actually wrote at least one of them engages it: hasAmpEnvelope stays
+    // false for every other instrument, so the gain path is skipped entirely and
+    // old renders stay byte-identical.
+    bool hasAmpEnvelope = false;
+    float ampAttack = 0.0f, ampDecay = 0.0f, ampSustain = 1.0f, ampRelease = 0.0f;
+
     bool covers (int note, int velocity) const noexcept
     {
         return note >= lowKey && note <= highKey && velocity >= lowVelocity && velocity <= highVelocity;
@@ -195,6 +220,12 @@ public:
     // silent in Multisample mode until a new map arrives.
     void setUserSampleMap (int oscillator, std::shared_ptr<const SampleMap> map);
     std::shared_ptr<const SampleMap> getSampleMap (int oscillator) const;
+    // Replace the analysed spectrum that Spectral mode resynthesises. null makes
+    // the oscillator silent in that mode. Analysing has to happen off the audio
+    // thread, so the caller builds the cache with SpectralAnalyzer::analyse and
+    // hands the finished, immutable result over here.
+    void setUserSpectrum (int oscillator, std::shared_ptr<const SpectralFrameCache> cache);
+    std::shared_ptr<const SpectralFrameCache> getSpectrum (int oscillator) const;
     float getSamplePreview (int oscillator, float normalizedPosition) const;
     static std::shared_ptr<const SampleData> makeSample (const juce::AudioBuffer<float>& audio,
                                                        double sampleRate);

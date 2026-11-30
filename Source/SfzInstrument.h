@@ -29,6 +29,10 @@ struct SfzRegion
 
     // ampeg_* mapped to the engine envelope fields. Only the four stages are
     // supported; curve and velocity tracking opcodes are ignored by design.
+    // hasAmpEnvelope records that the file actually wrote at least one of them,
+    // because a region that never mentions ampeg_* must keep using the global
+    // AMP ENVELOPE rather than the defaults above.
+    bool hasAmpEnvelope = false;
     float ampegAttack = 0.001f, ampegDecay = 0.2f, ampegSustain = 0.7f, ampegRelease = 0.3f;
 
     int sampleRate = 48000;

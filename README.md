@@ -5,7 +5,7 @@
 
   <p>
     <a href="https://github.com/Bad0RANG3/Anyvoc/actions/workflows/windows.yml"><img src="https://github.com/Bad0RANG3/Anyvoc/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows build and tests"></a>
-    <a href="docs/VALIDATION-0.23.5.md"><img src="https://img.shields.io/badge/version-0.23.5-5ad8a6?style=flat-square&labelColor=1b2130" alt="源码版本 0.23.5"></a>
+    <a href="docs/VALIDATION-0.24.0.md"><img src="https://img.shields.io/badge/version-0.24.0-5ad8a6?style=flat-square&labelColor=1b2130" alt="源码版本 0.24.0"></a>
     <img src="https://img.shields.io/badge/platform-Windows_x64-75baff?style=flat-square&labelColor=1b2130" alt="Windows x64">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-b59bff?style=flat-square&labelColor=1b2130" alt="AGPL-3.0 license"></a>
   </p>
@@ -27,7 +27,7 @@
 3. 按住底部钢琴键，用 **TONE / NOTE SHAPE / SPACE** 调整明暗、起音和空间感。
 4. 点 **SAVE** 保存为 `.anyvoc`，用 **UNDO / REDO** 撤销或恢复修改。
 
-**当前源码版本为 0.23.5（Stage 3B 多采样与 SFZ 键区）。** 本版给每个振荡器加了第四个声源状态 **Multisample**：导入一份 `.sfz`，Anyvoc 按 `<region>` 的键区、力度层、根音、`tune`／`volume`／`pan` 与循环点播放，采样音频被重采样到 48 kHz 后**嵌入工程**——删掉原始采样目录，音色仍能完整还原。SFZ 支持范围冻结在 [SFZ 子集](docs/SFZ_SUBSET.md)（4 个 header、22 个 opcode、30 个显式忽略项、14 条硬性拒绝）：未知 opcode 只警告不中断，`../`／盘符／绝对路径在读取音频之前就被拒绝，单份乐器编码后超过 16 MB、三份合计超过 32 MB 直接报错，导入与恢复用的是同一个判据。导入是一步可撤销操作，撤销后区域数与名称一起回退。宿主参数由 1,323 增至 **1,326**，状态 schema 升至 **17**，前 1,323 个参数与全部历史目标保持不变；`oscNMode` 仍是三项，第四态由新增的 `oscNMultisample` 开关承载，避免改变旧工程的归一化映射。本机发行目录位于 **`dist/Anyvoc-0.23.5-Windows/Anyvoc.exe`**，收到 ZIP 请完整解压。详见 [0.23.5 验证报告](docs/VALIDATION-0.23.5.md) 与 [SFZ 子集](docs/SFZ_SUBSET.md)。历史 `dist/Anyvoc-0.23.0-Windows`、`0.22.0`、`0.21.0`、`0.20.4`、`0.20.3` 与 `0.20.2` 保持只读归档。
+**当前源码版本为 0.24.0（Stage 3C 频谱声源）。** 本版给每个振荡器加了第五个声源状态 **Spectral**：导入一段录音（最长 20 秒）后，插件离线做完 STFT 分析并把它变成可演奏的乐器——**不改音高就能在录音里前后移动**，改音高也不会改变时长，FORMANT 与 TILT 再单独重塑音色。重合成是相位声码器，`latencySamples` 是 **0**：扫描头从当前位置直接起播，不需要等待下一帧对齐。SYNTH 页与 Source Lab 里的频谱图是真实分析结果，不是假动画。本版同时把 3B 遗留的 `ampeg_*` 做成**逐区域生效**：只有 SFZ 里真正写过 `ampeg_*` 的区域才启用区域包络，旧渲染逐字节不变。宿主参数由 1,326 增至 **1,338**，状态 schema 升至 **18**，前 1,326 个参数与全部历史目标保持不变；`oscNMode` 仍是三项，第四态由 `oscNMultisample`、第五态由新增的 `oscNSpectral` 开关承载，避免改变旧工程的归一化映射。本机发行目录位于 **`dist/Anyvoc-0.24.0-Windows/Anyvoc.exe`**，收到 ZIP 请完整解压。详见 [0.24.0 验证报告](docs/VALIDATION-0.24.0.md)、[频谱声源](docs/SPECTRAL.md) 与 [声卡回调记录](docs/REALTIME-0.24.0.md)。历史 `dist/Anyvoc-0.23.5-Windows`、`0.23.0`、`0.22.0`、`0.21.0`、`0.20.4`、`0.20.3` 与 `0.20.2` 保持只读归档。
 
 > **关于下载**：GitHub 仓库目前提供源码、文档与验证记录，尚未上传可直接运行的 Release 附件。“Download ZIP” 下载的是源码。自行构建见[构建指南](docs/BUILDING.md)。
 
@@ -59,15 +59,15 @@ PLAY 集中常用控制，深入时再进入 **SYNTH / FILTER / MOD / FX**。所
 
 ## 🧪 当前进度
 
-**当前源码版本为 0.23.5：默认音色不变，新增 SFZ 键区多采样。** 本版在保持前 1,323 个参数、全部历史调制目标与逐字节浮点输出不变的条件下，加了受约束的 SFZ 读取器、键区／力度层多采样引擎与自包含的工程状态，并把状态 schema 升到 17。[SFZ 子集](docs/SFZ_SUBSET.md)、[本版验证](docs/VALIDATION-0.23.5.md) 与 [0.23.0 插值质量说明](docs/AUDIO_QUALITY.md) 分别说明规则与证据。
+**当前源码版本为 0.24.0：默认音色不变，新增频谱声源。** 本版在保持前 1,326 个参数、全部历史调制目标与逐字节浮点输出不变的条件下，加了离线 STFT 分析缓存、相位声码器重合成（变速与变调互不牵连、零额外块延迟）与真实频谱可视化，并把 `ampeg_*` 做成逐区域包络，状态 schema 升到 18。[频谱声源](docs/SPECTRAL.md)、[本版验证](docs/VALIDATION-0.24.0.md) 与 [0.23.0 插值质量说明](docs/AUDIO_QUALITY.md) 分别说明规则与证据。
 
 | 验证项目 | 当前结果 |
 | :--- | :--- |
 | 逐字节音频回归 | 4 份核心 24-bit 演示 WAV 与 27 份同时长 raw float32 缓存回归音频和冻结 `0.20.4` **100% 逐字节相同**（`3,250,368` 字节，`audio_bytes_exact: true`）。多采样走独立路径，默认工程不含 `.sfz`。 |
-| 参数与状态兼容 | **1,326 个宿主参数 · schema 17 · 28 个工厂音色**；前 1,323 个参数下标、36 个历史目标、68 个调制目标与 25 个调制源零重排，`oscNMode` 仍为三项，schema 16 旧预设自动补齐 3 个新参数。 |
-| 正式构建与测试 | 无插桩 Release、**252 组（81／145／12／8／6）全部通过**；pluginval strictness 5（seed `0x1cb5a5`）及 92 张界面预览图通过。 |
+| 参数与状态兼容 | **1,338 个宿主参数 · schema 18 · 28 个工厂音色**；前 1,326 个参数下标、36 个历史目标、68 个调制目标与 25 个调制源零重排，`oscNMode` 仍为三项，schema 17 旧预设自动补齐 12 个新参数。 |
+| 正式构建与测试 | 无插桩 Release、**269 组（81／149／12／8／6／13）全部通过**（213.01 秒）；pluginval strictness 5（seed `0x1cb5a5`）及 **95 张**界面预览图通过。 |
 | 多采样与 SFZ | 22 个 opcode、4 个 header 与 30 个显式忽略项冻结在 [SFZ 子集](docs/SFZ_SUBSET.md)；17 条拒绝路径（含 `../`、盘符、600 region、16 MB 单乐器与 32 MB 整工程预算）全部安全拒绝且不污染音色；删掉采样目录后工程仍能还原并发声；64 键区／58.6 MB 源库的离线规模测试为导入 1.20 秒、16 复音 `wall/audio = 0.0718`。 |
-| 发行包 | 包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.23.5-PackageVerification.json` 为准。 |
+| 发行包 | 包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.24.0-PackageVerification.json` 为准。 |
 | 人工与硬件边界 | **仍未验收**：独立版里手工走导入 `.sfz`／拖放／Undo-Redo／SAVE→退出→重启→LOAD，以及真人听音、外接 MIDI／MPE 硬件、FL Studio 工程操作与 ASIO 独占，均未由自动化、离屏快照或静音探针冒充。 |
 
 **还在路上：**频谱声源、效果总线、锁相 ARP、Clip、MPE 和其他平台，以及多采样在声卡回调下的长期实时数据。FL Studio 等 DAW、外接 MIDI、真人听音及高负载下的长期稳定性仍待分别验收。完整缺口和完成条件见[项目现状](docs/STATUS.md)与[路线图](docs/ROADMAP.md)。
@@ -93,7 +93,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1
 | :--- | :--- |
 | [构建指南](docs/BUILDING.md) | 环境、编译、演示渲染与打包。 |
 | [测试与验收](docs/TESTING.md) | 操作步骤、通过标准、自动测试与人工验收边界。 |
-| [0.23.5 验证报告](docs/VALIDATION-0.23.5.md) | 本版 SFZ 读取器、键区多采样、工程自包含与撤销的合同、门禁结果与证据边界；[SFZ 子集](docs/SFZ_SUBSET.md) 冻结支持范围；[0.23.0 插值质量说明](docs/AUDIO_QUALITY.md) 解释两种度量与为何多数 case 增益为零。 |
+| [0.24.0 验证报告](docs/VALIDATION-0.24.0.md) | 本版频谱分析缓存、相位声码器重合成、零延迟设计、`ampeg_*` 逐区域包络的合同、门禁结果与十条诚实披露；[频谱声源](docs/SPECTRAL.md) 说明算法、参数与已知限制；[声卡回调记录](docs/REALTIME-0.24.0.md) 保留 60 秒采集原始分位。 |
+| [0.23.5 验证报告](docs/VALIDATION-0.23.5.md) | 0.23.5 的 SFZ 读取器、键区多采样、工程自包含与撤销的合同、门禁结果与证据边界；[SFZ 子集](docs/SFZ_SUBSET.md) 冻结支持范围。 |
 | [历史记录](docs/VALIDATION.md) | 各版本本机验证、指定提交 CI 与原生操作证据。 |
 
 ---

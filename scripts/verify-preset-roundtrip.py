@@ -1,7 +1,7 @@
-"""Compare two saved Anyvoc schema-14, schema-15, schema-16 or schema-17 presets without loading plugin code.
+﻿"""Compare two saved Anyvoc schema-14 through schema-18 presets without loading plugin code.
 
 Checks every parameter the schema declares (1,256 for schema 14, 1,320 for
-schema 15, 1,323 for schema 16, 1,326 for schema 17), other saved state, and
+schema 15, 1,323 for schema 16, 1,326 for schema 17, 1,338 for schema 18), other saved state, and
 embedded WAV bytes. Optionally checks an original 48-kHz PCM16 mono sample
 against the embedded PCM24 sample. This verifies stored data, not audio
 playback or native actions.
@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 
 
 MAX_PRESET_BYTES = 40 * 1024 * 1024
-SCHEMA_PARAMETER_COUNTS = {14: 1256, 15: 1320, 16: 1323, 17: 1326}
+SCHEMA_PARAMETER_COUNTS = {14: 1256, 15: 1320, 16: 1323, 17: 1326, 18: 1338}
 JUCE_ALPHABET = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
 IDENTITY_ATTRIBUTES = {"presetName", "presetId"}
 
@@ -134,8 +134,8 @@ def parse_preset(path):
             "Preset DTD/entity declarations are not supported")
     root = ET.fromstring(text)
     schema_text = root.get("schemaVersion", "")
-    require(root.tag == "ANYVOC" and schema_text in ("14", "15", "16", "17"),
-            "Expected ANYVOC XML with schemaVersion=14, 15, 16 or 17")
+    require(root.tag == "ANYVOC" and schema_text in ("14", "15", "16", "17", "18"),
+            "Expected ANYVOC XML with schemaVersion 14, 15, 16, 17 or 18")
     schema_version = int(schema_text)
     expected_param_count = SCHEMA_PARAMETER_COUNTS[schema_version]
     require(not (root.text or "").strip(), "Unexpected root text in preset")
@@ -338,7 +338,7 @@ def main():
     failures = []
     report = {
         "generated_utc": datetime.now(timezone.utc).isoformat(), "status": "FAIL", "failures": failures,
-        "scope": ("Independent schema-14/schema-15/schema-16/schema-17 stored-state and embedded-WAV comparison; "
+        "scope": ("Independent schema-14 to schema-18 stored-state and embedded-WAV comparison; "
                   "Python standard library only"),
         "limitations": [
             "Does not execute Anyvoc, prove native exit/restart, or prove the original path was unavailable.",

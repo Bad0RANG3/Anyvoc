@@ -47,6 +47,13 @@ float finiteClamp (float value, float lo, float hi, float fallback = 0.0f)
     return std::isfinite (value) ? juce::jlimit (lo, hi, value) : juce::jlimit (lo, hi, fallback);
 }
 
+// The spectral settings are doubles because the scan head accumulates over a
+// whole note, so they get their own overload instead of narrowing at the call.
+double finiteClamp (double value, double lo, double hi, double fallback = 0.0)
+{
+    return std::isfinite (value) ? juce::jlimit (lo, hi, value) : juce::jlimit (lo, hi, fallback);
+}
+
 bool sameModulationRoute (const ModRoute& a, const ModRoute& b)
 {
     return a.source == b.source && a.destination == b.destination && a.amount == b.amount
@@ -763,6 +770,27 @@ struct Voice
     std::array<double, 3> zoneRootNote { 60.0, 60.0, 60.0 };
     std::array<float, 3> zoneGain { 1.0f, 1.0f, 1.0f };
     std::array<float, 3> zonePan {};
+    // Per-region amplifier envelopes from the SFZ ampeg_* opcodes. A region that
+    // wrote none leaves zoneEnvActive false and the whole path is skipped, which
+    // is what keeps every pre-3C render byte-identical.
+    std::array<Envelope, 3> zoneAmp;
+    std::array<EnvelopeSettings, 3> zoneAmpSettings;
+    std::array<EnvelopeRates, 3> zoneAmpRates;
+    std::array<float, 3> zoneAttackStep {}, zoneDecayStep {};
+    std::array<bool, 3> zoneEnvActive {};
+    // Spectral mode keeps its own overlap-add ring per oscillator. It is a
+    // fixed 36 KB each (three 2048-sample float buffers plus the phase-locking
+    // tables), so sixteen voices cost under two megabytes of state that is
+    // never allocated on the audio thread.
+    std::array<SpectralVoice, 3> spectralOsc;
+    // The scan head lives here rather than inside SpectralVoice so a Speed
+    // change never re-scales the note backwards: the engine advances the head
+    // itself and hands the reader a frozen position. It is normalised 0..1 over
+    // the analysis, in the same units as wavetable position.
+    // Turns travelled since note-on, 0..1 over the whole analysis. Nothing is
+    // remembered about where the last note stopped: the head is always
+    // Position + this offset, so a new note starts exactly where the knob says.
+    std::array<double, 3> spectralHead {};
     std::array<std::array<WarpDcBlocker, 2>, 3> warpDc;
     std::array<std::array<WarpMipState, 2>, 3> warpMip;
     std::array<std::array<std::array<float, maxUnison>, 2>, 3> fmOffset {};
@@ -822,11 +850,14 @@ SynthSettings sanitise (SynthSettings s)
         o.phase = finiteClamp (o.phase, 0.0f, 1.0f);
         o.phaseRandom = finiteClamp (o.phaseRandom, 0.0f, 1.0f);
         o.unison = juce::jlimit (1, maxUnison, o.unison);
-        o.mode = juce::jlimit (0, 3, o.mode);
+        o.mode = juce::jlimit (0, 4, o.mode);
         o.rootNote = juce::jlimit (0, 127, o.rootNote);
         o.grainSize = finiteClamp (o.grainSize, 0.01f, 0.5f, 0.08f);
         o.grainDensity = finiteClamp (o.grainDensity, 2.0f, 80.0f, 16.0f);
         o.grainSpray = finiteClamp (o.grainSpray, 0.0f, 1.0f, 0.1f);
+        o.spectralSpeed = finiteClamp (o.spectralSpeed, 0.0, 4.0, 1.0);
+        o.spectralFormant = finiteClamp (o.spectralFormant, -24.0, 24.0, 0.0);
+        o.spectralTilt = finiteClamp (o.spectralTilt, -1.0, 1.0, 0.0);
         for (size_t slot = 0; slot < 2; ++slot)
         {
             o.warpMode[slot] = juce::jlimit (0, 6, o.warpMode[slot]);
@@ -1090,6 +1121,9 @@ public:
     {
         v.keyDown = v.sustained = false;
         v.amp.stop (target.amp.release, sampleRate, envelopeRates[0]);
+        for (size_t o = 0; o < 3; ++o)
+            if (v.zoneEnvActive[o])
+                v.zoneAmp[o].stop (v.zoneAmpSettings[o].release, sampleRate, v.zoneAmpRates[o]);
         v.filter.stop (target.filter.release, sampleRate, envelopeRates[1]);
         for (size_t i = 0; i < v.extraEnvelopes.size(); ++i)
             v.extraEnvelopes[i].stop (target.extraEnvelopes[i].release, sampleRate, envelopeRates[i + 2]);
@@ -1518,6 +1552,7 @@ public:
     void smoothParameters()
     {
         auto approach = [this] (float& a, float b) { a += smoothing * (b - a); };
+        auto approachWide = [this] (double& a, double b) { a += (double) smoothing * (b - a); };
         for (size_t i = 0; i < 3; ++i)
         {
             auto& a = smooth.osc[i]; const auto& b = target.osc[i];
@@ -1530,6 +1565,12 @@ public:
             a.highQuality = b.highQuality;
             approach (a.grainSize, b.grainSize); approach (a.grainDensity, b.grainDensity);
             approach (a.grainSpray, b.grainSpray);
+            // Speed is smoothed so a jump between 0 and 2 bends rather than
+            // clicks; the head itself is integrated per sample, so smoothing the
+            // rate never rewrites where the head already stands.
+            approachWide (a.spectralSpeed, b.spectralSpeed);
+            approachWide (a.spectralFormant, b.spectralFormant);
+            approachWide (a.spectralTilt, b.spectralTilt);
             for (size_t slot = 0; slot < 2; ++slot) approach (a.warpAmount[slot], b.warpAmount[slot]);
         }
         approach (smooth.sub, target.sub); approach (smooth.noise, target.noise);
@@ -2015,6 +2056,18 @@ public:
         voice.zoneRootNote[oscillator] = 60.0;
         voice.zoneGain[oscillator] = 1.0f;
         voice.zonePan[oscillator] = 0.0f;
+        voice.zoneEnvActive[oscillator] = false;
+        voice.zoneAmp[oscillator] = Envelope {};
+        // Spectral keeps no sample position of its own, but switching into the
+        // mode must start the head at zero travel and clear the overlap ring,
+        // otherwise the previous note's tail drains through the new voice.
+        if (settings.mode == 4)
+        {
+            voice.spectralOsc[oscillator].reset();
+            voice.spectralHead[oscillator] = 0.0;
+            voice.controlCounter = 0;
+            return;
+        }
         if (settings.mode == 3)
         {
             const auto* map = activeMaps[oscillator].get();
@@ -2036,6 +2089,25 @@ public:
             state.lower = juce::jmax (0.0, juce::jmin (start, last));
             state.upper = juce::jmax (state.lower + 1.0, end);
             state.position.fill (state.lower);
+            // A region that wrote ampeg_* takes its own amplifier envelope. The
+            // region settings are copied once per note-on into a voice-local
+            // EnvelopeRates, so the audio thread never re-derives stage times.
+            voice.zoneEnvActive[oscillator] = zone->hasAmpEnvelope;
+            if (zone->hasAmpEnvelope)
+            {
+                auto& zoneSettings = voice.zoneAmpSettings[oscillator];
+                zoneSettings = EnvelopeSettings {};
+                zoneSettings.attack = zone->ampAttack;
+                zoneSettings.decay = zone->ampDecay;
+                zoneSettings.sustain = zone->ampSustain;
+                zoneSettings.release = zone->ampRelease;
+                voice.zoneAmpRates[oscillator].prepare (zoneSettings, sampleRate, transportBpm);
+                const auto sr = static_cast<float> (sampleRate);
+                voice.zoneAttackStep[oscillator] = 1.0f / juce::jmax (1.0f, zoneSettings.attack * sr);
+                voice.zoneDecayStep[oscillator] = (1.0f - zoneSettings.sustain)
+                    / juce::jmax (1.0f, zoneSettings.decay * sr);
+                voice.zoneAmp[oscillator].start (voice.zoneAmpRates[oscillator]);
+            }
             voice.controlCounter = 0;
             return;
         }
@@ -2193,6 +2265,60 @@ public:
         const float normalisation = 1.0f / juce::jmax (1.0f, effGrainDensity * effGrainSize * 0.5f);
         left = accL * normalisation; right = accR * normalisation;
         if (tap != nullptr) *tap = accTap * normalisation;
+    }
+
+    // Phase-vocoder resynthesis of an analysed sample. The engine owns the scan
+    // head (voice.spectralHead counts normalised turns travelled since note-on)
+    // and the reader owns the overlap-add ring, so Position and Speed are two
+    // independent controls: Position is where in the file the head sits, Speed
+    // is how fast the head travels. At Speed 1 the head covers the file in the
+    // file's own duration; at 0 it stands still and the frame is sustained.
+    //
+    // The reader is fed speed 0 and a new position every sample: it then
+    // re-synthesises whatever frame the head points at each hop and keeps its
+    // phase accumulators running, which is what makes a scrubbed or frozen head
+    // hold a steady tone instead of clicking.
+    //
+    // One reader per oscillator, not one per unison voice: each reader is 36 KB
+    // of fixed state, so seven detuned copies times three oscillators times
+    // sixteen voices would not fit. Unison therefore pans by the first
+    // sub-voice's gains and does not multiply the spectrum.
+    ANYVOC_NOINLINE void spectralOscillator (Voice& voice, size_t oscillator, float position, bool audible,
+                                             const std::array<float, modulationDestinations>& mod,
+                                             float& left, float& right, float* tap)
+    {
+        if (! audible) return;
+        const auto* cache = activeSpectra[oscillator].get();
+        if (cache == nullptr || cache->frameCount < 2) return;
+        const auto& settings = smooth.osc[oscillator];
+        const auto lastFrame = static_cast<double> (cache->frameCount - 1);
+        auto& travelled = voice.spectralHead[oscillator];
+        // One analysis frame per hop output samples. Wrapping keeps the
+        // accumulator bounded so a speed-2 scan of a long note cannot lose
+        // alignment in the fraction of a double.
+        travelled += settings.spectralSpeed / (static_cast<double> (spectralHopSize) * lastFrame);
+        travelled -= std::floor (travelled);
+        auto head = static_cast<double> (position) + travelled;
+        head -= std::floor (head);
+        // The partial grid moves with the note, with semitone/fine and with the
+        // bend/modulation that already scales every other oscillator. The cache
+        // is resynthesised at the output rate, so a source analysed at another
+        // rate contributes its own ratio on top.
+        const auto sourceNote = target.voiceMode == 0 ? static_cast<double> (voice.note) : voice.currentNote;
+        const auto semitones = sourceNote - static_cast<double> (settings.rootNote)
+                             + static_cast<double> (settings.semitone) + static_cast<double> (settings.fine) * 0.01
+                             + static_cast<double> (smoothBend[static_cast<size_t> (voice.channel)])
+                             + static_cast<double> (mod[5]) * 12.0;
+        SpectralRenderSettings render;
+        render.position = head;
+        render.speed = 0.0;
+        render.pitchRatio = std::exp2 (semitones / 12.0) * cache->sampleRate / sampleRate;
+        render.formantRatio = std::exp2 (settings.spectralFormant / 12.0);
+        render.harmonicTilt = settings.spectralTilt;
+        const auto sample = voice.spectralOsc[oscillator].next (*cache, render);
+        left += sample * voice.gainLeft[oscillator][0];
+        right += sample * voice.gainRight[oscillator][0];
+        if (tap != nullptr) *tap += sample;
     }
 
     float crossMipOffset (size_t oscillator, size_t bank, const WarpAmounts& amounts) const
@@ -2526,7 +2652,18 @@ public:
                     sampleOscillator (v, o, audible, oscLeft, oscRight, tap);
                     if (settings.mode == 3)
                     {
-                        const float gain = v.zoneGain[o];
+                        float gain = v.zoneGain[o];
+                        if (v.zoneEnvActive[o])
+                        {
+                            // The region owns its amplifier envelope. It advances
+                            // once per sample per oscillator, exactly like the
+                            // voice envelope, and fades to nothing on note-off so
+                            // the voice is released by the global envelope only
+                            // after the region has finished decaying.
+                            const auto& zoneSettings = v.zoneAmpSettings[o];
+                            gain *= v.zoneAmp[o].next (zoneSettings, v.zoneAttackStep[o],
+                                                       v.zoneDecayStep[o], v.zoneAmpRates[o]);
+                        }
                         oscLeft *= gain;
                         oscRight *= gain;
                         if (tap != nullptr) *tap *= gain;
@@ -2558,6 +2695,8 @@ public:
                         v.sampleOsc[o].grainCountdown = 0.0;
                     }
                 }
+                else if (settings.mode == 4)
+                    spectralOscillator (v, o, position, audible, mod, oscLeft, oscRight, tap);
                 else wavetableOscillator (v, o, position, audible, mod, oscLeft, oscRight, tap);
                 auto& oscillator = v.sampleOsc[o];
                 if (oscillator.fadeRemaining > 0)
@@ -2955,12 +3094,14 @@ public:
     std::array<std::shared_ptr<const Wavetable>, 3> userTables, activeTables;
     std::array<std::shared_ptr<const SampleData>, 3> userSamples, activeSamples;
     std::array<std::shared_ptr<const SampleMap>, 3> userMaps, activeMaps;
+    std::array<std::shared_ptr<const SpectralFrameCache>, 3> userSpectra, activeSpectra;
     std::mutex tableWriterMutex;
     // A writer retains replaced tables while the audio thread still reads them.
     // Their potentially large allocations are reclaimed by a later writer, not render().
     std::vector<std::shared_ptr<const Wavetable>> retiredTables;
     std::vector<std::shared_ptr<const SampleData>> retiredSamples;
     std::vector<std::shared_ptr<const SampleMap>> retiredMaps;
+    std::vector<std::shared_ptr<const SpectralFrameCache>> retiredSpectra;
     juce::AudioBuffer<float> scratch, controlScratch;
     juce::dsp::Chorus<float> chorus;
     juce::Reverb reverb;
@@ -3081,6 +3222,20 @@ void SynthEngine::render (juce::AudioBuffer<float>& output, juce::MidiBuffer& mi
                 v.controlCounter = 0;
             }
         }
+        auto spectrum = std::atomic_load (&impl->userSpectra[o]);
+        if (impl->activeSpectra[o] != spectrum)
+        {
+            impl->activeSpectra[o] = std::move (spectrum);
+            for (auto& v : impl->voices)
+            {
+                // A new analysis restarts the scan head on the next sample: the
+                // overlap ring still holds the old file's tail, and flushing it
+                // is the only way the new file begins at its own first frame.
+                v.spectralOsc[o].reset();
+                v.spectralHead[o] = 0.0;
+                v.controlCounter = 0;
+            }
+        }
     }
     impl->chorus.setMix (impl->target.chorus * 0.65f);
     juce::Reverb::Parameters rp;
@@ -3187,6 +3342,36 @@ std::shared_ptr<const SampleMap> SynthEngine::getSampleMap (int oscillator) cons
 {
     if (oscillator < 0 || oscillator >= 3) return nullptr;
     return std::atomic_load (&impl->userMaps[static_cast<size_t> (oscillator)]);
+}
+
+void SynthEngine::setUserSpectrum (int oscillator, std::shared_ptr<const SpectralFrameCache> cache)
+{
+    if (oscillator < 0 || oscillator >= 3) return;
+    if (cache != nullptr)
+    {
+        // Reject an analysis the audio thread could not read safely rather than
+        // publishing a half-valid one. The caller keeps its previous cache.
+        const auto expectedBins = static_cast<std::size_t> (cache->frameCount)
+                                * static_cast<std::size_t> (cache->binCount);
+        if (cache->fftSize != spectralFftSize || cache->hopSize != spectralHopSize
+            || cache->binCount != spectralBinCount || cache->frameCount < 1
+            || cache->frameCount > spectralMaximumFrames
+            || cache->magnitude.size() != expectedBins || cache->phase.size() != expectedBins
+            || ! std::isfinite (cache->sampleRate) || cache->sampleRate < 8000.0
+            || cache->sampleRate > 192000.0)
+            return;
+    }
+    const std::lock_guard<std::mutex> lock (impl->tableWriterMutex);
+    impl->retiredSpectra.erase (std::remove_if (impl->retiredSpectra.begin(), impl->retiredSpectra.end(),
+        [] (const auto& previous) { return previous.use_count() == 1; }), impl->retiredSpectra.end());
+    auto previous = std::atomic_exchange (&impl->userSpectra[static_cast<size_t> (oscillator)], std::move (cache));
+    if (previous != nullptr) impl->retiredSpectra.push_back (std::move (previous));
+}
+
+std::shared_ptr<const SpectralFrameCache> SynthEngine::getSpectrum (int oscillator) const
+{
+    if (oscillator < 0 || oscillator >= 3) return nullptr;
+    return std::atomic_load (&impl->userSpectra[static_cast<size_t> (oscillator)]);
 }
 
 float SynthEngine::getSamplePreview (int oscillator, float normalizedPosition) const

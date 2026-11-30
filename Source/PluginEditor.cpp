@@ -35,11 +35,15 @@ float value (AnyvocAudioProcessor& processor, const juce::String& id)
 int effectiveMode (AnyvocAudioProcessor& processor, int oscillator)
 {
     const auto prefix = "osc" + juce::String (oscillator + 1);
+    // Spectral is tested before Multisample because that is the order the
+    // processor reads them in; the two switches are never meant to be on at
+    // once, but a hand-edited state could carry both.
+    if (value (processor, prefix + "Spectral") > 0.5f) return 4;
     if (value (processor, prefix + "Multisample") > 0.5f) return 3;
     return juce::jlimit (0, 2, (int) value (processor, prefix + "Mode"));
 }
 
-const juce::StringArray sourceModeNames { "Wavetable", "Sample", "Granular", "Multisample" };
+const juce::StringArray sourceModeNames { "Wavetable", "Sample", "Granular", "Multisample", "Spectral" };
 
 void drawText (juce::Graphics& g, juce::String text, juce::Rectangle<int> bounds,
                float size = 12.0f, juce::Colour colour = secondaryText,
@@ -184,7 +188,7 @@ public:
     }
 };
 
-enum class Unit { percent, signedPercent, hertz, seconds, integer, semitones, cents, pan, note, density, degrees };
+enum class Unit { percent, signedPercent, hertz, seconds, integer, semitones, cents, pan, note, density, degrees, speed };
 
 void styleSliderText (juce::Slider& slider)
 {
@@ -210,6 +214,7 @@ juce::String formatted (double n, Unit unit)
         case Unit::note: return juce::MidiMessage::getMidiNoteName (juce::roundToInt (n), true, true, 4);
         case Unit::density: return juce::String (juce::roundToInt (n)) + " /s";
         case Unit::degrees: return juce::String (juce::roundToInt (n * 360.0)) + juce::String::charToString (0x00b0);
+        case Unit::speed: return juce::String (n, n < 1.0 ? 2 : (n == juce::roundToInt (n) ? 0 : 2)) + juce::String::charToString (0x00d7);
     }
     return {};
 }
@@ -1826,7 +1831,8 @@ public:
     WaveDisplay (AnyvocAudioProcessor& p, int osc, juce::Colour colour)
         : processor (p), oscillator (osc), accent (colour)
     {
-        setTooltip ("Drop a WAV here to import it into the selected oscillator mode, or an SFZ instrument to play a multisampled one. Wavetable uses cycles; Sample and Granular use audio up to 20 seconds.");
+        setComponentID ("osc" + juce::String (osc + 1) + "SourceDisplay");
+        setTooltip ("Drop a WAV here to import it into the selected oscillator mode, or an SFZ instrument to play a multisampled one. Wavetable uses cycles; Sample, Granular and Spectral use audio up to 20 seconds.");
     }
     bool isInterestedInFileDrag (const juce::StringArray& files) override
     {
@@ -1854,20 +1860,41 @@ public:
         const auto position = value (processor, prefix + "Position");
         const auto mode = effectiveMode (processor, oscillator);
         const auto plot = r.reduced (8, 9);
-        juce::Path wave;
-        for (int i = 0; i <= 192; ++i)
+        if (mode == 4)
         {
-            const auto phase = (float) i / 192.0f;
-            const auto sample = mode == 0 ? processor.getWarpedWavetableSample (oscillator, phase, position)
-                                          : processor.getSamplePreview (oscillator, phase);
-            const auto x = plot.getX() + phase * plot.getWidth();
-            const auto y = plot.getCentreY() - sample * plot.getHeight() * 0.43f;
-            if (i == 0) wave.startNewSubPath (x, y); else wave.lineTo (x, y);
+            // The analysed frames themselves, one column per frame and one row
+            // per analysis bin. Nothing here is synthesised: a silent stretch
+            // stays dark and the scan head is the Position the voice reads.
+            ensureSpectrogram (juce::roundToInt (plot.getWidth()), juce::roundToInt (plot.getHeight()));
+            if (spectrogram.isValid())
+            {
+                g.drawImage (spectrogram, plot);
+            }
+            else
+            {
+                drawText (g, processor.getSampleName (oscillator).isEmpty()
+                             ? "DROP A WAV ABOVE, THEN CHOSE SPECTRAL"
+                             : "SWITCH TO SPECTRAL TO ANALYSE THIS RECORDING",
+                          getLocalBounds(), 10.5f, secondaryText, true, juce::Justification::centred);
+            }
         }
-        g.setColour (accent.withAlpha (0.09f));
-        g.strokePath (wave, juce::PathStrokeType (6));
-        g.setColour (accent);
-        g.strokePath (wave, juce::PathStrokeType (1.6f));
+        else
+        {
+            juce::Path wave;
+            for (int i = 0; i <= 192; ++i)
+            {
+                const auto phase = (float) i / 192.0f;
+                const auto sample = mode == 0 ? processor.getWarpedWavetableSample (oscillator, phase, position)
+                                              : processor.getSamplePreview (oscillator, phase);
+                const auto x = plot.getX() + phase * plot.getWidth();
+                const auto y = plot.getCentreY() - sample * plot.getHeight() * 0.43f;
+                if (i == 0) wave.startNewSubPath (x, y); else wave.lineTo (x, y);
+            }
+            g.setColour (accent.withAlpha (0.09f));
+            g.strokePath (wave, juce::PathStrokeType (6));
+            g.setColour (accent);
+            g.strokePath (wave, juce::PathStrokeType (1.6f));
+        }
         if (mode == 0 && (processor.getWarpMode (oscillator, 0) >= 7 || processor.getWarpMode (oscillator, 1) >= 7))
         {
             g.setColour (insetColour.withAlpha (0.9f)); g.fillRect (5, 1, getWidth() - 10, 12);
@@ -1893,10 +1920,64 @@ public:
     }
     std::function<void (const juce::File&)> onImport;
 private:
+    // The spectrogram is rasterised once per revision and size: the analysis
+    // itself is the expensive part and a resized window should not re-shade
+    // 8192 frames per repaint. Only Spectral mode ever fills this in.
+    void ensureSpectrogram (int width, int height)
+    {
+        if (width < 4 || height < 4) { spectrogram = {}; return; }
+        const auto revision = processor.getSpectralRevision (oscillator);
+        if (spectrogram.isValid() && revision == cachedRevision
+            && spectrogram.getWidth() == width && spectrogram.getHeight() == height)
+            return;
+
+        cachedRevision = revision;
+        spectrogram = {};
+        if (! processor.ensureSpectralCache (oscillator))
+            return;
+        const auto cache = processor.getSpectralCache (oscillator);
+        if (cache == nullptr || cache->frameCount < 1)
+            return;
+
+        spectrogram = juce::Image (juce::Image::ARGB, width, height, true);
+        juce::Image::BitmapData pixels (spectrogram, juce::Image::BitmapData::writeOnly);
+        // Every pixel reads one analysed bin from one analysed frame, so the
+        // picture is the cache rather than a decoration of it. The vertical
+        // axis is logarithmic between 40 Hz and Nyquist because a linear axis
+        // puts every musical partial inside the bottom row of a 90 pixel plot,
+        // where a bell reads as an empty rectangle. The horizontal axis spans
+        // the whole file, which is what Position scans.
+        const auto topHz = juce::jmin (cache->sampleRate * 0.5, 20000.0);
+        const auto bottomHz = 40.0;
+        for (int y = 0; y < height; ++y)
+        {
+            const auto fraction = (double) (height - 1 - y) / (double) (height - 1);
+            const auto hz = bottomHz * std::pow (topHz / bottomHz, fraction);
+            const auto bin = juce::jlimit (0, cache->binCount - 1,
+                                           (int) std::lround (hz * (double) cache->fftSize / cache->sampleRate));
+            for (int x = 0; x < width; ++x)
+            {
+                const auto frame = juce::jlimit (0, cache->frameCount - 1,
+                                                 (int) std::lround ((double) x / (double) (width - 1)
+                                                                        * (double) (cache->frameCount - 1)));
+                // 60 dB of range mapped onto the ramp: a linear magnitude
+                // leaves everything but the loudest partial black.
+                const auto decibels = juce::Decibels::gainToDecibels (cache->magnitudeAt (frame, bin), -60.0f);
+                const auto gain = juce::jlimit (0.0f, 1.0f, (decibels + 60.0f) / 60.0f);
+                // A flat mint ramp, so a quiet bin is dark and a partial is a
+                // bright line: the shape of the energy is the information.
+                pixels.setPixelColour (x, y, juce::Colour::fromFloatRGBA (
+                    gain * 0.44f + 0.04f, gain * 0.87f + 0.06f, gain * 0.72f + 0.10f, 1.0f));
+            }
+        }
+    }
+
     AnyvocAudioProcessor& processor;
     int oscillator;
     juce::Colour accent;
     bool hovered = false;
+    juce::Image spectrogram;
+    std::uint64_t cachedRevision = std::numeric_limits<std::uint64_t>::max();
 };
 
 const juce::StringArray envelopeNames { "Amp Envelope", "Filter Envelope", "Envelope 3", "Envelope 4" };
@@ -4578,23 +4659,37 @@ public:
                               Unit::density, { 675, 341, 118, 112 });
         grains[2] = &addKnob ("GrainSpray", "SPRAY", "Randomize grain positions around the centre to discover different parts of your recording.",
                               Unit::percent, { 805, 341, 118, 112 });
+        spectra[0] = &addKnob ("SpectralSpeed", "SPEED",
+                               "How fast the scan head crosses the analysed file. 1x is the original speed, 0 freezes a moment, 2x reads at double speed. Pitch is unaffected.",
+                               Unit::speed, { 545, 341, 118, 112 });
+        spectra[1] = &addKnob ("SpectralFormant", "FORMANT",
+                               "Moves the spectral envelope against the partials. Positive values brighten and thin the tone; negative values darken and thicken it.",
+                               Unit::semitones, { 675, 341, 118, 112 });
+        spectra[2] = &addKnob ("SpectralTilt", "TILT",
+                              "Tilts the whole spectrum. Negative thins the top harmonics; positive brightens them without changing the partial positions.",
+                              Unit::signedPercent, { 805, 341, 118, 112 });
         refresh();
     }
 
     Knob& positionControl() { return *position; }
     Knob& grainControl (int index) { return *grains[(size_t) index]; }
+    Knob& spectralControl (int index) { return *spectra[(size_t) index]; }
 
     void refresh()
     {
         const int mode = effectiveMode (processor, oscillator);
         modeChoice.refresh();
-        position->setCaption (mode == 0 ? "WAVE" : mode == 1 ? "START" : mode == 3 ? "ZONE" : "CENTRE");
+        position->setCaption (mode == 0 ? "WAVE" : mode == 1 ? "START" : mode == 3 ? "ZONE" : mode == 4 ? "POSITION" : "CENTRE");
         root->setEnabled (mode == 1 || mode == 2); root->setAlpha (mode == 1 || mode == 2 ? 1.0f : 0.3f);
         loop.setEnabled (mode == 1 || mode == 2);
         reverse.setEnabled (mode == 1 || mode == 2);
         loop.setAlpha (mode == 1 || mode == 2 ? 1.0f : 0.3f);
         reverse.setAlpha (mode == 1 || mode == 2 ? 1.0f : 0.3f);
-        for (auto* grain : grains) { grain->setEnabled (mode == 2); grain->setAlpha (mode == 2 ? 1.0f : 0.3f); }
+        // The two triples share the same row, so the inactive one is hidden
+        // rather than ghosted: two sets of labels stacked at 30% opacity read as
+        // one unreadable control and the wrong caption looks like a live hint.
+        for (auto* grain : grains) { grain->setEnabled (mode == 2); grain->setVisible (mode == 2); }
+        for (auto* spectral : spectra) { spectral->setEnabled (mode == 4); spectral->setVisible (mode == 4); }
         if (mode != previousMode) { previousMode = mode; repaint(); }
         display.repaint();
         repaint (370, 178, 430, 28);
@@ -4618,30 +4713,36 @@ public:
         drawCard (g, { 154, 117, 812, 461 }, "OSC " + juce::String::charToString ((juce::juce_wchar) ('A' + oscillator)) + " / SOURCE LAB", "", accent);
         const int mode = effectiveMode (processor, oscillator);
         const auto sourceName = mode == 0 ? processor.getWavetableName (oscillator)
-                              : mode == 3 ? processor.getSampleMapName (oscillator) : processor.getSampleName (oscillator);
+                              : mode == 3 ? processor.getSampleMapName (oscillator)
+                              : mode == 4 ? processor.getSpectralName (oscillator) : processor.getSampleName (oscillator);
         drawText (g, sourceName, { 371, 179, 426, 24 }, 12, primaryText);
         g.setColour (borderColour); g.drawVerticalLine (532, 339, 453);
         drawText (g, "SOURCE & PLAYBACK", { 184, 318, 340, 17 }, 9, secondaryText, true);
-        drawText (g, "GRANULAR TEXTURE", { 552, 318, 370, 17 }, 9,
-                  mode == 2 ? accent : secondaryText.withAlpha (0.5f), true);
+        drawText (g, mode == 4 ? "SPECTRAL TEXTURE" : "GRANULAR TEXTURE", { 552, 318, 370, 17 }, 9,
+                  mode == 2 || mode == 4 ? accent : secondaryText.withAlpha (0.5f), true);
         const juce::StringArray headlines {
             "WAVETABLE   Scan a palette of repeating waveforms.",
             "SAMPLE   Play your recording across the keyboard.",
             "GRANULAR   Turn small pieces of audio into a moving texture.",
-            "MULTISAMPLE   Play an SFZ instrument across the keyboard."
+            "MULTISAMPLE   Play an SFZ instrument across the keyboard.",
+            "SPECTRAL   Move through a recording without changing its pitch."
         };
         const juce::StringArray descriptions {
             "Turn WAVE to move through the table. Drag LFO 1 onto WAVE for an evolving tone.\nTo use a vocal, field recording or drum hit, choose Sample or Granular above.",
             "Import a WAV, set its ROOT NOTE, then play. START is applied when a note begins.\nTry LOOP for a sustained sound, or REVERSE to hear the recording backwards.",
             "Import a WAV and move CENTRE to explore it. SIZE changes the grain length; DENSITY\nchanges the overlap. Add SPRAY for variation, then modulate CENTRE with an LFO.",
-            "Import an SFZ instrument and play. Each key range and velocity layer picks its own\nrecording; ROOT NOTE, LOOP and REVERSE follow the file. Every sample is embedded in the sound."
+            "Import an SFZ instrument and play. Each key range and velocity layer picks its own\nrecording; ROOT NOTE, LOOP and REVERSE follow the file. Every sample is embedded in the sound.",
+            "The picture above is the analysis of your recording, not a drawing. POSITION scans it,\nSPEED sets how fast, and FORMANT and TILT reshape the tone without moving the pitch."
         };
-        drawText (g, headlines[juce::jlimit (0, 3, mode)], { 184, 479, 748, 21 }, 12, accent, true);
+        const auto modeIndex = juce::jlimit (0, 4, mode);
+        drawText (g, headlines[(size_t) modeIndex], { 184, 479, 748, 21 }, 12, accent, true);
         g.setColour (secondaryText); g.setFont (font (12));
-        g.drawFittedText (descriptions[juce::jlimit (0, 3, mode)], { 184, 509, 748, 40 }, juce::Justification::topLeft, 2);
+        g.drawFittedText (descriptions[(size_t) modeIndex], { 184, 509, 748, 40 }, juce::Justification::topLeft, 2);
         const auto summary = mode == 3
             ? "Zones: " + juce::String (processor.getSampleMapRegionCount (oscillator))
               + ". Import an SFZ instrument; its WAV files are embedded with the sound."
+            : mode == 4 ? "Play the keyboard below while editing. " + processor.getSpectralName (oscillator)
+              + ", " + juce::String (processor.getSpectralDurationSeconds (oscillator), 2) + " s analysed."
             : "Play the keyboard below while editing. Source imports accept WAV recordings up to 20 seconds.";
         drawText (g, summary, { 184, 554, 748, 15 }, 9);
     }
@@ -4666,6 +4767,7 @@ private:
     Knob* position = nullptr;
     Knob* root = nullptr;
     std::array<Knob*, 3> grains{};
+    std::array<Knob*, 3> spectra{};
 };
 
 class PhaseDisplay final : public juce::Component, public juce::SettableTooltipClient
@@ -5625,8 +5727,8 @@ private:
                 if (k == 0)
                 {
                     positionKnobs[(size_t) i] = &control;
-                    const int mode = (int) value (processor, prefix + "Mode");
-                    control.setCaption (mode == 0 ? "WAVE" : mode == 1 ? "START" : "CENTRE");
+                    const int mode = effectiveMode (processor, i);
+                    control.setCaption (mode == 0 ? "WAVE" : mode == 1 ? "START" : mode == 3 ? "ZONE" : mode == 4 ? "POSITION" : "CENTRE");
                 }
             }
             knob (synthPage, prefix + "Unison", "UNISON", "Stack up to seven slightly different voices for a richer sound.",
@@ -6453,7 +6555,8 @@ private:
             drawCard (g, { x, 117, 348, 270 }, "OSC " + juce::String::charToString ((juce::juce_wchar) ('A' + i)), "", accents[(size_t) i]);
             const int mode = effectiveMode (processor, i);
             drawText (g, mode == 0 ? processor.getWavetableName (i)
-                                  : mode == 3 ? processor.getSampleMapName (i) : processor.getSampleName (i),
+                                  : mode == 3 ? processor.getSampleMapName (i)
+                                  : mode == 4 ? processor.getSpectralName (i) : processor.getSampleName (i),
                       { x + 18, 151, 310, 17 }, 10.5f);
             drawText (g, "DUAL WARP", { x + 258, 307, 80, 17 }, 10.5f, secondaryText, false, juce::Justification::centred);
             drawText (g, mode == 0 ? "1  >  2" : "WT ONLY", { x + 264, 363, 68, 14 }, 8.5f,
@@ -6686,6 +6789,7 @@ private:
         const int mode = effectiveMode (processor, oscillator);
         chooser = std::make_unique<juce::FileChooser> (mode == 0 ? "Import a WAV wavetable"
                                                               : mode == 3 ? "Import an SFZ instrument"
+                                                              : mode == 4 ? "Import a WAV to analyse (up to 20 seconds)"
                                                                           : "Import an audio sample (WAV, up to 20 seconds)",
                                                       juce::File::getSpecialLocation (juce::File::userDocumentsDirectory),
                                                       mode == 3 ? "*.sfz" : "*.wav");
@@ -6710,6 +6814,14 @@ private:
               + ". " + report.message
             : "Could not import " + file.getFileName() + ". " + report.message;
         if (sfz && report.success && mode != 3) processor.setSourceMode (oscillator, 3);
+        else if (! sfz && report.success && mode == 4)
+        {
+            // The analysed picture only exists once the cache does, and the
+            // analysis runs off the audio thread: build it here so the display
+            // the user is looking at fills in immediately after an import.
+            if (! processor.ensureSpectralCache (oscillator))
+                status += " This recording is too short or too long to analyse.";
+        }
         if (details[(size_t) oscillator] != nullptr) details[(size_t) oscillator]->refresh();
         repaint();
     }
@@ -6731,7 +6843,7 @@ private:
         {
             const auto mode = effectiveMode (processor, i);
             sourceModes[(size_t) i]->refresh();
-            positionKnobs[(size_t) i]->setCaption (mode == 0 ? "WAVE" : mode == 1 ? "START" : mode == 3 ? "ZONE" : "CENTRE");
+            positionKnobs[(size_t) i]->setCaption (mode == 0 ? "WAVE" : mode == 1 ? "START" : mode == 3 ? "ZONE" : mode == 4 ? "POSITION" : "CENTRE");
             warpButtons[(size_t) i].setEnabled (mode == 0);
             if (warpDetails[(size_t) i]->isVisible())
             {
@@ -6739,7 +6851,7 @@ private:
                 else
                 {
                     warpDetails[(size_t) i]->setVisible (false);
-                    status = "Warp is available in Wavetable mode. Sample, Granular and Multisample playback bypass both warp stages.";
+                    status = "Warp is available in Wavetable mode. Sample, Granular, Multisample and Spectral playback bypass both warp stages.";
                 }
             }
             if (details[(size_t) i]->isVisible()) details[(size_t) i]->refresh();

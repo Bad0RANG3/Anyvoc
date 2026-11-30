@@ -72,6 +72,15 @@ bool isMultisampleParameter(const juce::String& id)
     for(int n=1;n<=3;++n)if(id=="osc"+juce::String(n)+"Multisample")return true;
     return false;
 }
+bool isSpectralParameter(const juce::String& id)
+{
+    // The switch and its three settings were appended together at schema 18, so
+    // a project written at 17 or earlier gets their defaults like any other
+    // parameter that did not exist yet.
+    for(int n=1;n<=3;++n)for(const auto* suffix:{"Spectral","SpectralSpeed","SpectralFormant","SpectralTilt"})
+        if(id=="osc"+juce::String(n)+suffix)return true;
+    return false;
+}
 bool isLfoParameter(const juce::String& id)
 {
     if(id=="tempo")return true;
@@ -581,6 +590,14 @@ private:
             std::atomic_store (&owner.sampleAssets[slot], asset.encoded);
             std::atomic_store (&owner.preparedSamples[slot], asset.sample);
             owner.engine.setUserSample (static_cast<int> (slot), asset.sample);
+            // An undo swaps the audio underneath the analysis without touching
+            // sampleRevisions, so the cached spectrum would still look current.
+            // Dropping it here makes the next trip through Spectral rebuild from
+            // whatever the undo actually installed.
+            std::atomic_store (&owner.spectralAssets[slot], std::shared_ptr<const anyvoc::SpectralFrameCache> {});
+            owner.spectralStamps[slot].store (0);
+            owner.engine.setUserSpectrum (static_cast<int> (slot), nullptr);
+            ++owner.spectralRevisions[slot];
         }
         else
         {
@@ -945,6 +962,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout AnyvocAudioProcessor::makePa
             "Osc "+juce::String::charToString(static_cast<juce::juce_wchar>('A'+n-1))+" Multisample",
             false,juce::AudioParameterBoolAttributes{}.withLabel("SFZ instrument")));
     }
+    // Stage 3C tail: a spectral switch per oscillator plus the three settings
+    // that only exist in spectral mode. Like the multisample switch, the mode is
+    // a separate switch rather than a fourth choice entry, so no saved Mode
+    // automation value is renormalised by this release.
+    for(int n=1;n<=3;++n){
+        const auto id="osc"+juce::String(n),letter=juce::String::charToString(static_cast<juce::juce_wchar>('A'+n-1));
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{id+"Spectral",18},
+            "Osc "+letter+" Spectral",false,juce::AudioParameterBoolAttributes{}.withLabel("Spectral source")));
+        layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{id+"SpectralSpeed",18},
+            "Osc "+letter+" Spectral Speed",juce::NormalisableRange<float>(0.0f,4.0f,0.001f),1.0f,
+            juce::AudioParameterFloatAttributes{}.withLabel("Speed")));
+        layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{id+"SpectralFormant",18},
+            "Osc "+letter+" Spectral Formant",juce::NormalisableRange<float>(-24.0f,24.0f,0.01f),0.0f,
+            juce::AudioParameterFloatAttributes{}.withLabel("Formant").withStringFromValueFunction(
+                [](float v,int){return (v>0?"+":"")+juce::String(v,1)+" st";})));
+        layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{id+"SpectralTilt",18},
+            "Osc "+letter+" Spectral Tilt",juce::NormalisableRange<float>(-1.0f,1.0f,0.001f),0.0f,
+            juce::AudioParameterFloatAttributes{}.withLabel("Tilt")));
+    }
     return layout;
 }
 
@@ -952,7 +988,7 @@ AnyvocAudioProcessor::AnyvocAudioProcessor()
  : AudioProcessor(BusesProperties().withOutput("Output",juce::AudioChannelSet::stereo(),true)), apvts(*this,nullptr,"ANYVOC",makeParameters())
 {
     auto p=[&](const juce::String& id){return apvts.getRawParameterValue(id);};
-    for(int n=0;n<3;++n) { auto id="osc"+juce::String(n+1); oscParams[static_cast<size_t>(n)]={p(id+"Position"),p(id+"Level"),p(id+"Semi"),p(id+"Fine"),p(id+"Unison"),p(id+"Detune"),p(id+"Pan"),p(id+"Mode"),p(id+"Root"),p(id+"Loop"),p(id+"Reverse"),p(id+"GrainSize"),p(id+"GrainDensity"),p(id+"GrainSpray"),p(id+"HighQuality"),p(id+"Multisample")}; }
+    for(int n=0;n<3;++n) { auto id="osc"+juce::String(n+1); oscParams[static_cast<size_t>(n)]={p(id+"Position"),p(id+"Level"),p(id+"Semi"),p(id+"Fine"),p(id+"Unison"),p(id+"Detune"),p(id+"Pan"),p(id+"Mode"),p(id+"Root"),p(id+"Loop"),p(id+"Reverse"),p(id+"GrainSize"),p(id+"GrainDensity"),p(id+"GrainSpray"),p(id+"HighQuality"),p(id+"Multisample"),p(id+"Spectral"),p(id+"SpectralSpeed"),p(id+"SpectralFormant"),p(id+"SpectralTilt")}; }
     for(size_t n=0;n<envParams.size();++n){
         const auto id=n==0?juce::String("amp"):(n==1?juce::String("env"):"env"+juce::String(static_cast<int>(n)+1));
         envParams[n]={p(id+"Attack"),p(id+"Decay"),p(id+"Sustain"),p(id+"Release"),p(id+"Delay"),p(id+"Hold"),
@@ -1083,7 +1119,8 @@ anyvoc::SynthSettings AnyvocAudioProcessor::readSettings()
     anyvoc::SynthSettings s;
     s.voiceMode=static_cast<int>(v(voiceMode));s.glideTime=v(glideTime);s.glideAlways=v(glideAlways)>.5f;
     for(size_t osc=0;osc<3;++osc){s.osc[osc].phase=v(oscPhases[osc]);s.osc[osc].phaseRandom=v(oscPhaseRandom[osc]);s.osc[osc].randomUnison=v(oscRandomUnison[osc])>.5f;}
-    for(size_t n=0;n<3;++n) { const auto& p=oscParams[n];auto& o=s.osc[n];o.position=v(p.position);o.level=v(p.level);o.semitone=v(p.semi);o.fine=v(p.fine);o.unison=static_cast<int>(v(p.unison));o.detune=v(p.detune);o.pan=v(p.pan);o.mode=static_cast<int>(v(p.mode));o.rootNote=static_cast<int>(v(p.root));o.sampleLoop=v(p.loop)>.5f;o.sampleReverse=v(p.reverse)>.5f;o.grainSize=v(p.grainSize);o.grainDensity=v(p.grainDensity);o.grainSpray=v(p.grainSpray);o.highQuality=v(p.highQuality)>.5f;if(v(p.multisample)>.5f)o.mode=3; }
+    for(size_t n=0;n<3;++n) { const auto& p=oscParams[n];auto& o=s.osc[n];o.position=v(p.position);o.level=v(p.level);o.semitone=v(p.semi);o.fine=v(p.fine);o.unison=static_cast<int>(v(p.unison));o.detune=v(p.detune);o.pan=v(p.pan);o.mode=static_cast<int>(v(p.mode));o.rootNote=static_cast<int>(v(p.root));o.sampleLoop=v(p.loop)>.5f;o.sampleReverse=v(p.reverse)>.5f;o.grainSize=v(p.grainSize);o.grainDensity=v(p.grainDensity);o.grainSpray=v(p.grainSpray);o.highQuality=v(p.highQuality)>.5f;if(v(p.spectral)>.5f)o.mode=4;else if(v(p.multisample)>.5f)o.mode=3;
+        o.spectralSpeed=static_cast<double>(v(p.spectralSpeed));o.spectralFormant=static_cast<double>(v(p.spectralFormant));o.spectralTilt=static_cast<double>(v(p.spectralTilt)); }
     for(size_t osc=0;osc<3;++osc)for(size_t slot=0;slot<2;++slot){
         s.osc[osc].warpMode[slot]=static_cast<int>(v(warpModes[osc][slot]));s.osc[osc].warpAmount[slot]=v(warpAmounts[osc][slot]);
         s.osc[osc].crossMode[slot]=static_cast<int>(v(crossModes[osc][slot]));s.osc[osc].crossSource[slot]=static_cast<int>(v(crossSources[osc][slot]));
@@ -1308,6 +1345,12 @@ void AnyvocAudioProcessor::applyProgram(int index,bool userEdit)
         std::atomic_store(&sampleAssets[osc],bell?factorySampleAsset:std::shared_ptr<const WaveAsset>{});
         std::atomic_store(&preparedSamples[osc],bell?factorySample:std::shared_ptr<const anyvoc::SampleData>{});
         engine.setUserSample(n,bell?factorySample:nullptr);++sampleRevisions[osc];
+        // A program change replaces the audio a spectral voice reads, so the
+        // cached analysis goes with it. It is not rebuilt here: the switch to
+        // Spectral calls ensureSpectralCache, which is the single place that
+        // pays for an STFT.
+        std::atomic_store(&spectralAssets[osc],std::shared_ptr<const anyvoc::SpectralFrameCache>{});
+        spectralStamps[osc].store(0);engine.setUserSpectrum(n,nullptr);++spectralRevisions[osc];
         std::atomic_store(&sampleMapAssets[osc],std::shared_ptr<const SampleMapAsset>{});
         engine.setUserSampleMap(n,nullptr);++sampleMapRevisions[osc];
     }
@@ -1320,7 +1363,7 @@ void AnyvocAudioProcessor::applyProgram(int index,bool userEdit)
 juce::ValueTree AnyvocAudioProcessor::createState() const
 {
     auto state=const_cast<juce::AudioProcessorValueTreeState&>(apvts).copyState();
-    state.setProperty("schemaVersion",17,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
+    state.setProperty("schemaVersion",18,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
     const auto identity = std::atomic_load (&presetIdentity);
     const auto name = identity ? identity->name : juce::String (presets[static_cast<size_t> (juce::jlimit (0, static_cast<int> (presets.size()) - 1, currentProgram.load()))].name);
     state.setProperty ("presetName", name, nullptr);
@@ -1361,8 +1404,29 @@ juce::ValueTree AnyvocAudioProcessor::createState() const
             node.setProperty("loop",zone.loop?1:0,nullptr);
             node.setProperty("loopStart",juce::String(zone.loopStart),nullptr);
             node.setProperty("loopEnd",juce::String(zone.loopEnd),nullptr);
+            // Only a region that declared ampeg_* carries its own envelope, so
+            // the flag is stored rather than inferred from the four values.
+            if(zone.hasAmpEnvelope){
+                node.setProperty("ampeg",1,nullptr);
+                node.setProperty("ampegAttack",zone.ampAttack,nullptr);
+                node.setProperty("ampegDecay",zone.ampDecay,nullptr);
+                node.setProperty("ampegSustain",zone.ampSustain,nullptr);
+                node.setProperty("ampegRelease",zone.ampRelease,nullptr);
+            }
             child.addChild(node,-1,nullptr);
         }
+        state.addChild(child,-1,nullptr);
+    }
+    // A spectral source is stored as a marker rather than as another copy of the
+    // audio: the analysis is a deterministic function of the oscillator's own
+    // <SAMPLE>, so the saved project carries the file once and rebuilding costs
+    // one STFT at load. The frame count and rate are written so a mismatched or
+    // future analysis can be recognised instead of silently played.
+    for(int n=0;n<3;++n)if(auto cache=std::atomic_load(&spectralAssets[static_cast<size_t>(n)])){
+        juce::ValueTree child("SPECTRAL");
+        child.setProperty("osc",n,nullptr);
+        child.setProperty("frames",cache->frameCount,nullptr);
+        child.setProperty("rate",cache->sampleRate,nullptr);
         state.addChild(child,-1,nullptr);
     }
     return state;
@@ -1374,7 +1438,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     if(recordUserEdit && history->isPublishing())return false;
     const auto initialGeneration=history->generation();
     const int version=static_cast<int>(incoming.getProperty("schemaVersion",0));
-    if(!incoming.hasType("ANYVOC") || version<1 || version>17)return false;
+    if(!incoming.hasType("ANYVOC") || version<1 || version>18)return false;
     const int incomingProgram = juce::jlimit (0, getNumPrograms() - 1, static_cast<int> (incoming.getProperty ("program", 0)));
     const bool hasName = incoming.hasProperty ("presetName"), hasId = incoming.hasProperty ("presetId");
     if (hasName != hasId) return false;
@@ -1398,6 +1462,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     std::array<bool,3> seenTables{};
     std::array<bool,3> seenSamples{};
     std::array<bool,3> seenMaps{};
+    std::array<bool,3> seenSpectra{};
     for(int n=0;n<incoming.getNumChildren();++n){auto child=incoming.getChild(n);
         if(child.hasType("PARAM")){
             if(!child.hasProperty("id") || !child.hasProperty("value"))return false;
@@ -1517,15 +1582,39 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
                 if(loopStartText.isEmpty() || startTail==nullptr || *startTail!='\0'
                     || loopEndText.isEmpty() || endTail==nullptr || *endTail!='\0')return false;
                 zone.loopStart=loopStart;zone.loopEnd=loopEnd;
+                zone.hasAmpEnvelope=static_cast<int>(node.getProperty("ampeg",0))!=0;
+                if(zone.hasAmpEnvelope){
+                    zone.ampAttack=static_cast<float>(node.getProperty("ampegAttack",0.001));
+                    zone.ampDecay=static_cast<float>(node.getProperty("ampegDecay",0.2));
+                    zone.ampSustain=static_cast<float>(node.getProperty("ampegSustain",0.7));
+                    zone.ampRelease=static_cast<float>(node.getProperty("ampegRelease",0.3));
+                    if(!std::isfinite(zone.ampAttack) || !std::isfinite(zone.ampDecay)
+                        || !std::isfinite(zone.ampSustain) || !std::isfinite(zone.ampRelease))return false;
+                }
                 map->zones.push_back(zone);
             }
             if(map->zones.empty())return false;
             asset->map=map;newMapAssets[static_cast<size_t>(osc)]=asset;
+        } else if(child.hasType("SPECTRAL") && version>=18){
+            // Only the promise that an analysis existed is stored. The audio it
+            // describes arrives as the oscillator's <SAMPLE>, and the analysis
+            // itself is rebuilt below once every child is known, so a project
+            // whose SAMPLE was rejected cannot leave a cache pointing at audio
+            // that is no longer there.
+            const int osc=static_cast<int>(child.getProperty("osc",-1));if(osc<0 || osc>2 || seenSpectra[static_cast<size_t>(osc)])return false;
+            seenSpectra[static_cast<size_t>(osc)]=true;
+            const auto frames=static_cast<int>(child.getProperty("frames",0));
+            const auto rate=static_cast<double>(child.getProperty("rate",48000.0));
+            if(frames<2 || frames>anyvoc::spectralMaximumFrames || !std::isfinite(rate) || rate<8000.0 || rate>192000.0)return false;
         } else return false;
     }
+    // A <SPECTRAL> marker without the audio it describes cannot be rebuilt, and
+    // restoring the marker alone would advertise a source that plays nothing.
+    for(int n=0;n<3;++n)
+        if(seenSpectra[static_cast<size_t>(n)] && newSamples[static_cast<size_t>(n)]==nullptr)return false;
     for(auto* base:getParameters())if(auto* param=dynamic_cast<juce::RangedAudioParameter*>(base)){
         if(seenParameters.contains(param->paramID))continue;
-        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID))))return false;
+        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID)) || (version<18 && isSpectralParameter(param->paramID))))return false;
         cleaned.getChildWithProperty("id",param->paramID).setProperty("value",param->convertFrom0to1(param->getDefaultValue()),nullptr);
     }
     if(recordUserEdit && (history->isPublishing() || history->generation()!=initialGeneration))return false;
@@ -1557,7 +1646,18 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     for(int n=0;n<3;++n){const auto osc=static_cast<size_t>(n);
         std::atomic_store(&assets[osc],newAssets[osc]);std::atomic_store(&preparedTables[osc],newTables[osc]);engine.setUserWavetable(n,newTables[osc]);++wavetableRevisions[osc];
         std::atomic_store(&sampleAssets[osc],newSampleAssets[osc]);std::atomic_store(&preparedSamples[osc],newSamples[osc]);engine.setUserSample(n,newSamples[osc]);++sampleRevisions[osc];
-        std::atomic_store(&sampleMapAssets[osc],newMapAssets[osc]);engine.setUserSampleMap(n,newMapAssets[osc]?newMapAssets[osc]->map:nullptr);++sampleMapRevisions[osc];}
+        std::atomic_store(&sampleMapAssets[osc],newMapAssets[osc]);engine.setUserSampleMap(n,newMapAssets[osc]?newMapAssets[osc]->map:nullptr);++sampleMapRevisions[osc];
+        // The analysis is rebuilt here, from the audio that was just accepted,
+        // and never carried through the state. A marker whose stored frame count
+        // no longer matches the rebuilt cache means the audio changed shape since
+        // the project was written; the fresh cache wins so the note still sounds.
+        std::shared_ptr<const anyvoc::SpectralFrameCache> cache;
+        if(seenSpectra[osc] && newSamples[osc]!=nullptr)
+            cache=buildSpectralCache(newSamples[osc]->audio,newSamples[osc]->sampleRate);
+        std::atomic_store(&spectralAssets[osc],cache);
+        spectralStamps[osc].store(cache?sampleRevisions[osc].load():0);
+        engine.setUserSpectrum(n,cache);
+        ++spectralRevisions[osc];}
     currentProgram.store(incomingProgram);
     std::atomic_store (&presetIdentity, std::make_shared<const PresetIdentity> (PresetIdentity { restoredName, restoredId }));
     soundResetRequested.store(true);return true;
@@ -1776,6 +1876,14 @@ AnyvocAudioProcessor::ImportReport AnyvocAudioProcessor::importSampleWithReport(
     std::atomic_store(&preparedSamples[static_cast<size_t>(oscillator)],sample);
     engine.setUserSample(oscillator,sample);
     ++sampleRevisions[static_cast<size_t>(oscillator)];
+    // Replacing the audio invalidates whatever was analysed from the old file.
+    // Dropping the cache here rather than analysing on this thread keeps the
+    // import as fast as it was before spectral existed; the switch to Spectral
+    // mode builds the analysis the first time it is needed.
+    std::atomic_store(&spectralAssets[static_cast<size_t>(oscillator)],std::shared_ptr<const anyvoc::SpectralFrameCache>{});
+    spectralStamps[static_cast<size_t>(oscillator)].store(0);
+    engine.setUserSpectrum(oscillator,nullptr);
+    ++spectralRevisions[static_cast<size_t>(oscillator)];
     updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true));
     report.success=true;
     report.message=report.resampled
@@ -1789,6 +1897,55 @@ juce::String AnyvocAudioProcessor::getSampleName(int oscillator) const
     return "Drop a WAV sample";
 }
 float AnyvocAudioProcessor::getSamplePreview(int oscillator,float position) const {return engine.getSamplePreview(oscillator,position);}
+
+std::shared_ptr<const anyvoc::SpectralFrameCache> AnyvocAudioProcessor::buildSpectralCache(const juce::AudioBuffer<float>& audio,double rate) const
+{
+    // Off the audio thread by construction: the only callers are the state
+    // restore path and ensureSpectralCache, which the editor drives from a
+    // message thread. A cache whose length or rate the engine would reject is
+    // returned as null so the caller can leave the previous one in place.
+    return anyvoc::SpectralAnalyzer::analyse(audio,rate);
+}
+std::shared_ptr<const anyvoc::SpectralFrameCache> AnyvocAudioProcessor::getSpectralCache(int oscillator) const
+{
+    if(oscillator<0 || oscillator>=3)return {};
+    return std::atomic_load(&spectralAssets[static_cast<size_t>(oscillator)]);
+}
+bool AnyvocAudioProcessor::ensureSpectralCache(int oscillator)
+{
+    if(oscillator<0 || oscillator>=3)return false;
+    const auto slot=static_cast<size_t>(oscillator);
+    auto prepared=std::atomic_load(&preparedSamples[slot]);
+    if(prepared==nullptr)return false;
+    // The revision doubles as the identity of what was analysed: a sample
+    // replaced after the analysis ran bumps it, and the stale cache is dropped
+    // on the next look rather than being played against the wrong audio.
+    auto cached=std::atomic_load(&spectralAssets[slot]);
+    const auto stamp=spectralStamps[slot].load();
+    if(cached!=nullptr && stamp==sampleRevisions[slot].load())return true;
+    auto built=buildSpectralCache(prepared->audio,prepared->sampleRate);
+    if(built==nullptr)return false;
+    spectralStamps[slot].store(sampleRevisions[slot].load());
+    std::atomic_store(&spectralAssets[slot],built);
+    engine.setUserSpectrum(oscillator,built);
+    ++spectralRevisions[slot];
+    return true;
+}
+juce::String AnyvocAudioProcessor::getSpectralName(int oscillator) const
+{
+    if(auto cache=getSpectralCache(oscillator))return "Spectrum "+juce::String(cache->frameCount)+" frames";
+    return "No spectral analysis";
+}
+int AnyvocAudioProcessor::getSpectralFrameCount(int oscillator) const
+{
+    if(auto cache=getSpectralCache(oscillator))return cache->frameCount;
+    return 0;
+}
+double AnyvocAudioProcessor::getSpectralDurationSeconds(int oscillator) const
+{
+    if(auto cache=getSpectralCache(oscillator))return cache->durationSeconds();
+    return 0.0;
+}
 
 std::shared_ptr<const anyvoc::SampleMap> AnyvocAudioProcessor::buildSampleMap(const anyvoc::SfzInstrument& instrument,
     std::vector<SampleMapSource>& sources,juce::StringArray& warnings,juce::String& error){
@@ -1886,6 +2043,11 @@ std::shared_ptr<const anyvoc::SampleMap> AnyvocAudioProcessor::buildSampleMap(co
         zone.loop = region.loop;
         zone.loopStart = region.loopStart;
         zone.loopEnd = region.loopEnd;
+        zone.hasAmpEnvelope = region.hasAmpEnvelope;
+        zone.ampAttack = region.ampegAttack;
+        zone.ampDecay = region.ampegDecay;
+        zone.ampSustain = region.ampegSustain;
+        zone.ampRelease = region.ampegRelease;
         map->zones.push_back(zone);
     }
 
@@ -1996,20 +2158,28 @@ juce::int64 AnyvocAudioProcessor::getStoredSampleMapBytes(int excludingOscillato
 
 void AnyvocAudioProcessor::setSourceMode(int oscillator, int mode)
 {
-    if (oscillator < 0 || oscillator >= 3 || mode < 0 || mode > 3) return;
+    if (oscillator < 0 || oscillator >= 3 || mode < 0 || mode > 4) return;
     const auto prefix = "osc" + juce::String (oscillator + 1);
     auto* choice = apvts.getParameter (prefix + "Mode");
     auto* multisample = apvts.getParameter (prefix + "Multisample");
-    if (choice == nullptr || multisample == nullptr) return;
+    auto* spectral = apvts.getParameter (prefix + "Spectral");
+    if (choice == nullptr || multisample == nullptr || spectral == nullptr) return;
     const auto wantMultisample = mode == 3 ? 1.0f : 0.0f;
-    // Choosing Multisample leaves the three-entry choice exactly where it was,
-    // so switching the instrument back off returns to the previous source style
-    // instead of silently landing on Granular.
-    const auto wantClassic = mode == 3 ? static_cast<float> (juce::jlimit (0, 2, static_cast<int> (std::lround (choice->convertFrom0to1 (choice->getValue())))))
-                                       : static_cast<float> (juce::jmin (mode, 2));
+    const auto wantSpectral = mode == 4 ? 1.0f : 0.0f;
+    // Choosing Multisample or Spectral leaves the three-entry choice exactly
+    // where it was, so switching the instrument back off returns to the previous
+    // source style instead of silently landing on Granular.
+    const auto wantClassic = (mode == 3 || mode == 4)
+        ? static_cast<float> (juce::jlimit (0, 2, static_cast<int> (std::lround (choice->convertFrom0to1 (choice->getValue())))))
+        : static_cast<float> (juce::jmin (mode, 2));
+    // Spectral is checked before Multisample in the engine, so a project that
+    // somehow carried both switches on still reads as spectral. Clearing the
+    // other switch here keeps the two from disagreeing in the first place.
+    if (mode == 4) ensureSpectralCache (oscillator);
     applyModulationEdits ("Change " + choice->getName (128),
                           { { choice, choice->convertTo0to1 (wantClassic) },
-                            { multisample, wantMultisample } });
+                            { multisample, wantMultisample },
+                            { spectral, wantSpectral } });
 }
 std::array<float,3> AnyvocAudioProcessor::getLfoChaosPoint(int index, int expectedShape, int expectedMode) const noexcept
 {

@@ -1,14 +1,14 @@
-﻿Anyvoc 0.23.5 · 新手开始
+﻿Anyvoc 0.24.0 · 新手开始
 
 从 PLAY 页面开始：选一个音色，弹奏，再试着调出自己的声音。
 
-本版是 Stage 3B：每个振荡器的模式下拉多了一项 Multisample，导入 .sfz 乐器后，键盘上不同键区和力度会取到不同采样；采样在导入时转成 48 kHz 并嵌进工程，删掉原始采样目录工程仍能还原。`ampeg_*` 只读取校验、不逐区域生效。宿主参数 1,323→1,326（尾部三个 VersionHint 17 的开关）、状态 schema 16→17；前 1,323 个参数与全部路由字段零重排，模式下拉本身仍是三项。
-正式无插桩 0.23.5 Release、完整 252 组（81／145／12／8／6，216.29 秒）、pluginval strictness 5（seed 0x1cb5a5）已通过。
-四份核心演示与冻结 0.20.4 逐字节相同，27 份缓存回归 audio_bytes_exact 为真；SFZ 支持范围冻结在 docs/SFZ_SUBSET.md（4 header、22 opcode、30 显式忽略、14 条硬性拒绝）。
-本机发行版入口：dist/Anyvoc-0.23.5-Windows/Anyvoc.exe。Windows ZIP 请完整解压，再运行根目录 Anyvoc.exe；不要把隔离诊断 EXE 当作独立版。
-0.23.0、0.22.0、0.21.0、0.20.4、0.20.3、0.20.2 的旧包保持冻结，不覆盖；旧目录存在不表示当前声卡已恢复。
-0.23.5 的云端 CI 已四次全绿（main = 85edf363 的运行 46332312413、68cbd723 的运行 46334896965 与 606b7c6 的运行 46337469804 各 251 组 81／144／12／8／6（当时规模），音频预算修复提交 b586b81 的运行 46345075854 为 252 组 81／145／12／8／6；均含工具 20／12／7／27 项），证据见 docs/GITHUB-CI-0.23.5.md；它只证明这些 head 能构建并跑通测试。
-真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收；静音探针不证明实时无掉音。0.23.5 也没有重跑 60 秒实机回调采集；多采样规模做了离线实测（64 键区／58.6 MB 源库：导入 1.20 秒、16 复音 wall/audio = 0.0718），但没有声卡回调下的采集。
+本版是 Stage 3C：每个振荡器的模式下拉多了第五项 Spectral。导入一段最长 20 秒的录音后，插件在后台做一次 STFT 分析，把它变成可以演奏的东西——不改音高就能在录音里前后移动，改音高也不改变时长。波形区显示的是真实分析出来的频谱（对数频率轴），不是假动画。这一模式的额外块延迟是 0。同时把上一版遗留的 `ampeg_*` 做成逐区域生效：只有 SFZ 文件里真正写过 `ampeg_*` 的区域才用自己的包络，其余仍跟随全局 AMP ENVELOPE，所以旧工程渲染逐字节不变。宿主参数 1,326→1,338（尾部十二个 VersionHint 18 的参数）、状态 schema 17→18；前 1,326 个参数与全部路由字段零重排，模式下拉本身仍是三项，第五态由独立的 oscNSpectral 开关承载。
+正式无插桩 0.24.0 Release、完整 269 组（81／149／12／8／6／13，213.01 秒）、pluginval strictness 5（seed 0x1cb5a5）已通过。
+四份核心演示与冻结 0.20.4 逐字节相同，27 份缓存回归 audio_bytes_exact 为真；95 张界面预览已全量重出。频谱算法与六条已知限制见 docs/SPECTRAL.md，本版还做了一次真实声卡 60 秒频谱回调采集（11,250 次回调，p99 3.0434 ms，预算 5.333 ms），记录在 docs/REALTIME-0.24.0.md；SFZ 支持范围仍冻结在 docs/SFZ_SUBSET.md（4 header、22 opcode、30 显式忽略、14 条硬性拒绝）。
+本机发行版入口：dist/Anyvoc-0.24.0-Windows/Anyvoc.exe。Windows ZIP 请完整解压，再运行根目录 Anyvoc.exe；不要把隔离诊断 EXE 当作独立版。
+0.23.5、0.23.0、0.22.0、0.21.0、0.20.4、0.20.3、0.20.2 的旧包保持冻结，不覆盖；旧目录存在不表示当前声卡已恢复。
+0.24.0 的云端 CI 本轮没有重新登记，最新证据仍是 0.23.5 的四次 success（见 docs/GITHUB-CI-0.23.5.md）；它只证明那些 head 能构建并跑通测试，不代替本机门禁。
+真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收；静音探针不证明实时无掉音。本版的 60 秒实机采集只覆盖频谱这一条路径，Wavetable 与 Multisample 的实时数据沿用旧版本。
 
 1. 先让它发出声音
 使用独立版 ZIP 时，先完整解压，再双击里面的 Anyvoc.exe，不要在压缩包内运行。
@@ -70,10 +70,10 @@ CC120/CC123 只停止本通道，保留其踏板值：CC120 立即停止，CC123
 
 版本与更多说明
 包内 PLAY 说明见 docs/UI_WORKFLOW.md；完整功能说明见 docs/USER_GUIDE.md。
-本版分项测试与待验范围见 docs/VALIDATION-0.23.5.md，SFZ 支持范围见 docs/SFZ_SUBSET.md，上一版的质量说明见 docs/AUDIO_QUALITY.md，调制目标规则见 docs/MODULATION_TARGETS_V2.md。
-0.23.5 的模式下拉在 SYNTH 页每个振荡器标题下，四项：Wavetable、Sample、Granular、Multisample。选 Multisample 后点 WAV，或把 .sfz 拖到波形区即可导入；导入成功后会自动切到 Multisample，并且整次导入算一步 UNDO。SFZ 里 ampeg_* 目前不逐区域生效；单份乐器编码后上限 16 MB、三个振荡器合计 32 MB，区域上限 512。0.22.0 新增的矩阵目标在矩阵页的下拉里，68 个选项按 Off、历史 36 项、新增 32 项的顺序排列。
-已交付且冻结的旧版本机入口包括 dist/Anyvoc-0.23.0-Windows/Anyvoc.exe、dist/Anyvoc-0.22.0-Windows/Anyvoc.exe 与 dist/Anyvoc-0.20.2-Windows/Anyvoc.exe；使用 ZIP 时先完整解压，再运行 Anyvoc.exe。
-0.23.5 包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.23.5-PackageVerification.json 为准。0.23.5 的云端 CI 在 85edf363、68cbd723 与 606b7c6 上三次跑通，见 docs/GITHUB-CI-0.23.5.md；它不替代 pluginval、预览图与字节回归。
+本版分项测试与待验范围见 docs/VALIDATION-0.24.0.md，频谱声源的技术合同见 docs/SPECTRAL.md，实机采集见 docs/REALTIME-0.24.0.md，SFZ 支持范围见 docs/SFZ_SUBSET.md，调制目标规则见 docs/MODULATION_TARGETS_V2.md。
+0.24.0 的模式下拉在 SYNTH 页每个振荡器标题下，五项：Wavetable、Sample、Granular、Multisample、Spectral。选 Multisample 后点 WAV，或把 .sfz 拖到波形区即可导入；选 Spectral 后点 WAV 导入一段录音。导入成功后会自动切到对应模式，并且整次导入算一步 UNDO。SFZ 里 ampeg_* 自 0.24.0 起逐区域生效；单份乐器编码后上限 16 MB、三个振荡器合计 32 MB，区域上限 512；频谱录音上限 20 秒且会被平均成单声道。0.22.0 新增的矩阵目标在矩阵页的下拉里，68 个选项按 Off、历史 36 项、新增 32 项的顺序排列。
+已交付且冻结的旧版本机入口包括 dist/Anyvoc-0.23.5-Windows/Anyvoc.exe、dist/Anyvoc-0.23.0-Windows/Anyvoc.exe、dist/Anyvoc-0.22.0-Windows/Anyvoc.exe 与 dist/Anyvoc-0.20.2-Windows/Anyvoc.exe；使用 ZIP 时先完整解压，再运行 Anyvoc.exe。
+0.24.0 包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.24.0-PackageVerification.json 为准。0.24.0 的云端 CI 本轮未重新登记，见 docs/GITHUB-CI-0.23.5.md 的旧记录；它不替代 pluginval、预览图与字节回归。
 真人听音、外接 MIDI、多通道设备和 DAW 仍需另外实测。
 需要自行构建时再看 docs/BUILDING.md。
 如果从源码的 docs 目录打开本文件，上述说明就在同一目录。

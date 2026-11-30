@@ -1,4 +1,4 @@
-# 冻结的 SFZ 子集（0.23.5 起）
+# 冻结的 SFZ 子集（0.23.5 起；`ampeg_*` 自 0.24.0 起逐区域生效）
 
 Anyvoc 的 SFZ 读取器是**有意收窄**的：它只认下面这份清单，清单之外的 opcode 一律忽略并给出一次警告，而不是猜。这份文件冻结读取器的口径，`Tests/SfzTests.cpp` 的 `testDocumentedOpcodeListMatchesTheReader` 会逐条比对本文与 `SfzParser::supportedOpcodes()` / `supportedHeaders()` / `declaredUnsupportedOpcodes()`，所以本文不会和代码漂移。
 
@@ -60,12 +60,14 @@ Anyvoc 的 SFZ 读取器是**有意收窄**的：它只认下面这份清单，�
 
 | opcode | 取值 | 说明 |
 | --- | --- | --- |
-| `ampeg_attack` | 0.0005–20 s | 映射到振荡器所属声部的放大包络起音 |
+| `ampeg_attack` | 0.0005–20 s | 该 zone 自己的放大包络起音（0.24.0 起逐区域生效） |
 | `ampeg_decay` | 0.001–20 s | 衰减 |
 | `ampeg_sustain` | 0–100 | 除以 100 得到 0–1 |
 | `ampeg_release` | 0.002–30 s | 释放 |
 
 `ampeg_*` 在同一个键上重叠时按「文件里靠前的 region 优先」决定谁生效，与 SFZ 的分层直觉一致。
+
+**逐区域生效（0.24.0 起）**：region 只要在文件里真正写过任意一个 `ampeg_*`，该区域就会用自己的 ADSR 包络，而不是跟随 SYNTH 页的全局 AMP ENVELOPE。声部为每个振荡器各持一组独立的三组 `Envelope` 与 `EnvelopeRates`，参数在 note-on 时按当前 BPM 现算，因此每个同时发声的 zone 互不牵连。**没有写过 `ampeg_*` 的区域仍走全局包络**——这一条由 `SampleZone::hasAmpEnvelope` / `SfzRegion::hasAmpEnvelope` 标记保证（不是靠四个默认值猜），所以 0.23.5 及更早的渲染逐字节不变。守护用例：`SFZ region amp envelope applies per region`（`Tests/ProcessorTests.cpp`）。
 
 ## 三、显式忽略的 opcode（30 个）
 
