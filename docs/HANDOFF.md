@@ -5,7 +5,7 @@
 > [!IMPORTANT]
 > 1. 0.23.5 在 `feat/stage3b-multisample-sfz` 分支上完成（从 `9f288ac` 分出）。**Stage 3B 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**；上一版 `main` = `f4ebac1`。
 > 2. 0.23.5 的 8 个 PE 产物、92 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（92 张界面图）、`docs/SFZ_SUBSET.md`（支持范围合同）与 `docs/VALIDATION-0.23.5.md`**，其余只能在本机复现。
-> 3. 0.23.5 **本地门禁全绿**（252 组、pluginval seed `0xeb4782`、四演示与 27 份缓存回归逐字节一致）。若已推送，须按完整 HEAD SHA 另核 Actions；**本轮不以本地结果代替云端结论**。
+> 3. 0.23.5 **本地门禁全绿**（252 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致）。若已推送，须按完整 HEAD SHA 另核 Actions；**本轮不以本地结果代替云端结论**。
 
 ## 一、仓库与环境
 
@@ -103,7 +103,7 @@
 | 界面 | 新 `class SourceModeChoice`（四态下拉，componentID `oscNSourceMode`）用在 SYNTH 页与 Source Lab；WAV 按钮与 WaveDisplay 拖放同时接受 `.wav` 与 `.sfz`；导入 SFZ 成功后自动切 Multisample；`paintSynth`／`OscillatorDetail::paint` 支持第四态文案 |
 | 新增测试 | Processor 由 139 → **145** 组：SFZ 导入建图、17 条拒绝路径、状态往返（删源目录仍发声）、11 个坏状态、四态与撤销、音频预算；新增 `Tests/SfzTests.cpp` **8 组**。CTest **246 → 252** |
 | 逐字节保真 | 四份演示 SHA-256 与冻结 0.20.4 **完全一致**；27 份缓存回归 `audio_bytes_exact: true`（3,250,368 字节） |
-| pluginval | strictness 5 `SUCCESS`，seed **`0xeb4782`**，日志 [pluginval-0.23.5.txt](pluginval-0.23.5.txt) |
+| pluginval | strictness 5 `SUCCESS`，seed **`0x1cb5a5`**，日志 [pluginval-0.23.5.txt](pluginval-0.23.5.txt) |
 | 预览图 | 92 张全量重生成并替换 `docs/images/`。**首轮出图暴露真缺陷**：`SourceModeChoice` 缺 `resized()`，内嵌 `ComboBox` 一直 0×0、SYNTH 页看不到模式控件——补 `resized()` 后重建 |
 | 文档 | [VALIDATION-0.23.5.md](VALIDATION-0.23.5.md)、[SFZ_SUBSET.md](SFZ_SUBSET.md)、[GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／DEVELOPMENT_PLAN／快速开始 改为 0.23.5 口径 |
 | 发行包 | `dist/Anyvoc-0.23.5-Windows`、`-Windows-x64.zip`、`-Source.zip` 与包外 `-PackageVerification.json`；四项一致性标志全 `true`、两份 ZIP 的 CRC／safe_unique_paths／exact_file_set 全 PASS。**逐字节数与 SHA-256 不写进本文档**——文档本身就是包内文件，写下哈希会随下一次文档改动立刻失效；权威数字只取 `dist/Anyvoc-0.23.5-PackageVerification.json` |

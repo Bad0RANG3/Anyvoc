@@ -1,5 +1,5 @@
 Started validating: D:\Anyvoc\build\Anyvoc_artefacts\Release\VST3\Anyvoc.vst3
-Random seed: 0xeb4782
+Random seed: 0x1cb5a5
 Validation started
 Strictness level: 5
 -----------------------------------------------------------------
