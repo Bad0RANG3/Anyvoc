@@ -1,6 +1,6 @@
 # Anyvoc 路线图
 
-更新：2026-11-30。**当前源码 0.25.5 为 Stage 4B 宿主锁相琶音器与内置 Clip：琶音器改为按宿主 PPQ 网格判置位（Swing 推迟奇数置位、暂停／Seek／Loop 折返先收再排），补齐 Up／Down／Up-Down／Random／Order 五种取音模式，新增按拍计时的内置 Clip（512 音符上限、随 `.anyvoc` 保存、进撤销历史），并让 ARP 与 Clip 共用一张音符所有权引用计数表。宿主参数 1,371→1,375、状态 schema 19→20，前 1,371 个参数与全部历史目标零重排；正式 Release、277 组 CTest、pluginval strictness 5、四演示与 27 份缓存回归字节对比、97 张界面预览、包完整性校验均已通过。** 原生演奏、真人听音与外接 MIDI 仍须独立补齐。详见[0.25.5 验证](VALIDATION-0.25.5.md)、[Clip 与所有权合同](CLIP.md)与[琶音器约定](ARPEGGIATOR.md)。
+更新：2026-11-30。**当前源码 0.25.5 为 Stage 4B 宿主锁相琶音器与内置 Clip：琶音器改为按宿主 PPQ 网格判置位（Swing 推迟奇数置位、暂停／Seek／Loop 折返先收再排），补齐 Up／Down／Up-Down／Random／Order 五种取音模式，新增按拍计时的内置 Clip（512 音符上限、随 `.anyvoc` 保存、进撤销历史），并让 ARP 与 Clip 共用一张音符所有权引用计数表。宿主参数 1,371→1,375、状态 schema 19→20，前 1,371 个参数与全部历史目标零重排；正式 Release、278 组 CTest、pluginval strictness 5、四演示与 27 份缓存回归字节对比、97 张界面预览、包完整性校验均已通过。** 原生演奏、真人听音与外接 MIDI 仍须独立补齐。详见[0.25.5 验证](VALIDATION-0.25.5.md)、[Clip 与所有权合同](CLIP.md)与[琶音器约定](ARPEGGIATOR.md)。
 
 优先让初学者在独立版中完成选音色、演奏、调音、撤销和保存，再扩展音色设计能力与 DAW 工作流程。
 
@@ -14,7 +14,7 @@ Stage 4A 做三件事。其一，**八槽机架**：原来的 Drive／Chorus／D
 
 宿主参数 1,338→**1,371**，状态 schema 18→**19**，前 1,338 个参数与 0–67 号目标零重排。**`oscNMode` 仍是三项**。新参数全部在尾部：8 个 `fxSlot1..8` 槽位选择、`eqLow`／`eqMid`／`eqHigh`／`eqMidFreq`、5 个 `comp*`、5 个 `phaser*`、5 个 `bus*` 路由、3 个 `busNLevel`、3 个 `busNSend`。schema 17／18 旧状态按默认值补齐，补齐后的默认槽位恰好就是旧串联顺序。
 
-正式无插桩 Release、**277 组 CTest（82／157／12／8／6／13）**、pluginval strictness 5（seed `0x1cb5a5`）、四演示与 27 份缓存回归对冻结 0.20.4 的逐字节对比、97 张界面预览均已通过；本版**未新增实机采集**：沿用 0.25.0 的八槽满载 + 三总线 60 秒记录（`process` 均值 0.5574 ms、p99 0.9077 ms、预算 5.333 ms、超预算 0 次，见[实机记录](REALTIME-0.25.0.md)）；Clip／ARP 调度尚无实机数据。**云端 CI 待推送后登记**；已登记的历史是 0.25.0 的 `cf3bb4c6` 运行 `46417383741`（274 组，[GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）与 0.24.0 的 `38204c43` 运行 `46375884843`（[GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)）。权威包校验结果为包外 `dist/Anyvoc-0.25.5-PackageVerification.json`。
+正式无插桩 Release、**278 组 CTest（82／157／12／8／6／13）**、pluginval strictness 5（seed `0x1cb5a5`）、四演示与 27 份缓存回归对冻结 0.20.4 的逐字节对比、97 张界面预览均已通过；本版**未新增实机采集**：沿用 0.25.0 的八槽满载 + 三总线 60 秒记录（`process` 均值 0.5574 ms、p99 0.9077 ms、预算 5.333 ms、超预算 0 次，见[实机记录](REALTIME-0.25.0.md)）；Clip／ARP 调度尚无实机数据。**云端 CI 已在 head `ec12251370d0` 登记**（运行 [`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396)，278 组 + 20／12／7／27 项自检，[GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)）；此前是 0.25.0 的 `cf3bb4c6` 运行 `46417383741`（274 组，[GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）与 0.24.0 的 `38204c43` 运行 `46375884843`（[GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)）。权威包校验结果为包外 `dist/Anyvoc-0.25.5-PackageVerification.json`。
 
 **时间线必须被逐样本证明，而不是靠听**：新增用例断言 120 BPM 下每个 gate 落在 `startPpq × 6000` 样本 ±1、120→180 BPM 变速后门继续且单调、反向 Seek 后同时发声 ≤ 1、停播后 4096 样本静音、Cancel 后切回 Free 仍发声；Clip 侧断言窗口边界 `soundingCount()` 精确、`releaseAll()` 只发仍在发声的那些、编辑 → Undo/Redo → 保存重开一致。**教训**：`maximumSample` 是窗口最后一个样本编号而不是样本数，传错会让所有偏移被夹到同一处。**所有权表必须证明不误伤**：`claim()` 只在首位认领时返回 true、`release()` 只在最后一位离开时返回 true，外部 MIDI 逐事件转发因而永不被静音。
 [0.24.0 的频谱声源](VALIDATION-0.24.0.md)、[0.23.0 的音质与波表编辑升级](VALIDATION-0.23.0.md)、[0.22.0 的扩展调制目标](VALIDATION-0.22.0.md)、[0.21.0 的实时优化](VALIDATION-0.21.0.md)与 [0.20.4 的有界 MIDI 存储修复](VALIDATION-0.20.4.md)独立冻结在各自记录中；[a956 CI](GITHUB-CI-0.20.3.md) 等历史结论只适用于对应提交，不覆盖本版。

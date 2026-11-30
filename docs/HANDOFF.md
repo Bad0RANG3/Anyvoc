@@ -5,7 +5,7 @@
 > [!IMPORTANT]
 > 1. 0.25.5 在 `feat/stage4b-clip` 分支上完成（从 `main`=`cf3bb4c6` 分出，`cf3bb4c6` 即 0.25.0 合入后的 `main`）。**Stage 4B 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
 > 2. 0.25.5 的 9 个 PE 产物、97 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（97 张界面图）、`docs/CLIP.md`（Clip 与所有权合同）、`docs/ARPEGGIATOR.md`（琶音器约定）与 `docs/VALIDATION-0.25.5.md`**，其余只能在本机复现。
-> 3. 0.25.5 **本地门禁全绿**（277 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、97 张预览），**云端 CI 待为 0.25.5 登记**（最近一次是 0.25.0 在 `cf3bb4c6` 的运行 `46417383741`）；云端结论不覆盖 pluginval、预览图与声卡测量。**本版未新增声卡采集**，沿用 0.25.0 的 `rack-fx` 记录。
+> 3. 0.25.5 **本地门禁全绿**（278 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、97 张预览），**云端 CI 已在 head `ec12251370d0` 登记**（运行 `46445754396`，278 组 + 20／12／7／27 项自检；上一次是 0.25.0 在 `cf3bb4c6` 的运行 `46417383741`）；云端结论不覆盖 pluginval、预览图与声卡测量。**本版未新增声卡采集**，沿用 0.25.0 的 `rack-fx` 记录。
 
 ## 一、仓库与环境
 
@@ -193,7 +193,7 @@
 | pluginval | strictness 5 `SUCCESS`，seed **`0x1cb5a5`**，日志 [pluginval-0.25.5.txt](pluginval-0.25.5.txt) |
 | 预览图 | **97 张**全量重生成并替换 `docs/images/`（新增 `Arp-Clip.png`）。出图暴露 **四处** 布局缺陷（卡高被压后空白、`summary` 与提示行重叠、音符行只有 4 行、底部说明被截断），已改坐标与文案。 |
 | 文档 | 新建 [CLIP.md](CLIP.md)、[VALIDATION-0.25.5.md](VALIDATION-0.25.5.md)；[ARPEGGIATOR.md](ARPEGGIATOR.md) 销账「宿主小节定位、seek 和循环边界锁相仍未实现」并新增两节；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／DEVELOPMENT_PLAN 全链改口径。 |
-| 云端 CI | 待推送后登记（[GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)）；已登记的历史为 0.25.0 在 `cf3bb4c6` 的运行 [`46417383741`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46417383741) |
+| 云端 CI | head `ec12251370d0` 的 [`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396) 已登记（`success`，278 组 + 20／12／7／27 项自检，见 [GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)）；此前为 0.25.0 在 `cf3bb4c6` 的运行 [`46417383741`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46417383741) |
 
 **与计划完成标准的差距，需如实保留：**
 

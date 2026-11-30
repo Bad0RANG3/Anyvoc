@@ -1,6 +1,6 @@
 # Anyvoc 当前状态
 
-核对日期：2026-11-30。**当前版本为 0.25.5（Stage 4B 宿主锁相琶音器与内置 Clip；自动化门禁全部通过、原生实机手工验收待补）：琶音器改为按宿主 PPQ 网格判置位（Swing、暂停、Seek、Loop 折返全部先收再排），补齐 Up／Down／Up-Down／Random／Order 五种取音模式，新增内置 Clip 音序器（按拍计时、512 音符上限、随 `.anyvoc` 保存、进撤销历史），并让 ARP 与 Clip 共用一张音符所有权引用计数表。参数从 1,371 扩到 1,375、schema 从 19 升到 20，而前 1,371 个宿主参数、默认槽位顺序、28 个工厂音色和四份核心演示的逐字节浮点音频全部零漂移。正式 Release、277 组 CTest、pluginval strictness 5（seed `0x1cb5a5`）、四份核心演示逐字节回归、27 份缓存回归逐字节对比、97 张界面预览与发行包校验均已通过。** 详见 [0.25.5 验证报告](VALIDATION-0.25.5.md)、[Clip 与所有权合同](CLIP.md) 与 [琶音器约定](ARPEGGIATOR.md)。
+核对日期：2026-11-30。**当前版本为 0.25.5（Stage 4B 宿主锁相琶音器与内置 Clip；自动化门禁全部通过、原生实机手工验收待补）：琶音器改为按宿主 PPQ 网格判置位（Swing、暂停、Seek、Loop 折返全部先收再排），补齐 Up／Down／Up-Down／Random／Order 五种取音模式，新增内置 Clip 音序器（按拍计时、512 音符上限、随 `.anyvoc` 保存、进撤销历史），并让 ARP 与 Clip 共用一张音符所有权引用计数表。参数从 1,371 扩到 1,375、schema 从 19 升到 20，而前 1,371 个宿主参数、默认槽位顺序、28 个工厂音色和四份核心演示的逐字节浮点音频全部零漂移。正式 Release、278 组 CTest、pluginval strictness 5（seed `0x1cb5a5`）、四份核心演示逐字节回归、27 份缓存回归逐字节对比、97 张界面预览与发行包校验均已通过。** 详见 [0.25.5 验证报告](VALIDATION-0.25.5.md)、[Clip 与所有权合同](CLIP.md) 与 [琶音器约定](ARPEGGIATOR.md)。
 
 本机当前发行版入口为 **`dist/Anyvoc-0.25.5-Windows/Anyvoc.exe`**，最终包校验以包外 `dist/Anyvoc-0.25.5-PackageVerification.json` 为准。此前交付的 `0.25.0`（含 [0.25.0 验证](VALIDATION-0.25.0.md)、[效果机架合同](FX_RACK.md) 与 [声卡回调](REALTIME-0.25.0.md)）、`0.24.0`（含 [0.24.0 验证](VALIDATION-0.24.0.md) 与 [频谱声源](SPECTRAL.md)）、`0.23.5`（含 [0.23.5 验证](VALIDATION-0.23.5.md) 与 [SFZ 子集](SFZ_SUBSET.md)）、`0.23.0`（含 [0.23.0 验证](VALIDATION-0.23.0.md) 与 [混叠量化报告](aliasing-report-0.23.0.json)）、`0.22.0`（含 [0.22.0 验证](VALIDATION-0.22.0.md) 与 [8 场景实机回调](REALTIME-0.22.0.md)）、`0.21.0`、冻结的 `0.20.4`（含 [云端 CI 归档](GITHUB-CI-0.20.4.md) 与 [实机基线](REALTIME-0.20.4.md)）、`0.20.3` 与 `0.20.2` 发行包及档案保持只读。
 
@@ -27,7 +27,7 @@ Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独�
 | 时间线与所有权证明 | 新增 `Arp follows the host grid, tempo changes, seeks and stops`（120 BPM 网格逐样本、120→180 BPM 变速、反向 Seek 后同时发声 ≤ 1、停播后 4096 样本静音、切回 Free 仍发声）、`Clip scheduler fires on the grid and releases what it started`（4 个 gate 落在 `startPpq × 6000` 样本 ±1、窗口边界 `soundingCount()` 精确）、`Clip ownership keeps externally held keys alive`（claim／release 计数与 `releaseOwner()` 的 note-off 数）、`Clip plays, survives undo, redo and save`（跨 4 PPQ 循环、编辑→Undo/Redo、保存重开、`<CLIP>` 子节点 4 个）。 |
 | 总线与延迟上报 | `Rack order, slot bypass, signal buses and declared latency` 断言：五个声源分别路由到 Bus 1 后该总线独有内容、静音总线不串音、Bus 1 与 Bus 2 互相独立、`getLatencySamples() == 0`、状态往返后槽位与总线映射不变。 |
 | 实时性能 | **沿用 0.25.0 的采集，本版未新增**：八槽满载 + 三总线，48 kHz／256 样本 60 秒，`process` 均值 **0.5574 ms**、p99 **0.9077 ms**、超预算 **0** 次（[REALTIME-0.25.0.md](REALTIME-0.25.0.md)）。**Clip／ARP 调度尚无实机采集**：每窗口只做位图比较与 `MidiBuffer` 追加，理论上远轻于满载机架，但没有数据就不写「通过」。 |
-| 正式构建与测试 | 无插桩 Release 成功；**277／277（82／157／12／8／6／13）**，总 236.68 秒。九个 PE 版本均为 0.25.5，`ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`。 |
+| 正式构建与测试 | 无插桩 Release 成功；**278／278（82／157／12／8／6／13）**，总 236.68 秒。九个 PE 版本均为 0.25.5，`ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`。 |
 | 插件与界面 | pluginval strictness 5 PASS，seed `0x1cb5a5`；**97 张**预览全量重生成并替换 `docs/images/`（新增 `Arp-Clip.png`），覆盖层里 MODE／HOST SYNC 下拉、三旋钮、CLIP／CLEAR 按钮与八行逐音符预览均无裁切重叠。 |
 | 机架界面 | FX 页新增 `EFFECT RACK` 卡（8 个槽位下拉 + 每张 legacy 卡的 `SLOT n` 摘要）与 `STAGES & BUSES` 覆盖层（EQ／压缩器／Phaser／总线四分区，空槽旋钮灰化）。列出的操作是下拉框而非拖拽手柄，这一点写在合同里。 |
 | 出图暴露的缺陷 | **四处**：卡高被压到 341 后下半页空白、`summary` 与「Host sync is off」两行重叠、音符行只有 4 行不够放一条 Clip、底部说明被截断——全部是预览图才看见的，已改坐标与文案。 |
@@ -72,7 +72,7 @@ Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独�
 2. 外接 MIDI／MPE 控制器、真人听音、ASIO 独占与 FL Studio 等 DAW 工程验收仍未有结论；用户需要 DAW 时先验证 FL Studio。
 3. 原生实机手工验收（独立版里走导入音频与 `.sfz`／拖动效果槽位／弹奏 ARP 与 Clip／拖放／Undo-Redo／SAVE→退出→重启→LOAD）是 0.22.0 以来各版共同的缺口，0.25.5 也不例外。
 4. 多采样规模实测只覆盖一条路径：`--multisample-scale` 给出 64 键区／58.6 MB 源库的离线数据（见验证表），但**没有** ≥50 MB 存储后音频或 64 个力度层同时覆盖的极端组合；0.25.0 的声卡采集覆盖的是**八槽满载机架**负载，不是多采样负载，也不是两者叠加。
-5. 0.25.5 的门禁全部通过，**云端 CI 待推送后登记**；已登记的历史是 0.25.0 的 [`46417383741`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46417383741)（274 组 = 82／153／12／8／6／13 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）。云端只证明该 head 能构建并跑通测试，不替代 pluginval、预览图、字节回归与声卡测量。
+5. 0.25.5 的门禁全部通过，**云端 CI 已在 head `ec12251370d0` 登记**（[`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396)，278 组 = 82／157／12／8／6／13 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)）；此前是 0.25.0 的 [`46417383741`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46417383741)（274 组 = 82／153／12／8／6／13 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）。云端只证明该 head 能构建并跑通测试，不替代 pluginval、预览图、字节回归与声卡测量。
 
 目前没有外接 MIDI、真人听音或跨 DAW 的验收结论。逐字节回归只覆盖固定的四份演示与 27 份缓存 fixture，不代表任意音色或任意素材；离线平均性能与静音探针不保证实时无掉音。
 

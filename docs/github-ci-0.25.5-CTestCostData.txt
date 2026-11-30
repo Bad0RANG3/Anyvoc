@@ -1,0 +1,7 @@
+EngineTests 1 7.95389
+ProcessorTests 1 176.234
+WavetableTests 1 0.0553881
+SfzTests 1 0.40198
+PresetLibraryTests 1 0.600126
+SpectralTests 1 0.19508
+---

@@ -18,7 +18,7 @@
 | **DSP 引擎** | 16 复音；3 振荡器（Wavetable / Sample / Granular / Multisample / Spectral，1–7 Unison，双层 Warp 与 FM/PM/AM/RM；频谱用相位声码器重合成，零额外块延迟）；Sub + Noise；双滤波（12/24 dB、串并联、分源路由）；4 包络；10 LFO（含 33 点 Custom、Lorenz/Rössler Chaos、Swing、20–1000 Hz Audio Rate）；32 行矩阵（25 源 / **68 目标**）；8 宏（含单采样反馈与 EV 快照）；两层精确曲率缓存（+12 KiB）；八槽可重排效果机架（Drive / Chorus / Delay / Reverb / 三段参数 EQ / Compressor / Phaser，5 ms 交叉淡化重排）与 Main / Bus 1 / Bus 2 三条效果总线 | [SynthEngine.h](../Source/SynthEngine.h)、[SynthEngine.cpp](../Source/SynthEngine.cpp)、[ModulationRoute.h](../Source/ModulationRoute.h)、[ChaosLfoModel.h](../Source/ChaosLfoModel.h) |
 | **处理器与状态** | **1,375 个宿主参数**、**状态 schema 20**、**28 个工厂音色**；SoundHistory 撤销/重做（含 Clip 编辑）；**672** 字段无锁原子路由镜像（`RoutePublicationScope`）；16 通道 × 128 音高计数式 ARP（宿主 PPQ 网格锁相、五种取音模式、Swing）与内置 Clip（512 音符上限、`<CLIP>` 持久化）、ARP／Clip 音符所有权引用计数表 | [PluginProcessor.h](../Source/PluginProcessor.h)、[PluginProcessor.cpp](../Source/PluginProcessor.cpp)、[ClipTimeline.h](../Source/ClipTimeline.h) |
 | **界面与离线模型** | PLAY 入门页 + SYNTH / FILTER / MOD / FX 深度页、Wavetable Lab、LFO Lab（曲线工具 + Chaos 轨迹）、Preset Browser；默认 `1120×760`、最小 `1008×684` | [PluginEditor.cpp](../Source/PluginEditor.cpp)、[WavetableDocument.cpp](../Source/WavetableDocument.cpp)、[LfoCurveDocument.cpp](../Source/LfoCurveDocument.cpp)、[PresetLibrary.cpp](../Source/PresetLibrary.cpp) |
-| **自动化验证** | 6 套 CTest 共 **277 组**（Engine 82 / Processor 157 / Wavetable 12 / SFZ 8 / PresetLibrary 6 / Spectral 13）；97 张 UI 静态预览；4 份核心 WAV 演示回归 + 27 份 raw float32 缓存回归；`--aliasing-report`（14 个 case）与 `--benchmark-interpolation` 两个离线报告入口；`pluginval` strictness 5 | [docs/TESTING.md](TESTING.md)、[scripts](../scripts) |
+| **自动化验证** | 6 套 CTest 共 **278 组**（Engine 82 / Processor 157 / Wavetable 12 / SFZ 8 / PresetLibrary 6 / Spectral 13）；97 张 UI 静态预览；4 份核心 WAV 演示回归 + 27 份 raw float32 缓存回归；`--aliasing-report`（14 个 case）与 `--benchmark-interpolation` 两个离线报告入口；`pluginval` strictness 5 | [docs/TESTING.md](TESTING.md)、[scripts](../scripts) |
 
 ### 1.2 不可突破的工程红线（全局约束）
 
@@ -277,7 +277,7 @@ flowchart TD
   - **实时切换与高负载测试**：在持续发声中高频重排/开关旁通，检查无爆音尖峰（突变幅度阈值检查）、无 NaN/Inf、无锁卡顿，并记录满载 FX 实时回调耗时。
 - **到什么程度算完成**：
   - [x] G1–G7 通过；脉冲与顺序测试 100% 证明真实路由生效；旧 4 份演示与 28 工厂音色向后兼容；热切换无爆音/崩溃；多实例隔离与延迟上报验证通过。
-  - [x] 2026-11-30 完成：**277 组**（82/157/12/8/6/13，236.68 秒）、pluginval seed `0x1cb5a5`、四份演示与 27 份缓存回归逐字节一致、97 张预览、包校验通过，见 [0.25.5 验证报告](VALIDATION-0.25.5.md)。
+  - [x] 2026-11-30 完成：**278 组**（82/157/12/8/6/13，236.68 秒）、pluginval seed `0x1cb5a5`、四份演示与 27 份缓存回归逐字节一致、97 张预览、包校验通过，见 [0.25.5 验证报告](VALIDATION-0.25.5.md)。
     - **顺序证明**：`FX rack order, empty-slot bypass, EQ/compressor/phaser stages and live reorder` 断言空槽真旁通（`drive` 0.9 与 0.0 渲染完全相同）、`{Drive,Delay}` 与 `{Delay,Drive}` 音频差 > 1e-3、`Drive→EQ` 与 `EQ→Drive` 可区分、三段 EQ 0 dB 直通且 ±12 dB 时 RMS 比 1.35/0.75 通过、压缩器 10:1 时 RMS 比 1.4 通过、Phaser 非直通、5 ms 重排后最大相邻样本跳变 < 0.35。
     - **总线与延迟**：八个声源/噪声路由到 Bus 1/Bus 2 与 Main 的响度差精确可复现，静音总线不泄漏，满电平三总线等价于未分组，`setLatencySamples(0)` 与合同双向吻合（机架无引入延迟效果）。
     - **状态与隔离**：`Rack order, new stages and bus map roundtrip with instance isolation` 覆盖拖序→Undo/Redo→`.anyvoc` 往返与双实例互不串扰；`Reported tail describes the rack that is actually built` 证明尾巴按槽位里真正存在的 Delay/Reverb 计算。
@@ -293,7 +293,7 @@ flowchart TD
   - **固定事件参考表（Oracle）测试**：手写覆盖“变速（60→180 BPM）、宿主 Loop 折返、Playhead Seek 跳转、中途 Stop、踏板踩放、ARP↔Clip 切换”的 MIDI 与 PPQ 时间轴序列，与独立参考逐样本比对，验证 **0 丢 note-off、0 错拍、0 残留卡音**。
   - **片段持久化测试**：Clip 编辑 → Undo/Redo → 保存重开 → 多分块（64/127/256/511）一致性测试。
 - **到什么程度算完成**：
-  - [x] 2026-11-30 完成：**277 组**（82/157/12/8/6/13，236.68 秒）、pluginval seed `0x1cb5a5`、四份演示与 27 份缓存回归逐字节一致、97 张预览、包校验通过，见 [0.25.5 验证报告](VALIDATION-0.25.5.md)。
+  - [x] 2026-11-30 完成：**278 组**（82/157/12/8/6/13，236.68 秒）、pluginval seed `0x1cb5a5`、四份演示与 27 份缓存回归逐字节一致、97 张预览、包校验通过，见 [0.25.5 验证报告](VALIDATION-0.25.5.md)。
     - **宿主锁相**：`Arp follows the host grid, tempo changes, seeks and stops` 断言 120 BPM 下每个 gate 落在网格样本 ±1、120→180 BPM 变速后门继续且单调、反向 Seek 后同时发声 ≤ 1、停播后 4096 样本静音、切回 Free 仍发声。
     - **Clip 与所有权**：`Clip scheduler fires on the grid and releases what it started`（4 个 gate 落在 `startPpq × 6000` 样本 ±1、窗口边界 `soundingCount()` 精确）、`Clip ownership keeps externally held keys alive`（`claim()`／`release()` 计数与 `releaseOwner()` 的 note-off 数）、`Clip plays, survives undo, redo and save`（跨 4 PPQ 循环、编辑→Undo/Redo、保存重开、`<CLIP>` 子节点 4 个）。
     - **未完全达成（须保留）**：计划要求「ARP、Clip、外部 MIDI、屏幕键盘共享引用计数」，本版只完成 ARP 与 Clip；外部输入靠「先转发再生成」保证不被静音，但未记账。图形化 Clip 编辑（钢琴卷帘）未实现，写入走 `setClip()` API。

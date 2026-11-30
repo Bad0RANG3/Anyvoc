@@ -65,7 +65,7 @@ PLAY 集中常用控制，深入时再进入 **SYNTH / FILTER / MOD / FX**。所
 | :--- | :--- |
 | 逐字节音频回归 | 4 份核心 24-bit 演示 WAV 与 27 份同时长 raw float32 缓存回归音频和冻结 `0.20.4` **100% 逐字节相同**（`3,250,368` 字节，`audio_bytes_exact: true`）。多采样走独立路径，默认工程不含 `.sfz`。 |
 | 参数与状态兼容 | **1,375 个宿主参数 · schema 20 · 28 个工厂音色**；前 1,371 个参数下标、36 个历史目标、68 个调制目标与 25 个调制源零重排，`oscNMode` 仍为三项；schema 17／18／19 旧预设按默认值补齐新增参数，旧工程自动映射到固定串联 Drive→Chorus→Delay→Reverb 与自由琶音时钟；新增的 4 个时间线参数（`arpMode`／`arpSync`／`arpSwing`／`clipEnabled`）只在尾部。 |
-| 正式构建与测试 | 无插桩 Release、**277 组（82／157／12／8／6／13）全部通过**（236.68 秒）；pluginval strictness 5（seed `0x1cb5a5`）及 **97 张**界面预览图通过；四份核心演示与 27 份缓存 fixture 对冻结 0.20.4 逐字节一致。 |
+| 正式构建与测试 | 无插桩 Release、**278 组（82／157／12／8／6／13）全部通过**（236.68 秒）；pluginval strictness 5（seed `0x1cb5a5`）及 **97 张**界面预览图通过；四份核心演示与 27 份缓存 fixture 对冻结 0.20.4 逐字节一致。 |
 | 多采样与 SFZ | 22 个 opcode、4 个 header 与 30 个显式忽略项冻结在 [SFZ 子集](docs/SFZ_SUBSET.md)；17 条拒绝路径（含 `../`、盘符、600 region、16 MB 单乐器与 32 MB 整工程预算）全部安全拒绝且不污染音色；删掉采样目录后工程仍能还原并发声；64 键区／58.6 MB 源库的离线规模测试为导入 1.20 秒、16 复音 `wall/audio = 0.0718`。 |
 | 发行包 | 包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.25.5-PackageVerification.json` 为准。 |
 | 人工与硬件边界 | **仍未验收**：独立版里手工走导入 `.sfz`／拖放／Undo-Redo／SAVE→退出→重启→LOAD，以及真人听音、外接 MIDI／MPE 硬件、FL Studio 工程操作与 ASIO 独占，均未由自动化、离屏快照或静音探针冒充。 |
