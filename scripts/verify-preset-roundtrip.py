@@ -1,9 +1,10 @@
-"""Compare two saved Anyvoc schema-14, schema-15 or schema-16 presets without loading plugin code.
+"""Compare two saved Anyvoc schema-14, schema-15, schema-16 or schema-17 presets without loading plugin code.
 
 Checks every parameter the schema declares (1,256 for schema 14, 1,320 for
-schema 15, 1,323 for schema 16), other saved state, and embedded WAV bytes.
-Optionally checks an original 48-kHz PCM16 mono sample against the embedded
-PCM24 sample. This verifies stored data, not audio playback or native actions.
+schema 15, 1,323 for schema 16, 1,326 for schema 17), other saved state, and
+embedded WAV bytes. Optionally checks an original 48-kHz PCM16 mono sample
+against the embedded PCM24 sample. This verifies stored data, not audio
+playback or native actions.
 """
 
 import argparse
@@ -17,7 +18,7 @@ import xml.etree.ElementTree as ET
 
 
 MAX_PRESET_BYTES = 40 * 1024 * 1024
-SCHEMA_PARAMETER_COUNTS = {14: 1256, 15: 1320, 16: 1323}
+SCHEMA_PARAMETER_COUNTS = {14: 1256, 15: 1320, 16: 1323, 17: 1326}
 JUCE_ALPHABET = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
 IDENTITY_ATTRIBUTES = {"presetName", "presetId"}
 
@@ -133,8 +134,8 @@ def parse_preset(path):
             "Preset DTD/entity declarations are not supported")
     root = ET.fromstring(text)
     schema_text = root.get("schemaVersion", "")
-    require(root.tag == "ANYVOC" and schema_text in ("14", "15"),
-            "Expected ANYVOC XML with schemaVersion=14 or 15")
+    require(root.tag == "ANYVOC" and schema_text in ("14", "15", "16", "17"),
+            "Expected ANYVOC XML with schemaVersion=14, 15, 16 or 17")
     schema_version = int(schema_text)
     expected_param_count = SCHEMA_PARAMETER_COUNTS[schema_version]
     require(not (root.text or "").strip(), "Unexpected root text in preset")
@@ -170,6 +171,44 @@ def parse_preset(path):
                 require(child.get("normalise") in ("0", "1"), "Invalid WAVETABLE normalise flag")
             assets[key] = {"attributes": {k: v for k, v in child.attrib.items() if k != "wav"},
                            "wav": wav, "pcm": pcm, "info": info}
+        elif child.tag == "SAMPLEMAP":
+            # Schema 17: a multisample instrument. Its SOURCE children embed the
+            # same PCM24 audio as SAMPLE; its ZONE children carry the key map.
+            oscillator = child.get("osc")
+            require(oscillator in ("0", "1", "2"), "Invalid multisample oscillator index")
+            key = ("SAMPLEMAP", int(oscillator))
+            require(key not in assets and child.get("name") is not None,
+                    "Duplicate or incomplete multisample instrument")
+            sources, zones, wav_bytes = [], [], 0
+            for node in child:
+                if node.tag == "SOURCE":
+                    require(len(node) == 0, "Unexpected nested content in SAMPLEMAP SOURCE")
+                    wav = decode_juce_block(node.get("wav"), 6 * 1024 * 1024)
+                    info, _ = parse_wav(wav)
+                    require(info["sample_rate_hz"] == 48000 and info["encoding"] == "integer PCM"
+                            and info["bits_per_sample"] == 24 and 2 <= info["frames"] <= 960000,
+                            "Expected multisample SOURCE as 48-kHz PCM24, 2..960000 frames")
+                    sources.append({"path": node.get("path"), "name": node.get("name"), "wav": info})
+                    wav_bytes += len(wav)
+                elif node.tag == "ZONE":
+                    require(len(node) == 0, "Unexpected nested content in SAMPLEMAP ZONE")
+                    zone = {k: v for k, v in node.attrib.items()}
+                    require(zone.get("source", "").isdigit(), "Multisample ZONE needs a source index")
+                    require(int(zone["source"]) < len(sources), "Multisample ZONE source index is out of range")
+                    for field, low, high in (("lowKey", 0, 127), ("highKey", 0, 127),
+                                             ("lowVelocity", 0, 127), ("highVelocity", 0, 127),
+                                             ("keyCenter", 0, 127)):
+                        require(zone.get(field, "").lstrip("-").isdigit() and low <= int(zone[field]) <= high,
+                                f"Multisample ZONE {field} is out of range")
+                    require(int(zone["lowKey"]) <= int(zone["highKey"])
+                            and int(zone["lowVelocity"]) <= int(zone["highVelocity"]),
+                            "Multisample ZONE key or velocity range is inverted")
+                    zones.append(zone)
+                else:
+                    raise VerificationError(f"Unsupported multisample child: {node.tag}")
+            require(sources and zones, "A multisample instrument needs sources and zones")
+            assets[key] = {"attributes": {k: v for k, v in child.attrib.items()},
+                           "sources": sources, "zones": zones, "wav_bytes": wav_bytes}
         else:
             raise VerificationError(f"Unsupported preset child: {child.tag}")
     require(len(params) == expected_param_count,
@@ -178,7 +217,10 @@ def parse_preset(path):
                "schema_version": schema_version, "parameter_count": len(params),
                "root_attributes": dict(root.attrib), "assets": [
                    {"type": kind, "osc": oscillator, "attributes": asset["attributes"],
-                    "wav": asset["info"]} for (kind, oscillator), asset in sorted(assets.items())]}
+                    "wav": asset.get("info"),
+                    **({"sources": asset["sources"], "zones": asset["zones"],
+                        "wav_bytes": asset["wav_bytes"]} if kind == "SAMPLEMAP" else {})}
+                   for (kind, oscillator), asset in sorted(assets.items())]}
     return {"root": dict(root.attrib), "params": params, "assets": assets, "summary": summary}
 
 
@@ -206,6 +248,16 @@ def compare_presets(before, after, failures):
     comparisons = []
     for key in sorted(left_assets.keys() & right_assets.keys()):
         a, b = left_assets[key], right_assets[key]
+        if key[0] == "SAMPLEMAP":
+            merged_equal = (a["attributes"] == b["attributes"] and a["zones"] == b["zones"]
+                            and a["sources"] == b["sources"])
+            comparisons.append({"type": key[0], "osc": key[1], "attributes_equal": merged_equal,
+                                "wav_byte_identical": merged_equal,
+                                "before_sha256": digest(json.dumps(a, sort_keys=True)),
+                                "after_sha256": digest(json.dumps(b, sort_keys=True))})
+            if not merged_equal:
+                failures.append(f"Embedded {key[0]} oscillator {key[1]} metadata or WAV bytes differ")
+            continue
         identity_equal, wav_equal = a["attributes"] == b["attributes"], a["wav"] == b["wav"]
         comparisons.append({"type": key[0], "osc": key[1], "attributes_equal": identity_equal,
                             "wav_byte_identical": wav_equal,
@@ -286,14 +338,14 @@ def main():
     failures = []
     report = {
         "generated_utc": datetime.now(timezone.utc).isoformat(), "status": "FAIL", "failures": failures,
-        "scope": ("Independent schema-14/schema-15/schema-16 stored-state and embedded-WAV comparison; "
+        "scope": ("Independent schema-14/schema-15/schema-16/schema-17 stored-state and embedded-WAV comparison; "
                   "Python standard library only"),
         "limitations": [
             "Does not execute Anyvoc, prove native exit/restart, or prove the original path was unavailable.",
             "Does not measure rendered audio, listening quality, real-time performance, or DAW compatibility.",
             "Checks every parameter ID the stored schema declares (1256 for schema 14, 1320 for"
-            " schema 15, 1323 for schema 16) and exact saved values against each other, not a"
-            " production parameter registry or ranges.",
+            " schema 15, 1323 for schema 16, 1326 for schema 17) and exact saved values against"
+            " each other, not a production parameter registry or ranges.",
             "Optional source comparison covers only 48-kHz PCM16 mono to embedded PCM24 mono; resampling is outside scope.",
             "Runtime voices, modulation history, GUI navigation, and undo history are not preset assets.",
         ],

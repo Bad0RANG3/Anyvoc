@@ -3,6 +3,7 @@
 #include "PresetLibrary.h"
 #include <cmath>
 #include <cstdlib>
+#include <map>
 #include <set>
 #include <algorithm>
 #include <limits>
@@ -64,6 +65,11 @@ bool isSampleParameter(const juce::String& id)
 bool isHighQualityParameter(const juce::String& id)
 {
     for(int n=1;n<=3;++n)if(id=="osc"+juce::String(n)+"HighQuality")return true;
+    return false;
+}
+bool isMultisampleParameter(const juce::String& id)
+{
+    for(int n=1;n<=3;++n)if(id=="osc"+juce::String(n)+"Multisample")return true;
     return false;
 }
 bool isLfoParameter(const juce::String& id)
@@ -256,9 +262,10 @@ public:
         std::shared_ptr<const WaveAsset> encoded;
         std::shared_ptr<const anyvoc::Wavetable> table;
         std::shared_ptr<const anyvoc::SampleData> sample;
+        std::shared_ptr<const SampleMapAsset> map;
     };
     struct Identity { juce::String name, id; int program = 0; };
-    struct Snapshot { std::array<AssetState, 6> assets; Identity identity; };
+    struct Snapshot { std::array<AssetState, 9> assets; Identity identity; };
     struct ParameterDelta { int index; float before, after; std::uint64_t epoch; };
     struct AssetDelta { size_t index; AssetState before, after; };
     struct Entry
@@ -540,8 +547,9 @@ private:
         Snapshot result;
         for (size_t i = 0; i < 3; ++i)
         {
-            result.assets[i] = { std::atomic_load (&owner.assets[i]), std::atomic_load (&owner.preparedTables[i]), {} };
-            result.assets[i + 3] = { std::atomic_load (&owner.sampleAssets[i]), {}, std::atomic_load (&owner.preparedSamples[i]) };
+            result.assets[i] = { std::atomic_load (&owner.assets[i]), std::atomic_load (&owner.preparedTables[i]), {}, {} };
+            result.assets[i + 3] = { std::atomic_load (&owner.sampleAssets[i]), {}, std::atomic_load (&owner.preparedSamples[i]), {} };
+            result.assets[i + 6] = { {}, {}, {}, std::atomic_load (&owner.sampleMapAssets[i]) };
         }
         result.identity = { owner.getLoadedPresetName(), owner.getLoadedPresetId(), owner.currentProgram.load() };
         return result;
@@ -550,6 +558,10 @@ private:
         { return a.program == b.program && a.name == b.name && a.id == b.id; }
     static bool sameAsset (const AssetState& a, const AssetState& b)
     {
+        // Slots 0..5 keep the original identity rule: the encoded copy decides,
+        // because the prepared table or sample is derived from it. A multisample
+        // slot has no single encoded copy, so its installed asset decides.
+        if (a.map != b.map) return false;
         if (a.encoded == b.encoded) return true;
         return a.encoded && b.encoded && a.encoded->name == b.encoded->name
             && a.encoded->normalise == b.encoded->normalise && a.encoded->data == b.encoded->data;
@@ -563,12 +575,19 @@ private:
             owner.engine.setUserWavetable (static_cast<int> (index), asset.table);
             ++owner.wavetableRevisions[index];
         }
+        else if (index < 6)
+        {
+            const auto slot = index - 3;
+            std::atomic_store (&owner.sampleAssets[slot], asset.encoded);
+            std::atomic_store (&owner.preparedSamples[slot], asset.sample);
+            owner.engine.setUserSample (static_cast<int> (slot), asset.sample);
+        }
         else
         {
-            index -= 3;
-            std::atomic_store (&owner.sampleAssets[index], asset.encoded);
-            std::atomic_store (&owner.preparedSamples[index], asset.sample);
-            owner.engine.setUserSample (static_cast<int> (index), asset.sample);
+            const auto slot = index - 6;
+            std::atomic_store (&owner.sampleMapAssets[slot], asset.map);
+            owner.engine.setUserSampleMap (static_cast<int> (slot), asset.map ? asset.map->map : nullptr);
+            ++owner.sampleMapRevisions[slot];
         }
     }
     void clear()
@@ -589,6 +608,25 @@ private:
             if (asset.sample && counted.insert (asset.sample.get()).second)
                 bytes += sizeof (anyvoc::SampleData) + static_cast<size_t> (asset.sample->audio.getNumChannels())
                     * static_cast<size_t> (asset.sample->audio.getNumSamples()) * sizeof (float);
+            if (asset.map)
+            {
+                if (counted.insert (asset.map.get()).second)
+                {
+                    bytes += sizeof (SampleMapAsset) + asset.map->name.getNumBytesAsUTF8()
+                        + asset.map->warnings.joinIntoString ("\n").getNumBytesAsUTF8()
+                        + asset.map->sources.capacity() * sizeof (SampleMapSource);
+                    if (asset.map->map)
+                        bytes += sizeof (anyvoc::SampleMap) + asset.map->map->zones.capacity() * sizeof (anyvoc::SampleZone);
+                    for (const auto& source : asset.map->sources)
+                    {
+                        if (source.encoded && counted.insert (source.encoded.get()).second)
+                            bytes += sizeof (WaveAsset) + source.encoded->data.getSize() + source.encoded->name.getNumBytesAsUTF8();
+                        if (source.sample && counted.insert (source.sample.get()).second)
+                            bytes += sizeof (anyvoc::SampleData) + static_cast<size_t> (source.sample->audio.getNumChannels())
+                                * static_cast<size_t> (source.sample->audio.getNumSamples()) * sizeof (float);
+                    }
+                }
+            }
         };
         for (const auto* stack : { &undo, &redo }) for (const auto& entry : *stack)
         {
@@ -897,6 +935,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout AnyvocAudioProcessor::makePa
             "Osc "+juce::String::charToString(static_cast<juce::juce_wchar>('A'+n-1))+" Interpolation",
             false,juce::AudioParameterBoolAttributes{}.withLabel("High quality")));
     }
+    // Stage 3B tail: a multisample switch per oscillator. It is a separate
+    // switch, not a fourth Mode choice, because inserting a choice item would
+    // renormalise every saved Mode automation value. Read together, the switch
+    // and Mode select four playback engines without moving an existing index.
+    for(int n=1;n<=3;++n){
+        const auto id="osc"+juce::String(n);
+        layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{id+"Multisample",17},
+            "Osc "+juce::String::charToString(static_cast<juce::juce_wchar>('A'+n-1))+" Multisample",
+            false,juce::AudioParameterBoolAttributes{}.withLabel("SFZ instrument")));
+    }
     return layout;
 }
 
@@ -904,7 +952,7 @@ AnyvocAudioProcessor::AnyvocAudioProcessor()
  : AudioProcessor(BusesProperties().withOutput("Output",juce::AudioChannelSet::stereo(),true)), apvts(*this,nullptr,"ANYVOC",makeParameters())
 {
     auto p=[&](const juce::String& id){return apvts.getRawParameterValue(id);};
-    for(int n=0;n<3;++n) { auto id="osc"+juce::String(n+1); oscParams[static_cast<size_t>(n)]={p(id+"Position"),p(id+"Level"),p(id+"Semi"),p(id+"Fine"),p(id+"Unison"),p(id+"Detune"),p(id+"Pan"),p(id+"Mode"),p(id+"Root"),p(id+"Loop"),p(id+"Reverse"),p(id+"GrainSize"),p(id+"GrainDensity"),p(id+"GrainSpray"),p(id+"HighQuality")}; }
+    for(int n=0;n<3;++n) { auto id="osc"+juce::String(n+1); oscParams[static_cast<size_t>(n)]={p(id+"Position"),p(id+"Level"),p(id+"Semi"),p(id+"Fine"),p(id+"Unison"),p(id+"Detune"),p(id+"Pan"),p(id+"Mode"),p(id+"Root"),p(id+"Loop"),p(id+"Reverse"),p(id+"GrainSize"),p(id+"GrainDensity"),p(id+"GrainSpray"),p(id+"HighQuality"),p(id+"Multisample")}; }
     for(size_t n=0;n<envParams.size();++n){
         const auto id=n==0?juce::String("amp"):(n==1?juce::String("env"):"env"+juce::String(static_cast<int>(n)+1));
         envParams[n]={p(id+"Attack"),p(id+"Decay"),p(id+"Sustain"),p(id+"Release"),p(id+"Delay"),p(id+"Hold"),
@@ -1035,7 +1083,7 @@ anyvoc::SynthSettings AnyvocAudioProcessor::readSettings()
     anyvoc::SynthSettings s;
     s.voiceMode=static_cast<int>(v(voiceMode));s.glideTime=v(glideTime);s.glideAlways=v(glideAlways)>.5f;
     for(size_t osc=0;osc<3;++osc){s.osc[osc].phase=v(oscPhases[osc]);s.osc[osc].phaseRandom=v(oscPhaseRandom[osc]);s.osc[osc].randomUnison=v(oscRandomUnison[osc])>.5f;}
-    for(size_t n=0;n<3;++n) { const auto& p=oscParams[n];auto& o=s.osc[n];o.position=v(p.position);o.level=v(p.level);o.semitone=v(p.semi);o.fine=v(p.fine);o.unison=static_cast<int>(v(p.unison));o.detune=v(p.detune);o.pan=v(p.pan);o.mode=static_cast<int>(v(p.mode));o.rootNote=static_cast<int>(v(p.root));o.sampleLoop=v(p.loop)>.5f;o.sampleReverse=v(p.reverse)>.5f;o.grainSize=v(p.grainSize);o.grainDensity=v(p.grainDensity);o.grainSpray=v(p.grainSpray);o.highQuality=v(p.highQuality)>.5f; }
+    for(size_t n=0;n<3;++n) { const auto& p=oscParams[n];auto& o=s.osc[n];o.position=v(p.position);o.level=v(p.level);o.semitone=v(p.semi);o.fine=v(p.fine);o.unison=static_cast<int>(v(p.unison));o.detune=v(p.detune);o.pan=v(p.pan);o.mode=static_cast<int>(v(p.mode));o.rootNote=static_cast<int>(v(p.root));o.sampleLoop=v(p.loop)>.5f;o.sampleReverse=v(p.reverse)>.5f;o.grainSize=v(p.grainSize);o.grainDensity=v(p.grainDensity);o.grainSpray=v(p.grainSpray);o.highQuality=v(p.highQuality)>.5f;if(v(p.multisample)>.5f)o.mode=3; }
     for(size_t osc=0;osc<3;++osc)for(size_t slot=0;slot<2;++slot){
         s.osc[osc].warpMode[slot]=static_cast<int>(v(warpModes[osc][slot]));s.osc[osc].warpAmount[slot]=v(warpAmounts[osc][slot]);
         s.osc[osc].crossMode[slot]=static_cast<int>(v(crossModes[osc][slot]));s.osc[osc].crossSource[slot]=static_cast<int>(v(crossSources[osc][slot]));
@@ -1260,6 +1308,8 @@ void AnyvocAudioProcessor::applyProgram(int index,bool userEdit)
         std::atomic_store(&sampleAssets[osc],bell?factorySampleAsset:std::shared_ptr<const WaveAsset>{});
         std::atomic_store(&preparedSamples[osc],bell?factorySample:std::shared_ptr<const anyvoc::SampleData>{});
         engine.setUserSample(n,bell?factorySample:nullptr);++sampleRevisions[osc];
+        std::atomic_store(&sampleMapAssets[osc],std::shared_ptr<const SampleMapAsset>{});
+        engine.setUserSampleMap(n,nullptr);++sampleMapRevisions[osc];
     }
     currentProgram.store(index);
     const juce::String name = presets[static_cast<size_t> (index)].name;
@@ -1270,7 +1320,7 @@ void AnyvocAudioProcessor::applyProgram(int index,bool userEdit)
 juce::ValueTree AnyvocAudioProcessor::createState() const
 {
     auto state=const_cast<juce::AudioProcessorValueTreeState&>(apvts).copyState();
-    state.setProperty("schemaVersion",16,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
+    state.setProperty("schemaVersion",17,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
     const auto identity = std::atomic_load (&presetIdentity);
     const auto name = identity ? identity->name : juce::String (presets[static_cast<size_t> (juce::jlimit (0, static_cast<int> (presets.size()) - 1, currentProgram.load()))].name);
     state.setProperty ("presetName", name, nullptr);
@@ -1281,6 +1331,40 @@ juce::ValueTree AnyvocAudioProcessor::createState() const
     for(int n=0;n<3;++n)if(auto asset=std::atomic_load(&sampleAssets[static_cast<size_t>(n)])){
         juce::ValueTree child("SAMPLE");child.setProperty("osc",n,nullptr);child.setProperty("name",asset->name,nullptr);child.setProperty("wav",asset->data.toBase64Encoding(),nullptr);state.addChild(child,-1,nullptr);
     }
+    // A multisample instrument is stored as one <SAMPLEMAP> holding one <SOURCE>
+    // per distinct sample, then one <ZONE> per region that names a source by
+    // index. Sharing the audio once keeps a 64-region instrument from repeating
+    // the same WAV for every region that plays it.
+    for(int n=0;n<3;++n)if(auto asset=std::atomic_load(&sampleMapAssets[static_cast<size_t>(n)])){
+        juce::ValueTree child("SAMPLEMAP");
+        child.setProperty("osc",n,nullptr);child.setProperty("name",asset->name,nullptr);
+        child.setProperty("root",asset->sourceRoot.getFullPathName(),nullptr);
+        child.setProperty("embedded",asset->embedded?1:0,nullptr);
+        if(!asset->warnings.isEmpty())child.setProperty("warnings",asset->warnings.joinIntoString("\n"),nullptr);
+        for(const auto& source:asset->sources){
+            juce::ValueTree node("SOURCE");
+            node.setProperty("path",source.relativePath,nullptr);node.setProperty("name",source.name,nullptr);
+            if(asset->embedded && source.encoded)node.setProperty("wav",source.encoded->data.toBase64Encoding(),nullptr);
+            child.addChild(node,-1,nullptr);
+        }
+        if(asset->map)for(const auto& zone:asset->map->zones){
+            int sourceIndex=-1;
+            for(size_t s=0;s<asset->sources.size();++s)
+                if(asset->sources[s].sample==zone.sample){sourceIndex=static_cast<int>(s);break;}
+            if(sourceIndex<0)continue;
+            juce::ValueTree node("ZONE");
+            node.setProperty("source",sourceIndex,nullptr);
+            node.setProperty("lowKey",zone.lowKey,nullptr);node.setProperty("highKey",zone.highKey,nullptr);
+            node.setProperty("lowVelocity",zone.lowVelocity,nullptr);node.setProperty("highVelocity",zone.highVelocity,nullptr);
+            node.setProperty("keyCenter",zone.keyCenter,nullptr);
+            node.setProperty("tune",zone.tuneSemitones,nullptr);node.setProperty("gain",zone.gain,nullptr);node.setProperty("pan",zone.pan,nullptr);
+            node.setProperty("loop",zone.loop?1:0,nullptr);
+            node.setProperty("loopStart",juce::String(zone.loopStart),nullptr);
+            node.setProperty("loopEnd",juce::String(zone.loopEnd),nullptr);
+            child.addChild(node,-1,nullptr);
+        }
+        state.addChild(child,-1,nullptr);
+    }
     return state;
 }
 
@@ -1290,7 +1374,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     if(recordUserEdit && history->isPublishing())return false;
     const auto initialGeneration=history->generation();
     const int version=static_cast<int>(incoming.getProperty("schemaVersion",0));
-    if(!incoming.hasType("ANYVOC") || version<1 || version>16)return false;
+    if(!incoming.hasType("ANYVOC") || version<1 || version>17)return false;
     const int incomingProgram = juce::jlimit (0, getNumPrograms() - 1, static_cast<int> (incoming.getProperty ("program", 0)));
     const bool hasName = incoming.hasProperty ("presetName"), hasId = incoming.hasProperty ("presetId");
     if (hasName != hasId) return false;
@@ -1309,9 +1393,11 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     std::array<std::shared_ptr<const anyvoc::Wavetable>,3> newTables;
     std::array<std::shared_ptr<const WaveAsset>,3> newSampleAssets;
     std::array<std::shared_ptr<const anyvoc::SampleData>,3> newSamples;
+    std::array<std::shared_ptr<const SampleMapAsset>,3> newMapAssets;
     juce::StringArray seenParameters;
     std::array<bool,3> seenTables{};
     std::array<bool,3> seenSamples{};
+    std::array<bool,3> seenMaps{};
     for(int n=0;n<incoming.getNumChildren();++n){auto child=incoming.getChild(n);
         if(child.hasType("PARAM")){
             if(!child.hasProperty("id") || !child.hasProperty("value"))return false;
@@ -1349,11 +1435,97 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
             newSamples[static_cast<size_t>(osc)]=anyvoc::SynthEngine::makeSample(audio,48000);
             if(!newSamples[static_cast<size_t>(osc)])return false;
             newSampleAssets[static_cast<size_t>(osc)]=asset;
+        } else if(child.hasType("SAMPLEMAP") && version>=17){
+            const int osc=static_cast<int>(child.getProperty("osc",-1));if(osc<0 || osc>2 || seenMaps[static_cast<size_t>(osc)])return false;
+            seenMaps[static_cast<size_t>(osc)]=true;
+            auto asset=std::make_shared<SampleMapAsset>();
+            asset->name=child.getProperty("name").toString().substring(0,120);
+            asset->sourceRoot=juce::File(child.getProperty("root").toString());
+            asset->embedded=static_cast<int>(child.getProperty("embedded",1))!=0;
+            const auto warnings=child.getProperty("warnings").toString();
+            if(warnings.isNotEmpty())asset->warnings.addLines(warnings);
+            juce::int64 encodedBytes=0;
+            for(int s=0;s<child.getNumChildren();++s){const auto node=child.getChild(s);
+                if(!node.hasType("SOURCE"))continue;
+                if(asset->sources.size()>=static_cast<size_t>(maximumSampleMapRegions))return false;
+                SampleMapSource source;
+                source.relativePath=node.getProperty("path").toString().substring(0,512);
+                source.name=node.getProperty("name").toString().substring(0,120);
+                if(asset->embedded){
+                    const auto encoded=node.getProperty("wav").toString();
+                    if(encoded.isEmpty())return false;
+                    encodedBytes+=encoded.length();
+                    if(encodedBytes>maximumSampleMapEncodedBytes)return false;
+                    auto wavAsset=std::make_shared<WaveAsset>();wavAsset->name=source.name;
+                    if(!wavAsset->data.fromBase64Encoding(encoded) || wavAsset->data.getSize()>6*1024*1024)return false;
+                    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(std::make_unique<juce::MemoryInputStream>(wavAsset->data,false)));
+                    if(!reader || reader->lengthInSamples<2 || reader->lengthInSamples>maxSampleFrames
+                        || reader->numChannels<1 || reader->numChannels>2 || std::abs(reader->sampleRate-48000.0)>.01)return false;
+                    juce::AudioBuffer<float> audio(static_cast<int>(reader->numChannels),static_cast<int>(reader->lengthInSamples));
+                    if(!reader->read(&audio,0,audio.getNumSamples(),0,true,true))return false;
+                    source.sample=anyvoc::SynthEngine::makeSample(audio,48000);
+                    if(!source.sample)return false;
+                    source.encoded=wavAsset;
+                } else {
+                    // A referenced library keeps only the path. A sample that has
+                    // moved since the project was saved leaves its zones silent
+                    // rather than refusing the whole restore.
+                    const auto resolved=asset->sourceRoot.getChildFile(source.relativePath);
+                    if(resolved.isAChildOf(asset->sourceRoot) && resolved.existsAsFile()){
+                        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(resolved));
+                        if(reader && reader->numChannels>=1 && reader->numChannels<=2 && reader->lengthInSamples>=2
+                            && reader->lengthInSamples<=maxSampleFrames && reader->sampleRate>=8000 && reader->sampleRate<=192000){
+                            juce::AudioBuffer<float> audio(static_cast<int>(reader->numChannels),static_cast<int>(reader->lengthInSamples));
+                            if(reader->read(&audio,0,audio.getNumSamples(),0,true,true)){
+                                for(int c=0;c<audio.getNumChannels();++c)for(int frame=0;frame<audio.getNumSamples();++frame)
+                                    audio.setSample(c,frame,juce::jlimit(-1.0f,1.0f,audio.getSample(c,frame)));
+                                const auto normalized=toSampleRate48k(audio,reader->sampleRate);
+                                source.sample=anyvoc::SynthEngine::makeSample(normalized,48000);
+                                if(source.sample)source.encoded=encodeSample(normalized,source.name);
+                            }
+                        }
+                    }
+                }
+                asset->sources.push_back(std::move(source));
+            }
+            if(asset->sources.empty())return false;
+            auto map=std::make_shared<anyvoc::SampleMap>();map->name=asset->name;
+            for(int s=0;s<child.getNumChildren();++s){const auto node=child.getChild(s);
+                if(!node.hasType("ZONE"))continue;
+                const int sourceIndex=static_cast<int>(node.getProperty("source",-1));
+                if(sourceIndex<0 || static_cast<size_t>(sourceIndex)>=asset->sources.size())return false;
+                anyvoc::SampleZone zone;
+                zone.sample=asset->sources[static_cast<size_t>(sourceIndex)].sample;
+                if(!zone.sample)continue; // A missing referenced sample drops its zones.
+                const int lowKey=static_cast<int>(node.getProperty("lowKey",0)),highKey=static_cast<int>(node.getProperty("highKey",127));
+                const int lowVelocity=static_cast<int>(node.getProperty("lowVelocity",0)),highVelocity=static_cast<int>(node.getProperty("highVelocity",127));
+                const int keyCenter=static_cast<int>(node.getProperty("keyCenter",60));
+                if(lowKey<0 || lowKey>127 || highKey<lowKey || highKey>127)return false;
+                if(lowVelocity<0 || lowVelocity>127 || highVelocity<lowVelocity || highVelocity>127)return false;
+                if(keyCenter<0 || keyCenter>127)return false;
+                zone.lowKey=lowKey;zone.highKey=highKey;zone.lowVelocity=lowVelocity;zone.highVelocity=highVelocity;
+                zone.keyCenter=keyCenter;
+                const float tune=static_cast<float>(node.getProperty("tune",0.0));const float gain=static_cast<float>(node.getProperty("gain",1.0));
+                const float pan=static_cast<float>(node.getProperty("pan",0.0));
+                if(!std::isfinite(tune) || !std::isfinite(gain) || !std::isfinite(pan))return false;
+                zone.tuneSemitones=tune;zone.gain=gain;zone.pan=pan;
+                zone.loop=static_cast<int>(node.getProperty("loop",0))!=0;
+                const auto loopStartText=node.getProperty("loopStart").toString(),loopEndText=node.getProperty("loopEnd").toString();
+                char* startTail=nullptr;char* endTail=nullptr;
+                const auto loopStart=std::strtoll(loopStartText.toRawUTF8(),&startTail,10);
+                const auto loopEnd=std::strtoll(loopEndText.toRawUTF8(),&endTail,10);
+                if(loopStartText.isEmpty() || startTail==nullptr || *startTail!='\0'
+                    || loopEndText.isEmpty() || endTail==nullptr || *endTail!='\0')return false;
+                zone.loopStart=loopStart;zone.loopEnd=loopEnd;
+                map->zones.push_back(zone);
+            }
+            if(map->zones.empty())return false;
+            asset->map=map;newMapAssets[static_cast<size_t>(osc)]=asset;
         } else return false;
     }
     for(auto* base:getParameters())if(auto* param=dynamic_cast<juce::RangedAudioParameter*>(base)){
         if(seenParameters.contains(param->paramID))continue;
-        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID))))return false;
+        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID))))return false;
         cleaned.getChildWithProperty("id",param->paramID).setProperty("value",param->convertFrom0to1(param->getDefaultValue()),nullptr);
     }
     if(recordUserEdit && (history->isPublishing() || history->generation()!=initialGeneration))return false;
@@ -1384,7 +1556,8 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     }
     for(int n=0;n<3;++n){const auto osc=static_cast<size_t>(n);
         std::atomic_store(&assets[osc],newAssets[osc]);std::atomic_store(&preparedTables[osc],newTables[osc]);engine.setUserWavetable(n,newTables[osc]);++wavetableRevisions[osc];
-        std::atomic_store(&sampleAssets[osc],newSampleAssets[osc]);std::atomic_store(&preparedSamples[osc],newSamples[osc]);engine.setUserSample(n,newSamples[osc]);++sampleRevisions[osc];}
+        std::atomic_store(&sampleAssets[osc],newSampleAssets[osc]);std::atomic_store(&preparedSamples[osc],newSamples[osc]);engine.setUserSample(n,newSamples[osc]);++sampleRevisions[osc];
+        std::atomic_store(&sampleMapAssets[osc],newMapAssets[osc]);engine.setUserSampleMap(n,newMapAssets[osc]?newMapAssets[osc]->map:nullptr);++sampleMapRevisions[osc];}
     currentProgram.store(incomingProgram);
     std::atomic_store (&presetIdentity, std::make_shared<const PresetIdentity> (PresetIdentity { restoredName, restoredId }));
     soundResetRequested.store(true);return true;
@@ -1616,6 +1789,189 @@ juce::String AnyvocAudioProcessor::getSampleName(int oscillator) const
     return "Drop a WAV sample";
 }
 float AnyvocAudioProcessor::getSamplePreview(int oscillator,float position) const {return engine.getSamplePreview(oscillator,position);}
+
+std::shared_ptr<const anyvoc::SampleMap> AnyvocAudioProcessor::buildSampleMap(const anyvoc::SfzInstrument& instrument,
+    std::vector<SampleMapSource>& sources,juce::StringArray& warnings,juce::String& error){
+    // Every region is decoded once and cached by resolved path: an SFZ commonly
+    // points many regions at one WAV, and the engine wants one immutable copy.
+    std::map<juce::String,size_t> byPath;
+    std::uint64_t totalSamples = 0;
+    const auto root = instrument.source.getParentDirectory().getFullPathName();
+
+    for (const auto& region : instrument.regions)
+    {
+        if (sources.size() >= static_cast<size_t>(maximumSampleMapRegions))
+        { error = "The instrument declares more than 512 regions."; return {}; }
+
+        const auto key = region.resolvedFile.getFullPathName();
+        if (byPath.find(key) == byPath.end())
+        {
+            if (! region.resolvedFile.existsAsFile())
+            { error = "The sample is missing: " + region.resolvedFile.getFileName(); return {}; }
+            if (region.resolvedFile.getSize() > 64 * 1024 * 1024)
+            { error = "The sample is larger than 64 MB: " + region.resolvedFile.getFileName(); return {}; }
+
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (region.resolvedFile));
+            if (reader == nullptr)
+            { error = "The sample could not be read as audio: " + region.resolvedFile.getFileName(); return {}; }
+            if (reader->numChannels < 1 || reader->numChannels > 2)
+            { error = "The sample must be mono or stereo: " + region.resolvedFile.getFileName(); return {}; }
+            if (reader->sampleRate < 8000 || reader->sampleRate > 192000)
+            { error = "The sample rate must be between 8 kHz and 192 kHz: " + region.resolvedFile.getFileName(); return {}; }
+            if (reader->lengthInSamples < 2 || reader->lengthInSamples > reader->sampleRate * 20)
+            { error = "The sample must be between 2 frames and 20 seconds long: " + region.resolvedFile.getFileName(); return {}; }
+
+            juce::AudioBuffer<float> audio(static_cast<int>(reader->numChannels),
+                                           static_cast<int>(reader->lengthInSamples));
+            if (! reader->read(&audio, 0, audio.getNumSamples(), 0, true, true))
+            { error = "The audio could not be decoded: " + region.resolvedFile.getFileName(); return {}; }
+            for (int c = 0; c < audio.getNumChannels(); ++c)
+                for (int n = 0; n < audio.getNumSamples(); ++n)
+                {
+                    const float value = audio.getSample(c, n);
+                    if (! std::isfinite(value))
+                    { error = "The audio contains a non-finite sample: " + region.resolvedFile.getFileName(); return {}; }
+                    audio.setSample(c, n, juce::jlimit(-1.0f, 1.0f, value));
+                }
+
+            auto normalized = toSampleRate48k(audio, reader->sampleRate);
+            auto sample = anyvoc::SynthEngine::makeSample(normalized, 48000);
+            if (! sample)
+            { error = "The sample was too short after preparation: " + region.resolvedFile.getFileName(); return {}; }
+            auto encoded = encodeSample(normalized, region.resolvedFile.getFileNameWithoutExtension());
+            if (! encoded)
+            { error = "The sample could not be stored: " + region.resolvedFile.getFileName(); return {}; }
+
+            totalSamples += static_cast<std::uint64_t>(normalized.getNumSamples());
+            // Two channels at four bytes each is the packed in-memory cost. The
+            // ceiling matches the state-size budget so a saved project still fits.
+            if (totalSamples * 2 * sizeof(float) > static_cast<std::uint64_t>(maxStateBytes))
+            { error = "This instrument holds more than 40 MB of audio. Reduce the sample count or length."; return {}; }
+
+            SampleMapSource source;
+            source.relativePath = region.resolvedFile.getRelativePathFrom(juce::File(root));
+            source.name = region.resolvedFile.getFileNameWithoutExtension();
+            source.encoded = encoded;
+            source.sample = sample;
+            byPath.emplace(key, sources.size());
+            sources.push_back(std::move(source));
+        }
+    }
+
+    auto map = std::make_shared<anyvoc::SampleMap>();
+    map->name = instrument.name.isNotEmpty() ? instrument.name : instrument.source.getFileNameWithoutExtension();
+    map->zones.reserve(instrument.regions.size());
+    for (const auto& region : instrument.regions)
+    {
+        const auto found = byPath.find(region.resolvedFile.getFullPathName());
+        if (found == byPath.end()) { error = "The sample map could not be assembled."; return {}; }
+        const auto& source = sources[found->second];
+
+        anyvoc::SampleZone zone;
+        zone.sample = source.sample;
+        zone.lowKey = region.lowKey; zone.highKey = region.highKey;
+        zone.lowVelocity = region.lowVelocity; zone.highVelocity = region.highVelocity;
+        zone.keyCenter = region.pitchKeyCenter;
+        zone.tuneSemitones = region.tuneCents * 0.01f;
+        zone.gain = juce::Decibels::decibelsToGain(region.volumeDb);
+        zone.pan = region.pan;
+        zone.loop = region.loop;
+        zone.loopStart = region.loopStart;
+        zone.loopEnd = region.loopEnd;
+        map->zones.push_back(zone);
+    }
+
+    for (const auto& warning : instrument.warnings) warnings.add(warning);
+    return map;
+}
+
+AnyvocAudioProcessor::ImportReport AnyvocAudioProcessor::importSfzWithReport(int oscillator,const juce::File& file)
+{
+    ImportReport report;
+    const bool userEdit = SoundHistory::onMessageThread();
+    if (userEdit && history->isPublishing()){report.message="Another sound edit is being published.";return report;}
+    const auto initialGeneration = history->generation();
+    SoundHistory::Scope edit (history.get(), "Import multisample");
+    if (oscillator < 0 || oscillator > 2){report.message="Oscillator selection is out of range.";return report;}
+    if (! file.existsAsFile()){report.message="The instrument file does not exist.";return report;}
+    if (file.getSize() <= 0 || file.getSize() > anyvoc::SfzParser::maximumFileBytes)
+    {report.message="The instrument file must be between 1 byte and 2 MB.";return report;}
+    if (! file.hasFileExtension ("sfz")){report.message="Multisample instruments must be .sfz files.";return report;}
+
+    auto instrument = anyvoc::SfzParser::parse (file);
+    if (! instrument.ok()){report.message = instrument.error.isNotEmpty() ? instrument.error
+        : "The instrument does not declare any <region>.";return report;}
+
+    std::vector<SampleMapSource> sources;
+    juce::StringArray warnings;
+    juce::String error;
+    auto map = buildSampleMap (instrument, sources, warnings, error);
+    if (! map){report.message = error;return report;}
+
+    auto asset = std::make_shared<SampleMapAsset>();
+    asset->name = map->name;
+    asset->sourceRoot = file.getParentDirectory();
+    asset->embedded = true;
+    asset->warnings = warnings;
+    asset->map = map;
+    asset->sources = std::move (sources);
+
+    if (userEdit && (history->isPublishing() || history->generation() != initialGeneration))
+    {report.message="Another sound edit replaced this import.";return report;}
+
+    SoundHistory::ExternalPublication publication (history.get(), ! userEdit);
+    std::shared_ptr<const SampleMapAsset> published = asset;
+    std::atomic_store (&sampleMapAssets[static_cast<size_t>(oscillator)], published);
+    engine.setUserSampleMap (oscillator, map);
+    ++sampleMapRevisions[static_cast<size_t>(oscillator)];
+    updateHostDisplay (ChangeDetails{}.withNonParameterStateChanged (true));
+
+    report.success = true;
+    report.sourceChannels = map->zones.empty() ? 0 : map->zones.front().sample->audio.getNumChannels();
+    for (const auto& source : asset->sources)
+        if (source.sample) report.sourceSampleRate = juce::jmax (report.sourceSampleRate, source.sample->sampleRate);
+    report.message = "Loaded " + juce::String (static_cast<int>(map->zones.size())) + " region"
+                   + (map->zones.size() == 1 ? "" : "s") + " from " + juce::String (static_cast<int>(asset->sources.size()))
+                   + " sample" + (asset->sources.size() == 1 ? "" : "s") + ".";
+    if (! warnings.isEmpty())
+        report.message += " " + juce::String (warnings.size()) + " warning"
+                        + (warnings.size() == 1 ? "" : "s") + ".";
+    return report;
+}
+
+juce::String AnyvocAudioProcessor::getSampleMapName(int oscillator) const
+{
+    if (oscillator >= 0 && oscillator < 3)
+        if (auto asset = std::atomic_load (&sampleMapAssets[static_cast<size_t>(oscillator)]))
+            return asset->name;
+    return "Drop an SFZ instrument";
+}
+
+int AnyvocAudioProcessor::getSampleMapRegionCount(int oscillator) const
+{
+    if (oscillator >= 0 && oscillator < 3)
+        if (auto asset = std::atomic_load (&sampleMapAssets[static_cast<size_t>(oscillator)]))
+            if (asset->map) return static_cast<int>(asset->map->zones.size());
+    return 0;
+}
+
+void AnyvocAudioProcessor::setSourceMode(int oscillator, int mode)
+{
+    if (oscillator < 0 || oscillator >= 3 || mode < 0 || mode > 3) return;
+    const auto prefix = "osc" + juce::String (oscillator + 1);
+    auto* choice = apvts.getParameter (prefix + "Mode");
+    auto* multisample = apvts.getParameter (prefix + "Multisample");
+    if (choice == nullptr || multisample == nullptr) return;
+    const auto wantMultisample = mode == 3 ? 1.0f : 0.0f;
+    // Choosing Multisample leaves the three-entry choice exactly where it was,
+    // so switching the instrument back off returns to the previous source style
+    // instead of silently landing on Granular.
+    const auto wantClassic = mode == 3 ? static_cast<float> (juce::jlimit (0, 2, static_cast<int> (std::lround (choice->convertFrom0to1 (choice->getValue())))))
+                                       : static_cast<float> (juce::jmin (mode, 2));
+    applyModulationEdits ("Change " + choice->getName (128),
+                          { { choice, choice->convertTo0to1 (wantClassic) },
+                            { multisample, wantMultisample } });
+}
 std::array<float,3> AnyvocAudioProcessor::getLfoChaosPoint(int index, int expectedShape, int expectedMode) const noexcept
 {
     if(index<0 || index>=static_cast<int>(lfoRates.size()))return {};

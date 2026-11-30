@@ -30,6 +30,17 @@ float value (AnyvocAudioProcessor& processor, const juce::String& id)
     return 0.0f;
 }
 
+// The mode choice keeps its three original entries so released projects and
+// host automation maps stay untouched. The SFZ switch adds the fourth state.
+int effectiveMode (AnyvocAudioProcessor& processor, int oscillator)
+{
+    const auto prefix = "osc" + juce::String (oscillator + 1);
+    if (value (processor, prefix + "Multisample") > 0.5f) return 3;
+    return juce::jlimit (0, 2, (int) value (processor, prefix + "Mode"));
+}
+
+const juce::StringArray sourceModeNames { "Wavetable", "Sample", "Granular", "Multisample" };
+
 void drawText (juce::Graphics& g, juce::String text, juce::Rectangle<int> bounds,
                float size = 12.0f, juce::Colour colour = secondaryText,
                bool bold = false, juce::Justification justification = juce::Justification::centredLeft)
@@ -938,6 +949,40 @@ private:
     std::unique_ptr<SoundChoiceAttachment> attachment;
 };
 
+// Four visible source states while the automatable choice parameter keeps its
+// three original entries. Choosing a mode writes both parameters as one undo step.
+class SourceModeChoice final : public juce::Component
+{
+public:
+    SourceModeChoice (AnyvocAudioProcessor& p, int oscillatorIn, juce::String tip)
+        : processor (p), oscillator (oscillatorIn)
+    {
+        addAndMakeVisible (box);
+        box.addItemList (sourceModeNames, 1);
+        box.setComponentID ("osc" + juce::String (oscillator + 1) + "SourceMode");
+        box.setTitle ("Oscillator " + juce::String (oscillator + 1) + " source");
+        box.setTooltip (std::move (tip));
+        box.onChange = [this]
+        {
+            const int selected = box.getSelectedItemIndex();
+            if (selected < 0 || selected == effectiveMode (processor, oscillator)) return;
+            processor.setSourceMode (oscillator, selected);
+            refresh();
+        };
+        refresh();
+    }
+    void refresh()
+    {
+        const int current = effectiveMode (processor, oscillator);
+        if (box.getSelectedItemIndex() != current) box.setSelectedItemIndex (current, juce::dontSendNotification);
+    }
+    void resized() override { box.setBounds (getLocalBounds()); }
+    juce::ComboBox box;
+private:
+    AnyvocAudioProcessor& processor;
+    int oscillator;
+};
+
 const juce::StringArray modulationDestinationNames { "Off", "Filter A Cutoff", "Osc A Position", "Osc B Position", "Osc C Position",
                                                     "Pitch", "Level", "Pan", "Filter B Cutoff", "Filter A Resonance", "Filter B Resonance", "Parallel Balance",
                                                     "Osc A Warp 1", "Osc A Warp 2", "Osc B Warp 1", "Osc B Warp 2", "Osc C Warp 1", "Osc C Warp 2",
@@ -1781,11 +1826,11 @@ public:
     WaveDisplay (AnyvocAudioProcessor& p, int osc, juce::Colour colour)
         : processor (p), oscillator (osc), accent (colour)
     {
-        setTooltip ("Drop a WAV here to import it into the selected oscillator mode. Wavetable uses cycles; Sample and Granular use audio up to 20 seconds.");
+        setTooltip ("Drop a WAV here to import it into the selected oscillator mode, or an SFZ instrument to play a multisampled one. Wavetable uses cycles; Sample and Granular use audio up to 20 seconds.");
     }
     bool isInterestedInFileDrag (const juce::StringArray& files) override
     {
-        return files.size() == 1 && juce::File (files[0]).hasFileExtension ("wav");
+        return files.size() == 1 && juce::File (files[0]).hasFileExtension ("wav;sfz");
     }
     void filesDropped (const juce::StringArray& files, int, int) override
     {
@@ -1807,7 +1852,7 @@ public:
             g.drawHorizontalLine (juce::roundToInt (r.getHeight() * (float) i / 4), 8, r.getWidth() - 8);
         const auto prefix = "osc" + juce::String (oscillator + 1);
         const auto position = value (processor, prefix + "Position");
-        const auto mode = (int) value (processor, prefix + "Mode");
+        const auto mode = effectiveMode (processor, oscillator);
         const auto plot = r.reduced (8, 9);
         juce::Path wave;
         for (int i = 0; i <= 192; ++i)
@@ -1843,7 +1888,7 @@ public:
         {
             g.setColour (accent.withAlpha (0.12f)); g.fillRoundedRectangle (r, 6);
             g.setColour (accent); g.drawRoundedRectangle (r.reduced (1), 6, 1.5f);
-            drawText (g, "DROP WAV TO IMPORT", getLocalBounds(), 12, primaryText, true, juce::Justification::centred);
+            drawText (g, "DROP WAV OR SFZ TO IMPORT", getLocalBounds(), 12, primaryText, true, juce::Justification::centred);
         }
     }
     std::function<void (const juce::File&)> onImport;
@@ -4504,8 +4549,8 @@ public:
                       std::function<void()> chooseFile, std::function<void (const juce::File&)> importFile)
         : processor (p), oscillator (index), accent (colour),
           prefix ("osc" + juce::String (index + 1)),
-          modeChoice (p, prefix + "Mode", "", { "Wavetable", "Sample", "Granular" },
-                      "Wavetable scans cycles. Sample plays an audio recording. Granular layers small pieces of that recording."),
+          modeChoice (p, index,
+                      "Wavetable scans cycles. Sample plays an audio recording. Granular layers small pieces of that recording. Multisample plays an SFZ instrument across the keyboard."),
           display (p, index, colour)
     {
         setBounds (0, 0, designWidth, designHeight);
@@ -4514,9 +4559,9 @@ public:
         display.onImport = std::move (importFile);
         addAndMakeVisible (close); close.setButtonText ("DONE"); close.setBounds (854, 134, 80, 29);
         close.onClick = [this] { setVisible (false); };
-        addAndMakeVisible (import); import.setButtonText ("IMPORT WAV"); import.setBounds (810, 177, 124, 28);
+        addAndMakeVisible (import); import.setButtonText ("IMPORT"); import.setBounds (810, 177, 124, 28);
         import.onClick = std::move (chooseFile);
-        import.setTooltip ("Choose a WAV. Sample and Granular accept audio recordings up to 20 seconds.");
+        import.setTooltip ("Choose a WAV or SFZ. Sample and Granular accept audio recordings up to 20 seconds.");
         position = &addKnob ("Position", "POSITION", "Wavetable frame, sample start, or granular centre. The amber marker shows this position.",
                              Unit::percent, { 182, 341, 96, 112 });
         root = &addKnob ("Root", "ROOT NOTE", "The original pitch of your recording. Playing this MIDI note uses the sample's original pitch. Type a note name such as C4.",
@@ -4541,13 +4586,14 @@ public:
 
     void refresh()
     {
-        const int mode = (int) value (processor, prefix + "Mode");
-        position->setCaption (mode == 0 ? "WAVE" : mode == 1 ? "START" : "CENTRE");
-        root->setEnabled (mode != 0); root->setAlpha (mode != 0 ? 1.0f : 0.3f);
-        loop.setEnabled (mode != 0);
-        reverse.setEnabled (mode != 0);
-        loop.setAlpha (mode != 0 ? 1.0f : 0.3f);
-        reverse.setAlpha (mode != 0 ? 1.0f : 0.3f);
+        const int mode = effectiveMode (processor, oscillator);
+        modeChoice.refresh();
+        position->setCaption (mode == 0 ? "WAVE" : mode == 1 ? "START" : mode == 3 ? "ZONE" : "CENTRE");
+        root->setEnabled (mode == 1 || mode == 2); root->setAlpha (mode == 1 || mode == 2 ? 1.0f : 0.3f);
+        loop.setEnabled (mode == 1 || mode == 2);
+        reverse.setEnabled (mode == 1 || mode == 2);
+        loop.setAlpha (mode == 1 || mode == 2 ? 1.0f : 0.3f);
+        reverse.setAlpha (mode == 1 || mode == 2 ? 1.0f : 0.3f);
         for (auto* grain : grains) { grain->setEnabled (mode == 2); grain->setAlpha (mode == 2 ? 1.0f : 0.3f); }
         if (mode != previousMode) { previousMode = mode; repaint(); }
         display.repaint();
@@ -4570,8 +4616,9 @@ public:
         g.setColour (background.withAlpha (0.82f));
         g.fillRoundedRectangle (24, 117, 1076, 461, 12);
         drawCard (g, { 154, 117, 812, 461 }, "OSC " + juce::String::charToString ((juce::juce_wchar) ('A' + oscillator)) + " / SOURCE LAB", "", accent);
-        const int mode = (int) value (processor, prefix + "Mode");
-        const auto sourceName = mode == 0 ? processor.getWavetableName (oscillator) : processor.getSampleName (oscillator);
+        const int mode = effectiveMode (processor, oscillator);
+        const auto sourceName = mode == 0 ? processor.getWavetableName (oscillator)
+                              : mode == 3 ? processor.getSampleMapName (oscillator) : processor.getSampleName (oscillator);
         drawText (g, sourceName, { 371, 179, 426, 24 }, 12, primaryText);
         g.setColour (borderColour); g.drawVerticalLine (532, 339, 453);
         drawText (g, "SOURCE & PLAYBACK", { 184, 318, 340, 17 }, 9, secondaryText, true);
@@ -4580,18 +4627,23 @@ public:
         const juce::StringArray headlines {
             "WAVETABLE   Scan a palette of repeating waveforms.",
             "SAMPLE   Play your recording across the keyboard.",
-            "GRANULAR   Turn small pieces of audio into a moving texture."
+            "GRANULAR   Turn small pieces of audio into a moving texture.",
+            "MULTISAMPLE   Play an SFZ instrument across the keyboard."
         };
         const juce::StringArray descriptions {
             "Turn WAVE to move through the table. Drag LFO 1 onto WAVE for an evolving tone.\nTo use a vocal, field recording or drum hit, choose Sample or Granular above.",
             "Import a WAV, set its ROOT NOTE, then play. START is applied when a note begins.\nTry LOOP for a sustained sound, or REVERSE to hear the recording backwards.",
-            "Import a WAV and move CENTRE to explore it. SIZE changes the grain length; DENSITY\nchanges the overlap. Add SPRAY for variation, then modulate CENTRE with an LFO."
+            "Import a WAV and move CENTRE to explore it. SIZE changes the grain length; DENSITY\nchanges the overlap. Add SPRAY for variation, then modulate CENTRE with an LFO.",
+            "Import an SFZ instrument and play. Each key range and velocity layer picks its own\nrecording; ROOT NOTE, LOOP and REVERSE follow the file. Every sample is embedded in the sound."
         };
-        drawText (g, headlines[juce::jlimit (0, 2, mode)], { 184, 479, 748, 21 }, 12, accent, true);
+        drawText (g, headlines[juce::jlimit (0, 3, mode)], { 184, 479, 748, 21 }, 12, accent, true);
         g.setColour (secondaryText); g.setFont (font (12));
-        g.drawFittedText (descriptions[juce::jlimit (0, 2, mode)], { 184, 509, 748, 40 }, juce::Justification::topLeft, 2);
-        drawText (g, "Play the keyboard below while editing. Source imports accept WAV recordings up to 20 seconds.",
-                  { 184, 554, 748, 15 }, 9);
+        g.drawFittedText (descriptions[juce::jlimit (0, 3, mode)], { 184, 509, 748, 40 }, juce::Justification::topLeft, 2);
+        const auto summary = mode == 3
+            ? "Zones: " + juce::String (processor.getSampleMapRegionCount (oscillator))
+              + ". Import an SFZ instrument; its WAV files are embedded with the sound."
+            : "Play the keyboard below while editing. Source imports accept WAV recordings up to 20 seconds.";
+        drawText (g, summary, { 184, 554, 748, 15 }, 9);
     }
 
 private:
@@ -4605,7 +4657,7 @@ private:
     int oscillator, previousMode = -1;
     juce::Colour accent;
     juce::String prefix;
-    Choice modeChoice;
+    SourceModeChoice modeChoice;
     WaveDisplay display;
     juce::TextButton close, import;
     juce::ToggleButton loop, reverse;
@@ -5552,12 +5604,14 @@ private:
             synthPage.addAndMakeVisible (*waves[(size_t) i]);
             waves[(size_t) i]->setBounds (x + 16, 170, 316, 51);
             waves[(size_t) i]->onImport = [this, i] (const juce::File& file) { importWave (i, file); };
-            choice (synthPage, prefix + "Mode", "", { "Wavetable", "Sample", "Granular" },
-                    "Choose a synthesis mode. EDIT opens the sample and granular controls.", { x + 91, 128, 134, 25 });
+            sourceModes[(size_t) i] = std::make_unique<SourceModeChoice> (processor, i,
+                "Choose a synthesis mode. Multisample plays an SFZ instrument across the keyboard. EDIT opens the sample, granular and multisample controls.");
+            synthPage.addAndMakeVisible (*sourceModes[(size_t) i]);
+            sourceModes[(size_t) i]->setBounds (x + 91, 128, 134, 25);
             button (synthPage, importButtons[(size_t) i], "WAV", { x + 233, 128, 45, 25 },
-                    [this, i] { chooseWave (i); }, "Import WAV into the selected source mode, or drop it onto the waveform.");
+                    [this, i] { chooseWave (i); }, "Import WAV or SFZ into the selected source mode, or drop it onto the waveform.");
             button (synthPage, detailButtons[(size_t) i], "EDIT", { x + 286, 128, 46, 25 },
-                    [this, i] { openSourceDetail (i); }, "Wavetable: draw waves and harmonics. Sample / Granular: edit the root note, loop, reverse and grain texture.");
+                    [this, i] { openSourceDetail (i); }, "Wavetable: draw waves and harmonics. Sample / Granular: edit the root note, loop, reverse and grain texture. Multisample: load an SFZ instrument.");
             const juce::StringArray names { "WAVE", "LEVEL", "SEMITONE", "FINE" };
             const juce::StringArray ids { "Position", "Level", "Semi", "Fine" };
             const std::array<Unit, 4> units { Unit::percent, Unit::percent, Unit::semitones, Unit::cents };
@@ -6397,8 +6451,10 @@ private:
         {
             const int x = 24 + i * 364;
             drawCard (g, { x, 117, 348, 270 }, "OSC " + juce::String::charToString ((juce::juce_wchar) ('A' + i)), "", accents[(size_t) i]);
-            const int mode = (int) value (processor, "osc" + juce::String (i + 1) + "Mode");
-            drawText (g, mode == 0 ? processor.getWavetableName (i) : processor.getSampleName (i), { x + 18, 151, 310, 17 }, 10.5f);
+            const int mode = effectiveMode (processor, i);
+            drawText (g, mode == 0 ? processor.getWavetableName (i)
+                                  : mode == 3 ? processor.getSampleMapName (i) : processor.getSampleName (i),
+                      { x + 18, 151, 310, 17 }, 10.5f);
             drawText (g, "DUAL WARP", { x + 258, 307, 80, 17 }, 10.5f, secondaryText, false, juce::Justification::centred);
             drawText (g, mode == 0 ? "1  >  2" : "WT ONLY", { x + 264, 363, 68, 14 }, 8.5f,
                       mode == 0 ? accents[(size_t) i] : secondaryText, false, juce::Justification::centred);
@@ -6627,9 +6683,12 @@ private:
 
     void chooseWave (int oscillator)
     {
-        const int mode = (int) value (processor, "osc" + juce::String (oscillator + 1) + "Mode");
-        chooser = std::make_unique<juce::FileChooser> (mode == 0 ? "Import a WAV wavetable" : "Import an audio sample (WAV, up to 20 seconds)",
-                                                      juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.wav");
+        const int mode = effectiveMode (processor, oscillator);
+        chooser = std::make_unique<juce::FileChooser> (mode == 0 ? "Import a WAV wavetable"
+                                                              : mode == 3 ? "Import an SFZ instrument"
+                                                                          : "Import an audio sample (WAV, up to 20 seconds)",
+                                                      juce::File::getSpecialLocation (juce::File::userDocumentsDirectory),
+                                                      mode == 3 ? "*.sfz" : "*.wav");
         auto safe = juce::Component::SafePointer<Interface> (this);
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                              [safe, oscillator] (const juce::FileChooser& selected)
@@ -6641,13 +6700,16 @@ private:
     void importWave (int oscillator, const juce::File& file)
     {
         if (wavetableDetails[(size_t) oscillator] != nullptr) wavetableDetails[(size_t) oscillator]->dismiss();
-        const int mode = (int) value (processor, "osc" + juce::String (oscillator + 1) + "Mode");
-        const auto report = mode == 0 ? processor.importWavetableWithReport (oscillator, file)
-                                      : processor.importSampleWithReport (oscillator, file);
+        const int mode = effectiveMode (processor, oscillator);
+        const bool sfz = file.hasFileExtension ("sfz");
+        const auto report = sfz ? processor.importSfzWithReport (oscillator, file)
+                               : mode == 0 ? processor.importWavetableWithReport (oscillator, file)
+                                           : processor.importSampleWithReport (oscillator, file);
         status = report.success
             ? "Imported " + file.getFileName() + " into oscillator " + juce::String::charToString ((juce::juce_wchar) ('A' + oscillator))
               + ". " + report.message
             : "Could not import " + file.getFileName() + ". " + report.message;
+        if (sfz && report.success && mode != 3) processor.setSourceMode (oscillator, 3);
         if (details[(size_t) oscillator] != nullptr) details[(size_t) oscillator]->refresh();
         repaint();
     }
@@ -6667,8 +6729,9 @@ private:
         for (auto& detail : lfoDetails) if (detail->isVisible() && ! detail->refresh()) return;
         for (int i = 0; i < 3; ++i)
         {
-            const auto mode = (int) value (processor, "osc" + juce::String (i + 1) + "Mode");
-            positionKnobs[(size_t) i]->setCaption (mode == 0 ? "WAVE" : mode == 1 ? "START" : "CENTRE");
+            const auto mode = effectiveMode (processor, i);
+            sourceModes[(size_t) i]->refresh();
+            positionKnobs[(size_t) i]->setCaption (mode == 0 ? "WAVE" : mode == 1 ? "START" : mode == 3 ? "ZONE" : "CENTRE");
             warpButtons[(size_t) i].setEnabled (mode == 0);
             if (warpDetails[(size_t) i]->isVisible())
             {
@@ -6676,7 +6739,7 @@ private:
                 else
                 {
                     warpDetails[(size_t) i]->setVisible (false);
-                    status = "Warp is available in Wavetable mode. Sample and Granular playback bypass both warp stages.";
+                    status = "Warp is available in Wavetable mode. Sample, Granular and Multisample playback bypass both warp stages.";
                 }
             }
             if (details[(size_t) i]->isVisible()) details[(size_t) i]->refresh();
@@ -6724,6 +6787,7 @@ private:
     Knob* playCutoff = nullptr;
     Knob* playResonance = nullptr;
     std::array<juce::TextButton, 3> importButtons, detailButtons, warpButtons, qualityButtons;
+    std::array<std::unique_ptr<SourceModeChoice>, 3> sourceModes;
     std::array<std::unique_ptr<SoundButtonAttachment>, 3> qualityAttachments;
     juce::TextButton previousPreset, nextPreset, save, load, init, helpButton, panicButton, openFiltersButton, voicingButton;
     juce::TextButton presetName, browseButton, soundUndo, soundRedo;
