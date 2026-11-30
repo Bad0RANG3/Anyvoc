@@ -88,6 +88,12 @@ bool isRackParameter(const juce::String& id)
     return id.startsWith("bus") || id.startsWith("fxSlot") || id.startsWith("eqLow") || id.startsWith("eqMid")
         || id.startsWith("eqHigh") || id.startsWith("comp") || id.startsWith("phaser");
 }
+bool isArpTimelineParameter(const juce::String& id)
+{
+    // The arp's host locking, pattern and swing were appended together at schema
+    // 20. The original four arp ids belong to schema 1 and must not be reset.
+    return id=="arpMode" || id=="arpSync" || id=="arpSwing";
+}
 bool isLfoParameter(const juce::String& id)
 {
     if(id=="tempo")return true;
@@ -733,6 +739,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout AnyvocAudioProcessor::makePa
     f("reverbMix","Reverb Mix",0,1,0); f("reverbSize","Reverb Size",0,1,.5f); f("master","Master",0,1,.65f);
     layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"arpEnabled",1},"Arpeggiator",false));
     c("arpRate","Arp Rate",{"1/4","1/8","1/16","1/32"},1); i("arpOctaves","Arp Octaves",1,3,1); f("arpGate","Arp Gate",.1f,.95f,.7f);
+    // Stage 4B appends three arp controls at schema 20. Up was the only released
+    // pattern, so it stays the default and every older project keeps its sound.
     // Append new IDs so existing hosts retain the original automation ordering.
     for(int n=1;n<=3;++n){
         const auto id="osc"+juce::String(n),name="Osc "+juce::String(n)+" ";
@@ -1052,6 +1060,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout AnyvocAudioProcessor::makePa
         juce::AudioParameterFloatAttributes{}.withLabel("")));
     layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"phaserStages",19},
         "Phaser Stages",1,8,4));
+    // Stage 4B: the timeline half of the arp. Appended after the frozen prefix
+    // so old automation lanes keep their indices; a project written before these
+    // existed maps to Up, host sync off and no swing, which is what it played.
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"arpMode",20},
+        "Arp Mode",juce::StringArray{"Up","Down","Up-Down","Random","Order"},0));
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"arpSync",20},
+        "Arp Host Sync",false));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"arpSwing",20},
+        "Arp Swing",juce::NormalisableRange<float>(0.0f,0.75f,0.001f),0.0f,
+        juce::AudioParameterFloatAttributes{}.withLabel("")));
     return layout;
 }
 
@@ -1095,6 +1113,7 @@ AnyvocAudioProcessor::AnyvocAudioProcessor()
     for(size_t n=0;n<5;++n) busRouteParams[n]=p(busSources[n]);
     {const char* levelIds[]{"busMainLevel","bus1Level","bus2Level"};const char* sendIds[]{"busMainSend","bus1Send","bus2Send"};for(size_t n=0;n<3;++n){busLevelParams[n]=p(levelIds[n]);busRackSendParams[n]=p(sendIds[n]);}}
     arpEnabled=p("arpEnabled");arpRate=p("arpRate");arpOctaves=p("arpOctaves");arpGate=p("arpGate");
+    arpMode=p("arpMode");arpSync=p("arpSync");arpSwing=p("arpSwing");
     tempo=p("tempo");swingAmount=p("swingAmount");swingDivision=p("swingDivision");
     voiceMode=p("voiceMode");glideTime=p("glideTime");glideAlways=p("glideAlways");
     for(size_t osc=0;osc<3;++osc){const auto prefix="osc"+juce::String(static_cast<int>(osc)+1);oscPhases[osc]=p(prefix+"Phase");oscPhaseRandom[osc]=p(prefix+"PhaseRandom");oscRandomUnison[osc]=p(prefix+"RandomUnison");}
@@ -1295,8 +1314,64 @@ double AnyvocAudioProcessor::getTailLengthSeconds() const
 bool AnyvocAudioProcessor::isBusesLayoutSupported(const BusesLayout& l) const {return l.getMainInputChannelSet().isDisabled() && (l.getMainOutputChannelSet()==juce::AudioChannelSet::stereo() || l.getMainOutputChannelSet()==juce::AudioChannelSet::mono());}
 void AnyvocAudioProcessor::clearArp()
 {
-    arpKeys.fill(ArpKey{});arpSustain.fill(false);arpCandidateCount=0;
+    arpKeys.fill(ArpKey{});arpSustain.fill(false);arpCandidateCount=0;arpStampOrderCount=0;
     arpNote=-1;arpChannel=1;arpIndex=0;stepRemaining=0;gateRemaining=0;
+    arpLastSlot=-1;arpHostStep=std::numeric_limits<int>::min();arpHostGateEnd=0;
+}
+
+// Stage 4B: host locking.
+//
+// With host sync off, or with no host timeline at all (standalone, offline
+// render without a playhead), the arp keeps the free-running sample clock it has
+// used since 0.20.2: a step counter and a gate counter, both advanced once per
+// sample. With sync on and a playing timeline, the step boundary is a position
+// on the host's PPQ grid instead of a count of samples elapsed, so a tempo
+// change or a seek lands the next step exactly where the host says it belongs.
+//
+// The grid comes from the same arithmetic the free clock used:
+//   rateChoice as 1/4, 1/8, 1/16, 1/32 note = 1, 1/2, 1/4, 1/8 of a beat.
+// A slot is due when its fire time has passed; a step fires when the due slot is
+// not the one that fired last. That single rule covers a tempo change (slots
+// advance at a different rate), a forward seek (slot jumps, fires once), a
+// backwards seek or loop wrap (slot goes back, fires once) and a stop (no new
+// slots, so nothing fires), without ever needing to know how many samples the
+// host skipped.
+//
+// Swing is a PPQ offset on odd slots, so it survives tempo changes and seeks for
+// the same reason the grid does. At 0 the grid is untouched.
+static double arpStepPpq (int rateChoice)
+{
+    static const double beats[] { 1.0, 0.5, 0.25, 0.125 };
+    return beats[juce::jlimit (0, 3, rateChoice)];
+}
+
+namespace
+{
+// Pattern order. Up stays index 0 so a project that never wrote arpMode lands on
+// exactly the sequence it played before.
+int arpSequenceIndex (int mode, int step, int total, std::uint64_t seed)
+{
+    if (total <= 0) return 0;
+    switch (mode)
+    {
+        case 1: // Down: the same candidate list, played from the top.
+            return total - 1 - (step % total);
+        case 2: // Up-Down: up without repeating either end, then back down.
+        {
+            const int span = total > 1 ? 2 * total - 2 : 1;
+            const int walk = step % span;
+            return walk < total ? walk : span - walk;
+        }
+        case 3: // Random: a well-mixed, deterministic pick so a rerun matches.
+        {
+            std::uint64_t x = seed * 6364136223846793005ull + 1442695040888963407ull;
+            x ^= x >> 33; x *= 0xff51afd7ed558ccdull; x ^= x >> 33;
+            return static_cast<int> (x % static_cast<std::uint64_t> (total));
+        }
+        default: // Up and Order share the counter; Order also swaps the list.
+            return step % total;
+    }
+}
 }
 
 juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int samples,double bpm)
@@ -1306,7 +1381,34 @@ juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int sa
     if(!enabled)return midi;
     arpMidi.clear();
     auto it=midi.cbegin(),end=midi.cend();
-    const double step=sampleRate*60.0/juce::jlimit(20.0,400.0,bpm)/std::pow(2.0,v(arpRate));
+    const double arpTempo=juce::jlimit(20.0,400.0,bpm);
+    const int rateChoice=static_cast<int>(v(arpRate));
+    const int mode=static_cast<int>(v(arpMode));
+    const bool hostLocked=v(arpSync)>.5f && arpHostHasPpq;
+    const bool hostSync=hostLocked && arpHostPlaying;
+    // Sync on with a stopped transport is a pause, not a switch back to the free
+    // clock: the arp keeps tracking the keys so held notes resume on the next
+    // play, but it releases its gate and fires nothing until the host runs.
+    const bool hostPaused=hostLocked && !arpHostPlaying;
+    if(hostPaused && arpNote>=0){
+        arpMidi.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),0);arpNote=-1;
+    }
+    if(hostPaused){gateRemaining=0.0;arpLastSlot=-1;}
+    const double freeStep=sampleRate*60.0/arpTempo/std::pow(2.0,static_cast<double>(rateChoice));
+    const double stepPpq=arpStepPpq(rateChoice);
+    const double swing=juce::jlimit(0.0,0.75,static_cast<double>(v(arpSwing)));
+    const double samplesPerPpq=60.0*sampleRate/arpTempo;
+    if(!hostLocked){arpHostStep=std::numeric_limits<int>::min();arpLastSlot=-1;}
+    else if(arpHostStep!=std::numeric_limits<int>::min()){
+        // A seek back, or a loop wrap, shows up as a block start that the elapsed
+        // samples cannot explain. Cut the sounding pulse and let the next slot fire.
+        const double elapsedPpq=static_cast<double>(samples)/samplesPerPpq;
+        const double anchor=static_cast<double>(arpHostStep)*stepPpq;
+        if(arpHostPpq<anchor-elapsedPpq-1.0e-9){
+            if(arpNote>=0){arpMidi.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),0);arpNote=-1;}
+            gateRemaining=0.0;arpLastSlot=-1;
+        }
+    }
     for(int pos=0;pos<samples;++pos){
         bool candidatesDirty=false;
         // Keep the host's ordering for simultaneous events, then advance the gate.
@@ -1317,6 +1419,9 @@ juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int sa
                 const bool wasEligible=key.eligible();
                 if(key.pressCount<std::numeric_limits<std::uint32_t>::max())++key.pressCount;
                 key.velocity=m.getFloatVelocity();key.latched=false;
+                if(!wasEligible && key.eligible() && arpStampOrderCount<16*128)
+                    arpStampOrder[static_cast<size_t>(arpStampOrderCount++)]=
+                        (m.getChannel()-1)*128+m.getNoteNumber();
                 candidatesDirty|=wasEligible!=key.eligible();
             }
             else if(m.isNoteOff()){
@@ -1362,20 +1467,55 @@ juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int sa
                 if(arpKeys[static_cast<size_t>(key)].eligible())
                     arpCandidates[static_cast<size_t>(arpCandidateCount++)]=key;
             }
+            // The press order holds only eligible keys, so drop the ones that left.
+            int kept=0;
+            for(int n=0;n<arpStampOrderCount;++n){
+                const int key=arpStampOrder[static_cast<size_t>(n)];
+                if(arpKeys[static_cast<size_t>(key)].eligible())arpStampOrder[static_cast<size_t>(kept++)]=key;
+            }
+            arpStampOrderCount=kept;
         }
         const int count=arpCandidateCount;
+        const int octaves=static_cast<int>(v(arpOctaves));
+        // Which slot is due? The largest slot whose fire time has passed. Swing
+        // pushes odd slots later inside their own beat, never past the next one.
+        int slot=-1;
+        if(hostSync){
+            const double hostNow=arpHostPpq+static_cast<double>(pos)/samplesPerPpq;
+            const int base=static_cast<int>(std::floor(hostNow/stepPpq));
+            const double fireTime=static_cast<double>(base)*stepPpq
+                +(((base%2)!=0)?swing*stepPpq:0.0);
+            slot=hostNow>=fireTime?base:base-1;
+        }
         if(arpNote>=0 && (gateRemaining<=0 || count==0)){
             arpMidi.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),pos);arpNote=-1;
         }
-        if(count>0 && stepRemaining<=0){
-            const int sequence=static_cast<int>(arpIndex++ % static_cast<std::uint64_t>(count*static_cast<int>(v(arpOctaves))));
-            const int octave=sequence/count,key=arpCandidates[static_cast<size_t>(sequence%count)];
+        const bool fire=!hostPaused && count>0 && (hostSync ? slot!=arpLastSlot : stepRemaining<=0);
+        if(fire){
+            const int stepIndex=hostSync?std::abs(slot):static_cast<int>(arpIndex);
+            const int total=count*octaves;
+            int pick=juce::jlimit(0,total-1,arpSequenceIndex(mode,stepIndex,total,arpIndex));
+            const int octave=pick/count;
+            const int index=pick%count;
+            const int key=(mode==4 && index<arpStampOrderCount)
+                ?arpStampOrder[static_cast<size_t>(index)]
+                :arpCandidates[static_cast<size_t>(index)];
             if(arpNote>=0)arpMidi.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),pos);
             arpChannel=key/128+1;arpNote=juce::jmin(127,key%128+12*octave);
             arpMidi.addEvent(juce::MidiMessage::noteOn(arpChannel,arpNote,arpKeys[static_cast<size_t>(key)].velocity),pos);
-            stepRemaining+=step;gateRemaining=step*v(arpGate);
+            if(hostSync){
+                arpLastSlot=slot;arpHostStep=slot;
+                const double gatePpq=stepPpq*v(arpGate);
+                gateRemaining=gatePpq*samplesPerPpq;
+                arpHostGateEnd=static_cast<double>(slot)*stepPpq+gatePpq;
+            }else{
+                stepRemaining+=freeStep;gateRemaining=freeStep*v(arpGate);
+            }
+            ++arpIndex;
         }
-        if(count==0){stepRemaining=0;arpIndex=0;}else --stepRemaining;
+        if(!hostSync && !hostPaused){
+            if(count==0){stepRemaining=0;arpIndex=0;}else --stepRemaining;
+        }
         --gateRemaining;
     }
     // Render directly so the processor retains its reserved MIDI storage across callbacks.
@@ -1402,6 +1542,7 @@ void AnyvocAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::M
         wasPlaying=playing;
     }
     actualTempo.store(static_cast<float>(bpm));hostTempo.store(fromHost);
+    arpHostPpq=ppq;arpHostPlaying=playing;arpHostHasPpq=hasPpq;
     engine.setSettings(readSettings());
     auto& renderMidi=processArp(midi,buffer.getNumSamples(),bpm);
     engine.setTransport(bpm,ppq,playing,hasPpq);engine.render(buffer,renderMidi);
@@ -1488,7 +1629,7 @@ void AnyvocAudioProcessor::applyProgram(int index,bool userEdit)
 juce::ValueTree AnyvocAudioProcessor::createState() const
 {
     auto state=const_cast<juce::AudioProcessorValueTreeState&>(apvts).copyState();
-    state.setProperty("schemaVersion",19,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
+    state.setProperty("schemaVersion",20,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
     const auto identity = std::atomic_load (&presetIdentity);
     const auto name = identity ? identity->name : juce::String (presets[static_cast<size_t> (juce::jlimit (0, static_cast<int> (presets.size()) - 1, currentProgram.load()))].name);
     state.setProperty ("presetName", name, nullptr);
@@ -1563,7 +1704,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     if(recordUserEdit && history->isPublishing())return false;
     const auto initialGeneration=history->generation();
     const int version=static_cast<int>(incoming.getProperty("schemaVersion",0));
-    if(!incoming.hasType("ANYVOC") || version<1 || version>19)return false;
+    if(!incoming.hasType("ANYVOC") || version<1 || version>20)return false;
     const int incomingProgram = juce::jlimit (0, getNumPrograms() - 1, static_cast<int> (incoming.getProperty ("program", 0)));
     const bool hasName = incoming.hasProperty ("presetName"), hasId = incoming.hasProperty ("presetId");
     if (hasName != hasId) return false;
@@ -1739,7 +1880,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
         if(seenSpectra[static_cast<size_t>(n)] && newSamples[static_cast<size_t>(n)]==nullptr)return false;
     for(auto* base:getParameters())if(auto* param=dynamic_cast<juce::RangedAudioParameter*>(base)){
         if(seenParameters.contains(param->paramID))continue;
-        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID)) || (version<18 && isSpectralParameter(param->paramID)) || (version<19 && isRackParameter(param->paramID))))return false;
+        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID)) || (version<18 && isSpectralParameter(param->paramID)) || (version<19 && isRackParameter(param->paramID)) || (version<20 && isArpTimelineParameter(param->paramID))))return false;
         cleaned.getChildWithProperty("id",param->paramID).setProperty("value",param->convertFrom0to1(param->getDefaultValue()),nullptr);
     }
     if(recordUserEdit && (history->isPublishing() || history->generation()!=initialGeneration))return false;

@@ -260,14 +260,25 @@ private:
     std::array<std::atomic<float>*,5> busRouteParams;
     std::array<std::atomic<float>*,3> busLevelParams,busRackSendParams;
     std::atomic<float> *arpEnabled,*arpRate,*arpOctaves,*arpGate;
+    std::atomic<float> *arpMode,*arpSync,*arpSwing;
     anyvoc::SynthEngine engine;
     juce::AudioFormatManager formats;
     juce::MidiBuffer arpMidi;
+public:
+    // The arp's own output for the block that just ran. processArp replaces the
+    // host buffer, so this is the only way to observe the generated gates; the
+    // validation suite compares it sample by sample against a reference table.
+    const juce::MidiBuffer& getArpOutput() const noexcept { return arpMidi; }
+private:
     struct ArpKey
     {
         std::uint32_t pressCount=0;
         float velocity=0;
         bool latched=false;
+        // Order mode replays the keys in the order they were pressed, so every
+        // first press takes the next stamp. A release keeps the stamp, which is
+        // what makes a re-press move the key to the end of the order.
+        std::uint32_t stamp=0;
         bool eligible() const noexcept { return pressCount!=0 || latched; }
     };
     // One candidate per (channel, pitch); repeated presses retain one candidate.
@@ -275,10 +286,25 @@ private:
     std::array<int,16*128> arpCandidates{};
     std::array<bool,16> arpSustain{};
     int arpCandidateCount=0;
+    // Order mode replays the keys in the order they were first pressed. The list
+    // holds exactly the eligible keys, so it never needs a capacity guard: it is
+    // appended on the press that makes a key eligible and compacted on the same
+    // edge that makes one ineligible.
+    std::array<int,16*128> arpStampOrder{};
+    int arpStampOrderCount=0;
     bool arpWasEnabled=false,wasPlaying=false;
     int arpNote=-1,arpChannel=1;
     std::uint64_t arpIndex=0;
+    int arpLastSlot=-1;
+    std::uint32_t arpPressStamp=0;
     double stepRemaining=0,gateRemaining=0,sampleRate=44100;
+    // Host timeline snapshot for the current block. processBlock fills these from
+    // the playhead before the arp runs; with no playhead they keep the arp on the
+    // free-running sample clock it used before host locking existed.
+    double arpHostPpq=0;
+    bool arpHostPlaying=false,arpHostHasPpq=false;
+    int arpHostStep=std::numeric_limits<int>::min();
+    double arpHostGateEnd=0;
     std::atomic<int> currentProgram{0};
     std::atomic<float> outputLevel{0};
     std::atomic<float> actualTempo{120};
