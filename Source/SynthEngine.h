@@ -4,6 +4,7 @@
 #include "ModulationRoute.h"
 #include "EnvelopeModel.h"
 #include "LfoModel.h"
+#include "SampleData.h"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -19,7 +20,7 @@ struct OscSettings
     float phase = 0.0f, phaseRandom = 0.0f;
     bool randomUnison = true; // Other unison voices use a full random turn when enabled.
     int unison = 1;
-    int mode = 0; // 0: wavetable, 1: sample, 2: granular
+    int mode = 0; // 0: wavetable, 1: sample, 2: granular, 3: multisample map
     int rootNote = 60;
     bool sampleLoop = false, sampleReverse = false;
     float grainSize = 0.08f, grainDensity = 16.0f, grainSpray = 0.1f;
@@ -99,11 +100,45 @@ struct Wavetable
     std::vector<float> samples;
 };
 
-/** Immutable stereo/mono source audio. Construct and publish off the audio thread. */
-struct SampleData
+/** One key/velocity zone of a Multisample oscillator. The sample is shared with
+    the stereo Sample mode, so a mapping costs only the region metadata. */
+struct SampleZone
 {
-    double sampleRate = 48000.0;
-    juce::AudioBuffer<float> audio;
+    std::shared_ptr<const SampleData> sample;
+    int lowKey = 0, highKey = 127;
+    int lowVelocity = 0, highVelocity = 127;
+    int keyCenter = 60;      // The key at which the file plays at its own rate.
+    float tuneSemitones = 0.0f;
+    float gain = 1.0f;       // Linear, from the region's volume in dB.
+    float pan = 0.0f;        // -1..1, added to the oscillator pan.
+    bool loop = false;
+    std::int64_t loopStart = 0, loopEnd = 0;
+
+    bool covers (int note, int velocity) const noexcept
+    {
+        return note >= lowKey && note <= highKey && velocity >= lowVelocity && velocity <= highVelocity;
+    }
+};
+
+/** Immutable key/velocity map. Replaced as a whole off the audio thread; the
+    audio thread only reads. An empty map means "Multisample mode is silent",
+    never a fallback to another mode, so a broken import cannot silently play
+    the wrong instrument.
+*/
+struct SampleMap
+{
+    juce::String name;
+    std::vector<SampleZone> zones;
+
+    // First matching zone wins, matching the SFZ layering convention used by
+    // SfzParser. Linear over the (at most 512) zones, called once per note-on.
+    const SampleZone* find (int note, int velocity) const noexcept
+    {
+        for (const auto& zone : zones)
+            if (zone.covers (note, velocity))
+                return &zone;
+        return nullptr;
+    }
 };
 
 struct MacroModulationSnapshot
@@ -156,6 +191,10 @@ public:
     static std::shared_ptr<const Wavetable> makeWavetable (const juce::AudioBuffer<float>& audio,
                                                         int frameLength = 2048, bool normalise = true);
     void setUserSample (int oscillator, std::shared_ptr<const SampleData> sample);
+    // Replace the whole key/velocity map. null clears it; the oscillator is then
+    // silent in Multisample mode until a new map arrives.
+    void setUserSampleMap (int oscillator, std::shared_ptr<const SampleMap> map);
+    std::shared_ptr<const SampleMap> getSampleMap (int oscillator) const;
     float getSamplePreview (int oscillator, float normalizedPosition) const;
     static std::shared_ptr<const SampleData> makeSample (const juce::AudioBuffer<float>& audio,
                                                        double sampleRate);

@@ -1,14 +1,14 @@
-﻿Anyvoc 0.23.0 · 新手开始
+﻿Anyvoc 0.23.5 · 新手开始
 
 从 PLAY 页面开始：选一个音色，弹奏，再试着调出自己的声音。
 
-本版是 Stage 3A：每个振荡器多了一个 HQ 插值开关（默认关，关着就和 0.19–0.22 逐字节一致），波表编辑器新增公式生成器、ALIGN PHASE、SMOOTH SPECTRUM、CROSSFADE 三个帧工具，导入采样和波表现在会回报源采样率、位深、是否重采样以及失败原因。宿主参数 1,320→1,323（尾部三个 VersionHint 16 的开关）、状态 schema 15→16；前 1,320 个参数与全部路由字段零重排。
-正式无插桩 0.23.0 Release、完整 236 组（79／139／12／6，204.78 秒）、pluginval strictness 5（seed 0x50173ef）已通过。
-四份核心演示与冻结 0.20.4 逐字节相同，27 份缓存回归 audio_bytes_exact 为真；混叠量化报告 14 个用例，24 kHz 源 6 kHz 纯音在 ×1.498 变调下带外能量 −26.39→−42.84 dB。HQ 的 CPU 代价见 docs/AUDIO_QUALITY.md：采样 +4%、颗粒 +41%、16 声部波表 unison +54%。
-本机发行版入口：dist/Anyvoc-0.23.0-Windows/Anyvoc.exe。Windows ZIP 请完整解压，再运行根目录 Anyvoc.exe；不要把隔离诊断 EXE 当作独立版。
-0.22.0、0.21.0、0.20.4、0.20.3、0.20.2 的旧包保持冻结，不覆盖；旧目录存在不表示当前声卡已恢复。
-0.23.0 的云端 CI 已在 main = f4ebac1 上全绿（运行 46310022758：236 组 79／139／12／6 与工具 20／12／7／27 项），证据见 docs/GITHUB-CI-0.23.0.md；0.22.0 在 7f6d8da 上的结论不延伸，后续新提交仍须按各自 HEAD SHA 另核。
-真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收；静音探针不证明实时无掉音。0.23.0 也没有重跑 60 秒实机回调采集。
+本版是 Stage 3B：每个振荡器的模式下拉多了一项 Multisample，导入 .sfz 乐器后，键盘上不同键区和力度会取到不同采样；采样在导入时转成 48 kHz 并嵌进工程，删掉原始采样目录工程仍能还原。`ampeg_*` 只读取校验、不逐区域生效。宿主参数 1,323→1,326（尾部三个 VersionHint 17 的开关）、状态 schema 16→17；前 1,323 个参数与全部路由字段零重排，模式下拉本身仍是三项。
+正式无插桩 0.23.5 Release、完整 251 组（81／144／12／8／6，206.12 秒）、pluginval strictness 5（seed 0xeb4782）已通过。
+四份核心演示与冻结 0.20.4 逐字节相同，27 份缓存回归 audio_bytes_exact 为真；SFZ 支持范围冻结在 docs/SFZ_SUBSET.md（4 header、22 opcode、30 显式忽略、14 条硬性拒绝）。
+本机发行版入口：dist/Anyvoc-0.23.5-Windows/Anyvoc.exe。Windows ZIP 请完整解压，再运行根目录 Anyvoc.exe；不要把隔离诊断 EXE 当作独立版。
+0.23.0、0.22.0、0.21.0、0.20.4、0.20.3、0.20.2 的旧包保持冻结，不覆盖；旧目录存在不表示当前声卡已恢复。
+0.23.5 的提交尚未推送，没有对应的云端 CI 运行；0.23.0 在 f4ebac1 上跑通（运行 46310022758），见 docs/GITHUB-CI-0.23.0.md，该结论只覆盖那一版。
+真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收；静音探针不证明实时无掉音。0.23.5 也没有重跑 60 秒实机回调采集，64 区域／≥50 MB 规模的实测同样没做。
 
 1. 先让它发出声音
 使用独立版 ZIP 时，先完整解压，再双击里面的 Anyvoc.exe，不要在压缩包内运行。
@@ -70,10 +70,10 @@ CC120/CC123 只停止本通道，保留其踏板值：CC120 立即停止，CC123
 
 版本与更多说明
 包内 PLAY 说明见 docs/UI_WORKFLOW.md；完整功能说明见 docs/USER_GUIDE.md。
-本版分项测试与待验范围见 docs/VALIDATION-0.23.0.md，插值质量与 CPU 代价见 docs/AUDIO_QUALITY.md，量化数据见 docs/aliasing-report-0.23.0.json，上一版的目标规则见 docs/MODULATION_TARGETS_V2.md。
-0.23.0 的 HQ 开关在 SYNTH 页每个振荡器的波形下方，标着 HQ；默认关，按钮亮起才启用四点三次插值，只影响这个振荡器。0.22.0 新增的矩阵目标在矩阵页的下拉里，68 个选项按 Off、历史 36 项、新增 32 项的顺序排列；选中后该行立即生效，界面也会给对应旋钮画出调制外环。0.20.2 的绿色电平、0.20 的 PLAY/COPY/采样重启和 0.20.1 启动检查都是旧版证据，不算本轮通过。
-已交付且冻结的旧版本机入口包括 dist/Anyvoc-0.22.0-Windows/Anyvoc.exe 与 dist/Anyvoc-0.20.2-Windows/Anyvoc.exe；使用 ZIP 时先完整解压，再运行 Anyvoc.exe。
-0.23.0 包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.23.0-PackageVerification.json 为准。0.23.0 的云端 CI 已在 f4ebac1 上跑通，见 docs/GITHUB-CI-0.23.0.md；但 0.22.0 的结论不能套用到本版。
+本版分项测试与待验范围见 docs/VALIDATION-0.23.5.md，SFZ 支持范围见 docs/SFZ_SUBSET.md，上一版的质量说明见 docs/AUDIO_QUALITY.md，调制目标规则见 docs/MODULATION_TARGETS_V2.md。
+0.23.5 的模式下拉在 SYNTH 页每个振荡器标题下，四项：Wavetable、Sample、Granular、Multisample。选 Multisample 后点 WAV，或把 .sfz 拖到波形区即可导入；导入成功后会自动切到 Multisample，并且整次导入算一步 UNDO。SFZ 里 ampeg_* 目前不逐区域生效；单份乐器音频累计上限 40 MB，区域上限 512。0.22.0 新增的矩阵目标在矩阵页的下拉里，68 个选项按 Off、历史 36 项、新增 32 项的顺序排列。
+已交付且冻结的旧版本机入口包括 dist/Anyvoc-0.23.0-Windows/Anyvoc.exe、dist/Anyvoc-0.22.0-Windows/Anyvoc.exe 与 dist/Anyvoc-0.20.2-Windows/Anyvoc.exe；使用 ZIP 时先完整解压，再运行 Anyvoc.exe。
+0.23.5 包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.23.5-PackageVerification.json 为准。0.23.5 尚未推送，没有云端 CI 结论；0.23.0 在 f4ebac1 上跑通的结果不能套用到本版。
 真人听音、外接 MIDI、多通道设备和 DAW 仍需另外实测。
 需要自行构建时再看 docs/BUILDING.md。
 如果从源码的 docs 目录打开本文件，上述说明就在同一目录。

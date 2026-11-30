@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "SynthEngine.h"
+#include "SfzInstrument.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -82,6 +83,20 @@ public:
     juce::String getSampleName(int) const;
     std::uint64_t getSampleRevision(int oscillator) const { return oscillator>=0 && oscillator<3 ? sampleRevisions[static_cast<size_t>(oscillator)].load() : 0; }
     float getSamplePreview(int oscillator, float position) const;
+    // Multisample instruments (Stage 3B). An SFZ file is read into a key and
+    // velocity map published to the engine as one unit, so a failed or rejected
+    // import leaves the current instrument untouched. The embedded copy carries
+    // the audio, which keeps a saved project self-contained.
+    ImportReport importSfzWithReport(int, const juce::File&);
+    juce::String getSampleMapName(int) const;
+    int getSampleMapRegionCount(int) const;
+    std::uint64_t getSampleMapRevision(int oscillator) const { return oscillator>=0 && oscillator<3 ? sampleMapRevisions[static_cast<size_t>(oscillator)].load() : 0; }
+    static constexpr int maximumSampleMapRegions = 512;
+    static constexpr juce::int64 maximumSampleMapEncodedBytes = 16 * 1024 * 1024;
+    // The mode choice keeps its three released entries so old projects and host
+    // automation maps stay identical. Choosing a mode therefore writes the SFZ
+    // switch and the classic choice as one undoable step.
+    void setSourceMode(int oscillator, int mode);
     bool assignModulation(int source, int destination, float amount = .25f,
                           const std::function<bool()>& isCurrent = {});
     anyvoc::ModRoute getModulationRoute(int route) const;
@@ -143,11 +158,36 @@ private:
     std::array<std::shared_ptr<const WaveAsset>,3> sampleAssets;
     std::array<std::shared_ptr<const anyvoc::Wavetable>,3> preparedTables;
     std::array<std::shared_ptr<const anyvoc::SampleData>,3> preparedSamples;
+    // One decoded sample, shared by every zone that names it. A zone stores the
+    // audio; the encoded copy is what a self-contained project embeds, and the
+    // relative path is what a referenced library re-reads on load.
+    struct SampleMapSource
+    {
+        juce::String relativePath, name;
+        std::shared_ptr<const WaveAsset> encoded;
+        std::shared_ptr<const anyvoc::SampleData> sample;
+    };
+    // A whole SFZ instrument: the map the engine plays plus everything needed to
+    // save and reload it. The asset is published as one unit so a region that
+    // fails never leaves a half-mounted instrument behind.
+    struct SampleMapAsset
+    {
+        juce::String name;
+        juce::File sourceRoot;
+        bool embedded = true;
+        juce::StringArray warnings;
+        std::shared_ptr<const anyvoc::SampleMap> map;
+        std::vector<SampleMapSource> sources;
+    };
+    std::array<std::shared_ptr<const SampleMapAsset>,3> sampleMapAssets;
+    std::array<std::atomic<std::uint64_t>,3> sampleMapRevisions{};
+    std::shared_ptr<const anyvoc::SampleMap> buildSampleMap(const anyvoc::SfzInstrument&, std::vector<SampleMapSource>&,
+                                                            juce::StringArray&, juce::String& error);
     std::shared_ptr<const WaveAsset> factorySampleAsset;
     std::shared_ptr<const anyvoc::SampleData> factorySample;
     static std::shared_ptr<const WaveAsset> encodeSample(const juce::AudioBuffer<float>&, const juce::String&);
     static std::shared_ptr<const WaveAsset> encodeWavetable(const juce::AudioBuffer<float>&, const juce::String&, bool normalise);
-    struct OscParams { std::atomic<float> *position,*level,*semi,*fine,*unison,*detune,*pan,*mode,*root,*loop,*reverse,*grainSize,*grainDensity,*grainSpray,*highQuality; };
+    struct OscParams { std::atomic<float> *position,*level,*semi,*fine,*unison,*detune,*pan,*mode,*root,*loop,*reverse,*grainSize,*grainDensity,*grainSpray,*highQuality,*multisample; };
     struct EnvParams {
         std::atomic<float> *attack,*decay,*sustain,*release,*delay,*hold,*attackCurve,*decayCurve,*releaseCurve,*tempoSync;
         std::array<std::atomic<float>*,5> divisions;

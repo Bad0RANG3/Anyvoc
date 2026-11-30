@@ -462,8 +462,8 @@ void testEditedWavetableStateAndExport()
                  "Edited additive frame was clipped or normalized");
     }
     auto tree = stateTree (source);
-    require (static_cast<int> (tree.getProperty ("schemaVersion")) == 16,
-             "Edited table state did not use schema version 16");
+    require (static_cast<int> (tree.getProperty ("schemaVersion")) == 17,
+             "Edited table state did not use schema version 17");
     int tables = 0;
     for (int child = 0; child < tree.getNumChildren(); ++child)
         if (const auto table = tree.getChild (child); table.hasType ("WAVETABLE"))
@@ -718,8 +718,8 @@ void testEmbeddedSampleState()
     const auto sampleName = source.getSampleName (0);
     const auto data = save (source);
     const auto tree = stateTree (source);
-    require (static_cast<int> (tree.getProperty ("schemaVersion")) == 16,
-             "Current state was not stored with schema version 16");
+    require (static_cast<int> (tree.getProperty ("schemaVersion")) == 17,
+             "Current state was not stored with schema version 17");
     int samples = 0;
     for (int child = 0; child < tree.getNumChildren(); ++child)
         if (tree.getChild (child).hasType ("SAMPLE"))
@@ -833,6 +833,9 @@ constexpr int extendedDestinationParameterCount = 32 * 2;
 // destination. Any test that walks the host list from the end must subtract it,
 // otherwise it reads the switches as a shifted older block.
 constexpr int highQualityParameterCount = 3;
+// Stage 3B appends one multisample switch per oscillator after the interpolation
+// switches. Same rule: walkers from the end must subtract it as well.
+constexpr int multisampleParameterCount = 3;
 
 bool isExtendedDestinationParameter (const juce::String& id)
 {
@@ -938,8 +941,8 @@ void testVoicingStateAndPresetDefaults()
     AnyvocAudioProcessor restored;
     restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
     expectParameters (restored, expected);
-    require (static_cast<int> (stateTree (restored).getProperty ("schemaVersion")) == 16,
-             "Voicing state did not use the current schema 16");
+    require (static_cast<int> (stateTree (restored).getProperty ("schemaVersion")) == 17,
+             "Voicing state did not use the current schema 17");
     juce::TemporaryFile file (".anyvoc");
     require (source.savePreset (file.getFile()) && restored.loadPreset (file.getFile()),
              "Voicing user preset did not save/load");
@@ -960,7 +963,7 @@ void testVoicingStateAndPresetDefaults()
     for (int index = 0; index < order.size(); ++index)
     {
         const auto* parameter = dynamic_cast<const juce::RangedAudioParameter*> (
-            all[all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 12 - order.size() + index]);
+            all[all.size() - highQualityParameterCount - multisampleParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 12 - order.size() + index]);
         require (parameter != nullptr && parameter->getParameterID() == order[index],
                  "New voicing parameters were inserted into the old host automation order");
     }
@@ -4027,7 +4030,7 @@ void testCrossModulationStateAndParameterCompatibility()
     const auto& all = source.getParameters();
     require (all.size() > 12, "Cross-modulation parameters were not appended");
     const auto* previousLast = dynamic_cast<const juce::RangedAudioParameter*> (
-        all[all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 13]);
+        all[all.size() - highQualityParameterCount - multisampleParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 13]);
     require (previousLast != nullptr && previousLast->getParameterID() == "osc3RandomUnison",
              "Cross-modulation controls were inserted into preexisting host automation order");
     int appended = 0;
@@ -4045,7 +4048,7 @@ void testCrossModulationStateAndParameterCompatibility()
             {
                 auto* parameter = source.apvts.getParameter (prefix + suffix);
                 const auto* atIndex = dynamic_cast<const juce::RangedAudioParameter*> (
-                    all[all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 12 + appended]);
+                    all[all.size() - highQualityParameterCount - multisampleParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount - advancedMatrixParameterCount - 12 + appended]);
                 require (parameter != nullptr && parameter == atIndex && parameter->getNumSteps() == 5
                              && parameter->getVersionHint() == 8 && parameter->getDefaultValue() == 0,
                          "Cross-modulation parameter order, choice range, version hint or default changed");
@@ -4067,8 +4070,8 @@ void testCrossModulationStateAndParameterCompatibility()
         }
     const auto expected = parameters (source);
     const auto state = save (source);
-    require (static_cast<int> (stateTree (source).getProperty ("schemaVersion")) == 16,
-             "Cross-modulation state did not advertise schema 16");
+    require (static_cast<int> (stateTree (source).getProperty ("schemaVersion")) == 17,
+             "Cross-modulation state did not advertise schema 17");
     AnyvocAudioProcessor restored;
     restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
     expectParameters (restored, expected);
@@ -4422,7 +4425,7 @@ void testAdvancedMatrixParameterCompatibility()
     for (int osc = 1; osc <= 3; ++osc) for (int slot = 1; slot <= 2; ++slot)
         append ("osc" + juce::String (osc) + "Warp" + juce::String (slot), { "CrossMode", "CrossSource" });
     const auto& all = processor.getParameters();
-    require (all.size() == legacy.size() + advancedMatrixParameterCount + expandedSourceParameterCount + advancedEnvelopeParameterCount + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount,
+    require (all.size() == legacy.size() + advancedMatrixParameterCount + expandedSourceParameterCount + advancedEnvelopeParameterCount + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount + multisampleParameterCount,
              "Advanced matrix did not append exactly 360 host controls");
     for (int index = 0; index < legacy.size(); ++index)
     {
@@ -4464,7 +4467,7 @@ void testAdvancedMatrixParameterCompatibility()
                 require (parameter->getNumSteps() == (enabled ? 2 : field == 10 ? 10 : 3),
                          "Advanced source/polarity/bypass choice count changed");
         }
-    require (next == all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount, "The complete v0.13 host prefix changed");
+    require (next == all.size() - highQualityParameterCount - multisampleParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount, "The complete v0.13 host prefix changed");
     for (int route = 1; route <= 8; ++route)
     {
         const auto prefix = "mod" + juce::String (route);
@@ -4491,8 +4494,8 @@ void testAdvancedMatrixStateAndMigration()
     setParameter (source, "master", .41f);
     const auto expected = parameters (source);
     const auto state = save (source);
-    require (static_cast<int> (stateTree (source).getProperty ("schemaVersion")) == 16,
-             "Advanced matrix state did not advertise schema 16");
+    require (static_cast<int> (stateTree (source).getProperty ("schemaVersion")) == 17,
+             "Advanced matrix state did not advertise schema 17");
     AnyvocAudioProcessor restored;
     restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
     expectParameters (restored, expected);
@@ -5132,7 +5135,7 @@ void testExpandedSourceParameterCompatibility()
     require (anyvoc::lfoCount == 10 && anyvoc::macroCount == 8 && anyvoc::modulationSourceCount == 25,
              "Expanded modulator/source counts changed");
     const auto& all = processor.getParameters();
-    int next = all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount;
+    int next = all.size() - highQualityParameterCount - multisampleParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount - expandedSourceParameterCount;
     const auto parameter = [&] (const juce::String& id)
     {
         auto* result = dynamic_cast<juce::RangedAudioParameter*> (all[next++]);
@@ -5191,7 +5194,7 @@ void testExpandedSourceParameterCompatibility()
                 require (old->convertFrom0to1 (value / 9.0f) == value, "A legacy source index was renumbered");
         }
     }
-    require (next == all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount, "The v0.14 source controls moved from their frozen 396-parameter block");
+    require (next == all.size() - highQualityParameterCount - multisampleParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount - advancedEnvelopeParameterCount, "The v0.14 source controls moved from their frozen 396-parameter block");
 }
 
 void testExpandedSourceStateValidation()
@@ -5820,7 +5823,7 @@ void testAdvancedEnvelopeParameterCompatibility()
 {
     AnyvocAudioProcessor processor;
     const auto& all = processor.getParameters();
-    require (all.size() == 1018 + advancedEnvelopeParameterCount + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount, "Advanced envelopes did not append exactly 48 controls after v0.14");
+    require (all.size() == 1018 + advancedEnvelopeParameterCount + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount + multisampleParameterCount, "Advanced envelopes did not append exactly 48 controls after v0.14");
     int next = 1018;
     const std::array<int, 5> divisionDefaults { 0, 3, 0, 5, 5 };
     const juce::StringArray divisions { "Instant", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars",
@@ -5867,7 +5870,7 @@ void testAdvancedEnvelopeParameterCompatibility()
                      "An existing ADSR parameter changed its host range/version: " + id.toStdString());
         }
     }
-    require (next == all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount, "Advanced envelope verification missed a tail parameter");
+    require (next == all.size() - highQualityParameterCount - multisampleParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount - lfoMotionParameterCount, "Advanced envelope verification missed a tail parameter");
 }
 
 void testAdvancedEnvelopeStateAndMigration()
@@ -5883,7 +5886,7 @@ void testAdvancedEnvelopeStateAndMigration()
     setParameter (source, "ampAttack", .12345f); setParameter (source, "env4Release", .45678f);
     const auto expected = parameters (source);
     const auto current = stateTree (source);
-    require (static_cast<int> (current.getProperty ("schemaVersion")) == 16, "Envelope state did not advertise schema 16");
+    require (static_cast<int> (current.getProperty ("schemaVersion")) == 17, "Envelope state did not advertise schema 17");
     AnyvocAudioProcessor restored;
     restore (restored, current); expectParameters (restored, expected, "Advanced envelope DAW roundtrip");
     juce::TemporaryFile file (".anyvoc");
@@ -6248,7 +6251,7 @@ void testLfoMotionParameterCompatibility()
 {
     AnyvocAudioProcessor processor;
     const auto& all = processor.getParameters();
-    require (all.size() == 1066 + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount, "LFO motion must append 116 parameters after the frozen v0.15 prefix");
+    require (all.size() == 1066 + lfoMotionParameterCount + chaosParameterCount + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount + multisampleParameterCount, "LFO motion must append 116 parameters after the frozen v0.15 prefix");
     int next = 1066;
     const auto parameter = [&] (const juce::String& id)
     {
@@ -6296,7 +6299,7 @@ void testLfoMotionParameterCompatibility()
         const auto prefix = "mod" + juce::String (route);
         toggle (prefix + "LfoPhaseEnabled"); choice (prefix + "LfoPhaseTarget", destinations);
     }
-    require (next == all.size() - highQualityParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount, "LFO motion parameter verification missed appended controls");
+    require (next == all.size() - highQualityParameterCount - multisampleParameterCount - extendedDestinationParameterCount - macroDestinationParameterCount - chaosParameterCount, "LFO motion parameter verification missed appended controls");
 }
 
 void testLfoMotionStateAndMigration()
@@ -6312,7 +6315,7 @@ void testLfoMotionStateAndMigration()
     require (count == lfoMotionParameterCount, "LFO motion state fixture missed appended controls");
     const auto expected = parameters (source);
     const auto current = stateTree (source);
-    require (static_cast<int> (current.getProperty ("schemaVersion")) == 16, "LFO motion state must use schema 16");
+    require (static_cast<int> (current.getProperty ("schemaVersion")) == 17, "LFO motion state must use schema 17");
     AnyvocAudioProcessor restored; restore (restored, current); expectParameters (restored, expected, "LFO motion DAW roundtrip");
     juce::TemporaryFile preset (".anyvoc");
     require (source.savePreset (preset.getFile()) && restored.loadPreset (preset.getFile()), "LFO motion preset file failed to roundtrip");
@@ -6748,7 +6751,7 @@ void testChaosParameterCompatibilityAndState()
 {
     AnyvocAudioProcessor source;
     const auto& all = source.getParameters();
-    require (all.size() == 1192 + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount, "Chaos must append ten parameters after the frozen 1182-parameter prefix");
+    require (all.size() == 1192 + macroDestinationParameterCount + extendedDestinationParameterCount + highQualityParameterCount + multisampleParameterCount, "Chaos must append ten parameters after the frozen 1182-parameter prefix");
     for (int index = 0; index < 10; ++index)
     {
         const auto prefix = "lfo" + juce::String (index + 1);
@@ -6771,7 +6774,7 @@ void testChaosParameterCompatibilityAndState()
     }
     const auto current = stateTree (source);
     const auto expected = parameters (source);
-    require (static_cast<int> (current.getProperty ("schemaVersion")) == 16, "Chaos state must use schema 16");
+    require (static_cast<int> (current.getProperty ("schemaVersion")) == 17, "Chaos state must use schema 17");
     AnyvocAudioProcessor restored; restore (restored, current); expectParameters (restored, expected, "Chaos DAW roundtrip");
     juce::TemporaryFile file (".anyvoc");
     require (source.savePreset (file.getFile()) && restored.loadPreset (file.getFile()), "Chaos preset file roundtrip failed");
@@ -6791,16 +6794,16 @@ void testChaosParameterCompatibilityAndState()
     {
         const auto id = "lfo" + juce::String (index) + "Chaos";
         auto missing = current.createCopy(); missing.removeChild (missing.getChildWithProperty ("id", id), nullptr);
-        restore (restored, missing); require (save (restored) == retained, "Schema 16 accepted missing " + id.toStdString());
+        restore (restored, missing); require (save (restored) == retained, "Schema 17 accepted missing " + id.toStdString());
         auto duplicate = current.createCopy(); duplicate.addChild (duplicate.getChildWithProperty ("id", id).createCopy(), -1, nullptr);
-        restore (restored, duplicate); require (save (restored) == retained, "Schema 16 accepted duplicate " + id.toStdString());
+        restore (restored, duplicate); require (save (restored) == retained, "Schema 17 accepted duplicate " + id.toStdString());
         for (const auto* invalid : { "NaN", "Infinity", "invalid" })
         {
             auto bad = current.createCopy(); bad.getChildWithProperty ("id", id).setProperty ("value", invalid, nullptr);
             restore (restored, bad); require (save (restored) == retained, "Malformed Chaos partially replaced the live state");
         }
     }
-    auto future = current.createCopy(); future.setProperty ("schemaVersion", 17, nullptr);
+    auto future = current.createCopy(); future.setProperty ("schemaVersion", 18, nullptr);
     restore (restored, future); require (save (restored) == retained, "Unknown future schema was accepted");
     require (source.getProgramName (24) == "Motion / Butterfly Current" && source.getProgramName (25) == "Texture / Spiral Drift",
              "Chaos presets displaced existing factory indices");
@@ -7183,7 +7186,7 @@ void testMacroDestinationCompatibilityAndState()
 {
     AnyvocAudioProcessor source;
     const auto& all = source.getParameters();
-    require (all.size() == 1256 + extendedDestinationParameterCount + highQualityParameterCount && anyvoc::legacyModulationDestinationCount == 36 && anyvoc::modulationDestinationCount == 68,
+    require (all.size() == 1256 + extendedDestinationParameterCount + highQualityParameterCount + multisampleParameterCount && anyvoc::legacyModulationDestinationCount == 36 && anyvoc::modulationDestinationCount == 68,
              "Macro destinations must append exactly 64 controls after the complete 1192-parameter prefix");
     for (int index = 0; index < 1192; ++index)
     {
@@ -7227,7 +7230,7 @@ void testMacroDestinationCompatibilityAndState()
              "Macro destination helper boundaries overlap legacy destinations or accept invalid indices");
     clearMatrixHistory (source);
     const auto current = stateTree (source);
-    require (static_cast<int> (current.getProperty ("schemaVersion")) == 16, "Current state must use schema 16");
+    require (static_cast<int> (current.getProperty ("schemaVersion")) == 17, "Current state must use schema 17");
     AnyvocAudioProcessor restored;
     restore (restored, current);
     for (int row = 0; row < 32; ++row) expectMatrixPayload (restored, row, matrixPayload (source, row));
@@ -7702,7 +7705,7 @@ void testRouteCopyPayloadHistoryAndPersistence()
     using Status = AnyvocAudioProcessor::ModulationCopyStatus;
     PresetTestDirectory files;
     AnyvocAudioProcessor processor;
-    require (processor.getParameters().size() == 1323 && static_cast<int> (stateTree (processor).getProperty ("schemaVersion")) == 16,
+    require (processor.getParameters().size() == 1326 && static_cast<int> (stateTree (processor).getProperty ("schemaVersion")) == 17,
              "Route copy unexpectedly changed the host layout or state schema");
     configureMatrixPayload (processor, 0);
     // An Off, bypassed draft still owns all its remembered selectors and depth.
@@ -10163,10 +10166,10 @@ void testExtendedDestinationsCompatibilityAndSchema16()
 {
     AnyvocAudioProcessor source;
     const auto& all = source.getParameters();
-    require (all.size() == 1323 && anyvoc::modulationDestinationCount == 68
+    require (all.size() == 1326 && anyvoc::modulationDestinationCount == 68
                  && anyvoc::extendedModulationDestinationFirst == 36
                  && anyvoc::extendedModulationDestinationCount == 32,
-             "Extended destinations plus the interpolation switches must append 67 parameters (1256 -> 1323)");
+             "Extended destinations plus the interpolation and multisample switches must append 70 parameters (1256 -> 1326)");
     for (int index = 0; index < 1256; ++index)
     {
         auto* p = dynamic_cast<juce::RangedAudioParameter*> (all[index]);
@@ -10216,9 +10219,18 @@ void testExtendedDestinationsCompatibilityAndSchema16()
                      && p->getDefaultValue() == 0.0f && p->getNumSteps() == 2,
                  "Interpolation switch layout mismatch at " + id.toStdString());
     }
+    // Stage 3B tail: the three multisample switches close the list at hint 17.
+    for (int oscillator = 0; oscillator < 3; ++oscillator)
+    {
+        auto* p = dynamic_cast<juce::RangedAudioParameter*> (all[1323 + oscillator]);
+        const auto id = "osc" + juce::String (oscillator + 1) + "Multisample";
+        require (p != nullptr && p->getParameterID() == id && p->getVersionHint() == 17
+                     && p->getDefaultValue() == 0.0f && p->getNumSteps() == 2,
+                 "Multisample switch layout mismatch at " + id.toStdString());
+    }
     clearMatrixHistory (source);
     const auto current = stateTree (source);
-    require (static_cast<int> (current.getProperty ("schemaVersion")) == 16, "Extended destinations must write schemaVersion=16");
+    require (static_cast<int> (current.getProperty ("schemaVersion")) == 17, "Extended destinations must write schemaVersion=17");
     AnyvocAudioProcessor restored;
     restore (restored, current);
     for (int row = 0; row < 32; ++row)
@@ -10228,8 +10240,8 @@ void testExtendedDestinationsCompatibilityAndSchema16()
     }
     juce::TemporaryFile presetFile (".anyvoc");
     require (source.savePreset (presetFile.getFile()) && restored.loadPreset (presetFile.getFile()),
-             "Schema 16 .anyvoc preset roundtrip failed");
-    expectParameters (restored, parameters (source), "Schema 16 file roundtrip");
+             "Schema 17 .anyvoc preset roundtrip failed");
+    expectParameters (restored, parameters (source), "Schema 17 file roundtrip");
 
     // Authentic Schema 14 migration over active extended destinations
     AnyvocAudioProcessor legacy14;
@@ -10246,7 +10258,7 @@ void testExtendedDestinationsCompatibilityAndSchema16()
         require (plainParameter (restored, "mod" + juce::String (row + 1) + "ExtEnabled") == 0.0f,
                  "Schema 14 migration retained active ExtEnabled");
 
-    // Atomic rejection of incomplete, duplicate or non-finite Schema 16 states
+    // Atomic rejection of incomplete, duplicate or non-finite Schema 17 states
     const auto retained = save (restored);
     for (const int row : { 1, 16, 32 })
         for (const auto* suffix : { "ExtEnabled", "ExtTarget" })
@@ -10255,19 +10267,19 @@ void testExtendedDestinationsCompatibilityAndSchema16()
             auto missing = current.createCopy();
             missing.removeChild (missing.getChildWithProperty ("id", id), nullptr);
             restore (restored, missing);
-            require (save (restored) == retained, "Schema 16 accepted missing " + id.toStdString());
+            require (save (restored) == retained, "Schema 17 accepted missing " + id.toStdString());
 
             auto duplicate = current.createCopy();
             duplicate.addChild (duplicate.getChildWithProperty ("id", id).createCopy(), -1, nullptr);
             restore (restored, duplicate);
-            require (save (restored) == retained, "Schema 16 accepted duplicate " + id.toStdString());
+            require (save (restored) == retained, "Schema 17 accepted duplicate " + id.toStdString());
 
             for (const auto* bad : { "NaN", "Infinity", "0abc" })
             {
                 auto malformed = current.createCopy();
                 malformed.getChildWithProperty ("id", id).setProperty ("value", bad, nullptr);
                 restore (restored, malformed);
-                require (save (restored) == retained, "Schema 16 accepted malformed " + id.toStdString());
+                require (save (restored) == retained, "Schema 17 accepted malformed " + id.toStdString());
             }
         }
 }
@@ -10561,6 +10573,427 @@ void testHighQualityInterpolationSwitches()
             require (traditional.getSample (channel, n) == repeat.getSample (channel, n),
                      "Traditional interpolation was not reproducible");
 }
+
+juce::File writeSfzInstrument (const juce::File& directory, const juce::String& name, const juce::String& text)
+{
+    auto file = directory.getChildFile (name);
+    require (file.replaceWithText (text), "Could not write the SFZ fixture");
+    return file;
+}
+
+// Host automation is normalised, so a float parameter cannot always survive a
+// save/restore byte for byte. State roundtrips therefore compare the parameter
+// values within tolerance and the asset subtrees exactly.
+void expectAssetSubtreesMatch (const juce::ValueTree& expected, const juce::ValueTree& actual, const std::string& context)
+{
+    for (int index = 0; index < expected.getNumChildren(); ++index)
+    {
+        const auto child = expected.getChild (index);
+        if (child.hasType ("PARAM"))
+            continue;
+
+        juce::ValueTree match;
+        for (int candidate = 0; candidate < actual.getNumChildren() && ! match.isValid(); ++candidate)
+        {
+            const auto other = actual.getChild (candidate);
+            if (other.hasType (child.getType()) && other.getProperty ("osc") == child.getProperty ("osc"))
+                match = other;
+        }
+
+        const auto type = child.getType().toString().toStdString();
+        require (match.isValid(), "A restored state lost its " + type + " subtree " + context);
+        require (match.isEquivalentTo (child), "A restored state changed its " + type + " subtree " + context);
+    }
+}
+
+// A render keeps whatever voice was already sounding, so every measurement
+// first releases the previous note and lets its tail decay away.
+juce::AudioBuffer<float> playMultisampleNote (AnyvocAudioProcessor& processor, int note, float velocity,
+                                              int samples = 4096)
+{
+    render (processor, 8192, { { 0, juce::MidiMessage::allNotesOff (1) } });
+    return render (processor, samples, { { 0, juce::MidiMessage::noteOn (1, note, velocity) } });
+}
+
+void testSfzImportBuildsPlayableMultisample()
+{
+    // Stage 3B: an SFZ instrument becomes one shared, immutable SampleMap. Two
+    // velocity layers share a single WAV, so the importer must decode it once.
+    PresetTestDirectory files;
+    const auto sfzDirectory = files.directory.getChildFile ("Instrument");
+    require (sfzDirectory.createDirectory(), "Could not create the SFZ fixture folder");
+    const auto samples = sfzDirectory.getChildFile ("Samples");
+    require (samples.createDirectory(), "Could not create the SFZ sample folder");
+    writeStereoTestWav (samples.getChildFile ("low.wav"), 48000.0, 24000, 2, 220.0, 330.0);
+    writeStereoTestWav (samples.getChildFile ("high.wav"), 44100.0, 22050, 1, 440.0, 440.0);
+
+    // The soft layer is attenuated to silence so a velocity layer that plays
+    // outside its range is measurable as missing sound, not as a wrong pitch.
+    const auto instrument = writeSfzInstrument (sfzDirectory, "Keys.sfz",
+        "<control> default_path=Samples\n"
+        "<group> ampeg_attack=0.01 ampeg_release=0.2\n"
+        "<region> sample=low.wav lokey=36 hikey=59 pitch_keycenter=48 lovel=1 hivel=64 volume=-96\n"
+        "<region> sample=low.wav lokey=36 hikey=59 pitch_keycenter=48 lovel=65 hivel=127 tune=-12 pan=-40\n"
+        "<region> sample=high.wav lokey=60 hikey=96 pitch_keycenter=84 loop_mode=loop_continuous loop_start=100 loop_end=900\n"
+        "<region> sample=low.wav key=0 vel=1\n");
+
+    AnyvocAudioProcessor processor;
+    audibleSettings (processor);
+    setParameter (processor, "osc2Level", 0.0f);
+    setParameter (processor, "osc3Level", 0.0f);
+    setParameter (processor, "subLevel", 0.0f);
+    setParameter (processor, "noiseLevel", 0.0f);
+    const std::array<std::uint64_t, 3> initialRevisions {
+        processor.getSampleMapRevision (0), processor.getSampleMapRevision (1), processor.getSampleMapRevision (2) };
+    require (processor.getSampleMapName (0) == "Drop an SFZ instrument"
+                 && processor.getSampleMapRegionCount (0) == 0,
+             "An empty multisample slot reported an instrument");
+
+    const auto report = processor.importSfzWithReport (0, instrument);
+    require (report.success, "The SFZ fixture did not import: " + report.message.toStdString());
+    require (report.message == "Loaded 4 regions from 2 samples.",
+             "The SFZ import report was unexpected: " + report.message.toStdString());
+    require (processor.getSampleMapName (0) == "Keys" && processor.getSampleMapRegionCount (0) == 4,
+             "The SFZ import did not publish its regions");
+    require (report.sourceChannels == 2 && std::abs (report.sourceSampleRate - 48000.0) < 1.0,
+             "The SFZ import report lost its source format");
+    require (processor.getSampleMapRevision (0) > initialRevisions[0]
+                 && processor.getSampleMapRevision (1) == initialRevisions[1]
+                 && processor.getSampleMapRevision (2) == initialRevisions[2],
+             "The SFZ import touched the wrong oscillator revisions");
+    require (processor.getUndoCount() == 1, "An SFZ import was not one undoable action");
+
+    // A multisample preview comes from the first zone with audio, not from a
+    // per-oscillator WAV, so the waveform display keeps working without one.
+    std::array<float, 65> preview {};
+    for (int point = 0; point <= 64; ++point)
+        preview[static_cast<size_t> (point)] = processor.getSamplePreview (0, point / 64.0f);
+    require (std::any_of (preview.begin(), preview.end(), [] (float v) { return std::abs (v) > .001f; }),
+             "A multisample instrument produced no preview");
+
+    // Selecting the fourth source state flips the multisample switch and leaves
+    // the three-entry automatable choice exactly where it was.
+    processor.setSourceMode (0, 3);
+    require (plainParameter (processor, "osc1Multisample") > .5f && plainParameter (processor, "osc1Mode") < .5f,
+             "Selecting Multisample rewrote the automatable source choice");
+    processor.setSourceMode (0, 1);
+    require (plainParameter (processor, "osc1Multisample") < .5f
+                 && std::abs (plainParameter (processor, "osc1Mode") - 1.0f) < .01f,
+             "Leaving Multisample did not restore a classic source choice");
+    processor.setSourceMode (0, 3);
+
+    processor.prepareToPlay (48000, 128);
+    // The tuned low region, the looping high region and a middle key that only
+    // the loop region answers must all make sound through the map.
+    for (const int note : { 48, 66, 90 })
+    {
+        const auto audio = playMultisampleNote (processor, note, .8f);
+        require (rms (audio) > .005, "A multisample key region rendered silence at note " + std::to_string (note));
+    }
+
+    // Velocity layers: the loud layer answers above velocity 64 and the soft
+    // layer is attenuated to silence, so a layer leak would be audible here.
+    const auto loud = playMultisampleNote (processor, 48, .9f);
+    require (rms (loud) > .005, "The loud velocity layer rendered silence");
+    const auto soft = playMultisampleNote (processor, 48, .2f);
+    require (rms (soft) < 1.0e-4, "A velocity layer played outside its range");
+
+    // A rejected import must leave the published instrument untouched.
+    const auto before = save (processor);
+    const auto undoBefore = processor.getUndoCount();
+    const auto rejected = processor.importSfzWithReport (0, samples.getChildFile ("low.wav"));
+    require (! rejected.success && rejected.message.contains ("must be .sfz files"),
+             "A non-SFZ file imported as a multisample");
+    require (save (processor) == before && processor.getUndoCount() == undoBefore,
+             "A rejected SFZ import changed the sound or the undo stack");
+}
+
+void testSfzImportRejectionsAreSafe()
+{
+    PresetTestDirectory files;
+    const auto root = files.directory.getChildFile ("Rejected");
+    require (root.createDirectory(), "Could not create the rejected SFZ folder");
+    writeStereoTestWav (root.getChildFile ("tone.wav"), 48000.0, 2400, 1, 220.0, 220.0);
+    require (root.getChildFile ("zero.sfz").replaceWithText (""), "Could not create an empty SFZ fixture");
+    root.getChildFile ("corrupt.wav").replaceWithText ("RIFF\x10\x00\x00\x00WAVEfmt corrupted");
+    // An unreadable but existing file: replaceWithData with zero bytes deletes
+    // the file, which would exercise the missing-file path instead.
+    root.getChildFile ("empty.wav").replaceWithData ("x", 1);
+    files.directory.getChildFile ("outside.wav").replaceWithText ("not audio");
+
+    AnyvocAudioProcessor processor;
+    const auto original = save (processor);
+    const auto expectRejected = [&] (const juce::File& file, const juce::String& fragment, int slot = 0)
+    {
+        const auto report = processor.importSfzWithReport (slot, file);
+        require (! report.success, "An invalid SFZ fixture imported: " + file.getFileName().toStdString());
+        require (report.message.contains (fragment),
+                 "The SFZ rejection lost its reason (" + file.getFileName().toStdString() + "): "
+                     + report.message.toStdString());
+        require (save (processor) == original && processor.getUndoCount() == 0,
+                 "A rejected SFZ import changed the sound or created a history step");
+    };
+
+    expectRejected (root.getChildFile ("missing.sfz"), "does not exist");
+    expectRejected (root.getChildFile ("zero.sfz"), "between 1 byte and 2 MB");
+    expectRejected (root.getChildFile ("tone.wav"), "must be .sfz files");
+    expectRejected (writeSfzInstrument (root, "noregion.sfz", "<control> default_path=.\n"), "any <region>");
+    expectRejected (writeSfzInstrument (root, "nosample.sfz", "<region> lokey=0 hikey=127\n"), "no sample was given");
+    expectRejected (writeSfzInstrument (root, "escape.sfz", "<region> sample=../outside.wav\n"),
+                    "leaves the instrument folder");
+    expectRejected (writeSfzInstrument (root, "absolute.sfz", "<region> sample=C:\\Windows\\win.wav\n"),
+                    "leaves the instrument folder");
+    expectRejected (writeSfzInstrument (root, "gone.sfz", "<region> sample=nowhere.wav\n"), "is missing");
+    expectRejected (writeSfzInstrument (root, "unsupportedpath.sfz",
+                        "<control> default_path=../elsewhere\n<region> sample=tone.wav\n"),
+                    "default_path may not leave the instrument folder");
+    expectRejected (writeSfzInstrument (root, "badkeys.sfz",
+                        "<region> sample=tone.wav lokey=80 hikey=40\n"), "lokey is above hikey");
+    expectRejected (writeSfzInstrument (root, "badloop.sfz",
+                        "<region> sample=tone.wav loop_mode=loop_continuous loop_start=900 loop_end=100\n"),
+                    "loop_start before loop_end");
+    expectRejected (writeSfzInstrument (root, "badvel.sfz", "<region> sample=tone.wav lovel=100 hivel=10\n"),
+                    "lovel is above hivel");
+    expectRejected (writeSfzInstrument (root, "badpan.sfz", "<region> sample=tone.wav pan=400\n"),
+                    "pan must be -100..100");
+    expectRejected (writeSfzInstrument (root, "corruptwav.sfz", "<region> sample=corrupt.wav\n"),
+                    "could not be read as audio");
+    expectRejected (writeSfzInstrument (root, "emptywav.sfz", "<region> sample=empty.wav\n"),
+                    "could not be read as audio");
+    expectRejected (writeSfzInstrument (root, "tone.sfz", "<region> sample=tone.wav\n"), "Oscillator", 3);
+
+    juce::StringArray manyRegions;
+    for (int region = 0; region < 600; ++region)
+        manyRegions.add ("<region> sample=tone.wav lokey=" + juce::String (region % 128)
+                         + " hikey=" + juce::String (region % 128) + "\n");
+    expectRejected (writeSfzInstrument (root, "toomany.sfz", manyRegions.joinIntoString ("")),
+                    "more than 512 regions");
+    require (processor.getSampleMapName (1) == "Drop an SFZ instrument",
+             "A rejected import published an instrument name");
+}
+
+void testSampleMapStateRoundtripEmbedsAudio()
+{
+    PresetTestDirectory files;
+    const auto directory = files.directory.getChildFile ("Roundtrip");
+    require (directory.createDirectory(), "Could not create the roundtrip SFZ folder");
+    writeStereoTestWav (directory.getChildFile ("a.wav"), 48000.0, 12000, 1, 300.0, 300.0);
+    writeStereoTestWav (directory.getChildFile ("b.wav"), 24000.0, 6000, 2, 150.0, 450.0);
+    const auto instrument = writeSfzInstrument (directory, "Roundtrip.sfz",
+        "<region> sample=a.wav lokey=0 hikey=59 pitch_keycenter=48\n"
+        "<region> sample=b.wav lokey=60 hikey=71 volume=6 pan=30 tune=7\n"
+        "<region> sample=b.wav lokey=72 hikey=127 loop_mode=loop_continuous loop_start=10 loop_end=400\n");
+
+    AnyvocAudioProcessor source;
+    require (source.importSfzWithReport (1, instrument).success, "Could not import the roundtrip SFZ");
+    source.setSourceMode (1, 3);
+    const auto state = save (source);
+    const auto revision = source.getSampleMapRevision (1);
+
+    AnyvocAudioProcessor restored;
+    restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    require (restored.getSampleMapName (1) == "Roundtrip" && restored.getSampleMapRegionCount (1) == 3,
+             "A restored project lost its multisample instrument");
+    require (plainParameter (restored, "osc2Multisample") > .5f,
+             "A restored project lost the multisample source switch");
+    expectParameters (restored, parameters (source), "after restoring a multisample project");
+    expectAssetSubtreesMatch (stateTree (source), stateTree (restored), "after restoring a multisample project");
+    restored.prepareToPlay (48000, 128);
+    for (const int note : { 48, 60, 72 })
+    {
+        const auto audio = playMultisampleNote (restored, note, .7f);
+        require (rms (audio) > .001, "A restored multisample zone was silent at note " + std::to_string (note));
+    }
+
+    // The embedded audio must survive the disappearance of the source folder.
+    require (directory.deleteRecursively(), "Could not delete the roundtrip SFZ sources");
+    AnyvocAudioProcessor reopened;
+    reopened.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    require (reopened.getSampleMapRegionCount (1) == 3,
+             "A project depended on its SFZ source files instead of embedded audio");
+    require (reopened.getSampleMapRevision (1) > 0 && revision > 0, "A restored multisample kept no revision");
+    reopened.prepareToPlay (48000, 128);
+    for (const int note : { 48, 60, 72 })
+    {
+        const auto audio = playMultisampleNote (reopened, note, .7f);
+        require (rms (audio) > .001, "An embedded multisample zone was silent after its source was deleted");
+    }
+
+    // A .anyvoc preset carries the same instrument and reloads from disk.
+    const auto presetFile = files.directory.getChildFile ("Embedded Multisample.anyvoc");
+    require (source.savePreset (presetFile), "Could not save a multisample preset");
+    AnyvocAudioProcessor loaded;
+    require (loaded.loadPreset (presetFile) && loaded.getSampleMapRegionCount (1) == 3,
+             "A multisample preset lost its instrument");
+    expectParameters (loaded, parameters (source), "after loading a multisample preset");
+    expectAssetSubtreesMatch (stateTree (source), stateTree (loaded), "after loading a multisample preset");
+}
+
+void testSampleMapStateRejections()
+{
+    PresetTestDirectory files;
+    const auto directory = files.directory.getChildFile ("Rejections");
+    require (directory.createDirectory(), "Could not create the rejection SFZ folder");
+    writeStereoTestWav (directory.getChildFile ("tone.wav"), 48000.0, 4800, 1, 200.0, 200.0);
+    const auto instrument = writeSfzInstrument (directory, "Tone.sfz",
+        "<region> sample=tone.wav lokey=40 hikey=80 pitch_keycenter=60\n");
+    AnyvocAudioProcessor source;
+    require (source.importSfzWithReport (0, instrument).success, "Could not import the rejection fixture");
+    const auto state = save (source);
+
+    const auto restoreRejects = [&] (const juce::ValueTree& broken, const char* context)
+    {
+        AnyvocAudioProcessor target;
+        const auto guard = save (target);
+        restore (target, broken);
+        require (save (target) == guard, context);
+        require (target.getSampleMapName (0) == "Drop an SFZ instrument"
+                     && target.getSampleMapRegionCount (0) == 0,
+                 context);
+    };
+
+    // A schema-16 project has no SAMPLEMAP node at all and must still load.
+    {
+        auto tree = stateTree (source);
+        const auto mapIndex = tree.indexOf (tree.getChildWithName ("SAMPLEMAP"));
+        require (mapIndex >= 0, "The fixture had no SAMPLEMAP node");
+        tree.removeChild (mapIndex, nullptr);
+        tree.setProperty ("schemaVersion", 16, nullptr);
+        AnyvocAudioProcessor target;
+        restore (target, tree);
+        require (target.getSampleMapRegionCount (0) == 0, "A schema-16 project invented a multisample");
+    }
+    // A SAMPLEMAP node inside a pre-17 project is an unknown child and is refused.
+    {
+        auto tree = stateTree (source);
+        tree.setProperty ("schemaVersion", 16, nullptr);
+        restoreRejects (tree, "A pre-17 project accepted a multisample node");
+    }
+    {
+        auto tree = stateTree (source);
+        tree.getChildWithName ("SAMPLEMAP").getChild (0).removeProperty ("wav", nullptr);
+        restoreRejects (tree, "An embedded multisample without audio was accepted");
+    }
+    {
+        auto tree = stateTree (source);
+        auto zone = tree.getChildWithName ("SAMPLEMAP").getChildWithName ("ZONE");
+        require (zone.isValid(), "The fixture had no ZONE node");
+        zone.setProperty ("lowKey", 100, nullptr);
+        zone.setProperty ("highKey", 20, nullptr);
+        restoreRejects (tree, "A zone whose key range was inverted was accepted");
+    }
+    {
+        auto tree = stateTree (source);
+        auto zone = tree.getChildWithName ("SAMPLEMAP").getChildWithName ("ZONE");
+        require (zone.isValid(), "The fixture had no ZONE node");
+        zone.setProperty ("lowVelocity", 100, nullptr);
+        zone.setProperty ("highVelocity", 10, nullptr);
+        restoreRejects (tree, "A zone whose velocity range was inverted was accepted");
+    }
+    {
+        auto tree = stateTree (source);
+        auto zone = tree.getChildWithName ("SAMPLEMAP").getChildWithName ("ZONE");
+        require (zone.isValid(), "The fixture had no ZONE node");
+        zone.setProperty ("keyCenter", 200, nullptr);
+        restoreRejects (tree, "A zone with an out-of-range key centre was accepted");
+    }
+    {
+        auto tree = stateTree (source);
+        auto zone = tree.getChildWithName ("SAMPLEMAP").getChildWithName ("ZONE");
+        require (zone.isValid(), "The fixture had no ZONE node");
+        zone.setProperty ("source", 9, nullptr);
+        restoreRejects (tree, "A zone pointing at a missing source was accepted");
+    }
+    {
+        auto tree = stateTree (source);
+        auto zone = tree.getChildWithName ("SAMPLEMAP").getChildWithName ("ZONE");
+        require (zone.isValid(), "The fixture had no ZONE node");
+        zone.setProperty ("loopStart", "12abc", nullptr);
+        restoreRejects (tree, "A zone with an unparsable loop start was accepted");
+    }
+    {
+        auto tree = stateTree (source);
+        auto map = tree.getChildWithName ("SAMPLEMAP");
+        while (map.getNumChildren() > 0)
+            map.removeChild (map.getNumChildren() - 1, nullptr);
+        restoreRejects (tree, "A multisample without sources or zones was accepted");
+    }
+    {
+        auto tree = stateTree (source);
+        const auto map = tree.getChildWithName ("SAMPLEMAP");
+        tree.addChild (map.createCopy(), -1, nullptr);
+        restoreRejects (tree, "A duplicated multisample slot was accepted");
+    }
+    {
+        auto tree = stateTree (source);
+        tree.getChildWithName ("SAMPLEMAP").getChildWithName ("SOURCE")
+            .setProperty ("wav", juce::String ("not base64 audio"), nullptr);
+        restoreRejects (tree, "A multisample source with corrupt audio was accepted");
+    }
+}
+
+void testSourceModeEditorAndHistory()
+{
+    PresetTestDirectory files;
+    const auto directory = files.directory.getChildFile ("Editor");
+    require (directory.createDirectory(), "Could not create the editor SFZ folder");
+    writeStereoTestWav (directory.getChildFile ("tone.wav"), 48000.0, 4800, 1, 260.0, 260.0);
+    const auto instrument = writeSfzInstrument (directory, "Editor.sfz",
+        "<region> sample=tone.wav lokey=0 hikey=127 pitch_keycenter=60\n");
+
+    AnyvocAudioProcessor processor;
+    auto editor = std::make_unique<AnyvocAudioProcessorEditor> (processor);
+    editor->setVisible (true);
+    editor->setSize (1120, 760);
+    showSynthForTest (*editor);
+    refreshEditorTimers();
+
+    auto* modeBox = findComponent<juce::ComboBox> (*editor, "osc1SourceMode");
+    require (modeBox != nullptr && modulationControlVisible (modeBox), "The four-state source selector was missing");
+    require (modeBox->getNumItems() == 4, "The source selector lost its four states");
+    require (modeBox->getSelectedItemIndex() == 0, "The source selector did not start on Wavetable");
+
+    modeBox->setSelectedItemIndex (1, juce::sendNotificationSync);
+    require (std::abs (plainParameter (processor, "osc1Mode") - 1.0f) < .01f
+                 && plainParameter (processor, "osc1Multisample") < .5f,
+             "Choosing Sample from the selector did not write the classic source choice");
+    require (processor.getUndoCount() == 1, "One selector change was not one undoable action");
+    expectHistoryResult (processor.undoUserEdit(), "Undo a source selector change");
+    require (std::abs (plainParameter (processor, "osc1Mode")) < .01f,
+             "Undoing a source selector change did not restore the classic choice");
+    refreshEditorTimers();
+    modeBox = findComponent<juce::ComboBox> (*editor, "osc1SourceMode");
+    require (modeBox != nullptr && modeBox->getSelectedItemIndex() == 0,
+             "The source selector did not follow an undone change");
+
+    // Importing an SFZ and selecting the fourth state stay separate undo steps.
+    const auto report = processor.importSfzWithReport (0, instrument);
+    require (report.success, "The editor fixture did not import: " + report.message.toStdString());
+    processor.setSourceMode (0, 3);
+    refreshEditorTimers();
+    modeBox = findComponent<juce::ComboBox> (*editor, "osc1SourceMode");
+    require (modeBox != nullptr && modeBox->getSelectedItemIndex() == 3,
+             "The source selector did not follow the multisample switch");
+    require (plainParameter (processor, "osc1Mode") < .5f,
+             "Entering Multisample rewrote the automatable source choice");
+
+    const auto countAfterSwitch = processor.getUndoCount();
+    require (countAfterSwitch == 2, "The import and the switch were not two undo steps");
+    expectHistoryResult (processor.undoUserEdit(), "Undo the multisample switch");
+    refreshEditorTimers();
+    modeBox = findComponent<juce::ComboBox> (*editor, "osc1SourceMode");
+    require (modeBox != nullptr && modeBox->getSelectedItemIndex() == 0,
+             "Undoing the switch left the selector on Multisample");
+    require (processor.getSampleMapRegionCount (0) == 1, "Undoing the switch discarded the instrument");
+    expectHistoryResult (processor.undoUserEdit(), "Undo the SFZ import");
+    require (processor.getSampleMapRegionCount (0) == 0
+                 && processor.getSampleMapName (0) == "Drop an SFZ instrument",
+             "Undo did not remove the imported multisample");
+    expectHistoryResult (processor.redoUserEdit(), "Redo the SFZ import");
+    require (processor.getSampleMapRegionCount (0) == 1, "Redo did not restore the multisample regions");
+}
+
+
 }
 
 int main (int argc, char* argv[])
@@ -10737,10 +11170,15 @@ int main (int argc, char* argv[])
         { "Corrupt, truncated, NaN and oversized multi-asset imports preserve active hybrid sound", testCorruptAndOversizedMultiAssetResilience },
         { "Sustained multi-channel ARP, pedal, controller reset and voice-stealing zero-hang stress", testSustainedMultiChannelArpPedalAndStealingZeroHangStress },
         { "Host MIDI and ARP private buffer capacity stability across dense multi-block playback", testDenseMultiBlockCallbackCoherenceAndResetCleanliness },
-        { "Extended modulation destinations 36..67 host tail, Schema 14 migration and Schema 16 atomic rejection", testExtendedDestinationsCompatibilityAndSchema16 },
+        { "Extended modulation destinations 36..67 host tail, Schema 14 migration and Schema 17 atomic rejection", testExtendedDestinationsCompatibilityAndSchema16 },
         { "Extended modulation destination bank priority, COPY, Remove-all, Undo/Redo and concurrent publication", testExtendedDestinationsPriorityCopyRemoveAndPublication },
         { "Editor dropdowns, drag-and-drop and outer rings across PLAY, SYNTH, FILTER and FX", testExtendedDestinationsEditorKnobsRingsAndDrops },
         { "Interpolation quality switches, schema-16 migration and append-only layout", testHighQualityInterpolationSwitches },
+        { "SFZ import builds a playable multisample", testSfzImportBuildsPlayableMultisample },
+        { "SFZ import rejections are safe", testSfzImportRejectionsAreSafe },
+        { "Multisample state roundtrip embeds audio", testSampleMapStateRoundtripEmbedsAudio },
+        { "Multisample state rejections", testSampleMapStateRejections },
+        { "Source selector and multisample history", testSourceModeEditorAndHistory },
         { "Random and boundary parameter rendering", testParameterStress }
     };
     int failures = 0, executed = 0;

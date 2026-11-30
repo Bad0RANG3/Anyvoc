@@ -756,6 +756,13 @@ struct Voice
     std::array<std::array<float, maxUnison>, 3> phase {}, increment {}, gainLeft {}, gainRight {};
     std::array<std::array<int, maxUnison>, 3> mip {};
     std::array<SampleOscillator, 3> sampleOsc;
+    // Multisample mode resolves one zone per note-on. The raw pointer stays valid
+    // because activeMaps and retiredMaps keep the owning map alive, and every
+    // zone owns its SampleData through a shared_ptr.
+    std::array<const SampleData*, 3> zoneSample {};
+    std::array<double, 3> zoneRootNote { 60.0, 60.0, 60.0 };
+    std::array<float, 3> zoneGain { 1.0f, 1.0f, 1.0f };
+    std::array<float, 3> zonePan {};
     std::array<std::array<WarpDcBlocker, 2>, 3> warpDc;
     std::array<std::array<WarpMipState, 2>, 3> warpMip;
     std::array<std::array<std::array<float, maxUnison>, 2>, 3> fmOffset {};
@@ -815,7 +822,7 @@ SynthSettings sanitise (SynthSettings s)
         o.phase = finiteClamp (o.phase, 0.0f, 1.0f);
         o.phaseRandom = finiteClamp (o.phaseRandom, 0.0f, 1.0f);
         o.unison = juce::jlimit (1, maxUnison, o.unison);
-        o.mode = juce::jlimit (0, 2, o.mode);
+        o.mode = juce::jlimit (0, 3, o.mode);
         o.rootNote = juce::jlimit (0, 127, o.rootNote);
         o.grainSize = finiteClamp (o.grainSize, 0.01f, 0.5f, 0.08f);
         o.grainDensity = finiteClamp (o.grainDensity, 2.0f, 80.0f, 16.0f);
@@ -1868,10 +1875,14 @@ public:
                     }
                     else
                     {
-                        const double sourceRate = activeSamples[o] != nullptr ? activeSamples[o]->sampleRate : sampleRate;
+                        const auto* zoneSource = voiceSource (v, o);
+                        const double sourceRate = zoneSource != nullptr ? zoneSource->sampleRate
+                            : (activeSamples[o] != nullptr ? activeSamples[o]->sampleRate : sampleRate);
                         const double sourceNote = target.voiceMode == 0 ? static_cast<double> (v.note) : v.currentNote;
+                        const double rootNote = settings.mode == 3 ? v.zoneRootNote[o]
+                                                                   : static_cast<double> (settings.rootNote);
                         const double sourceRatio = sourceRate / sampleRate * std::exp2 (
-                            (sourceNote - static_cast<double> (settings.rootNote) + settings.semitone + settings.fine * 0.01) / 12.0) * pitchScale;
+                            (sourceNote - rootNote + settings.semitone + settings.fine * 0.01) / 12.0) * pitchScale;
                         const double direction = settings.sampleReverse ? -1.0 : 1.0;
                         for (int u = 0; u < settings.unison; ++u)
                         {
@@ -1904,10 +1915,17 @@ public:
                     }
                     else
                     {
-                        const double sourceRate = activeSamples[o] != nullptr ? activeSamples[o]->sampleRate : sampleRate;
+                        // Multisample voices play at the zone's own centre key,
+                        // Sample voices at the oscillator's root note. Both keep
+                        // the file's own rate, exactly like the released path.
+                        const auto* zoneSource = voiceSource (v, o);
+                        const double sourceRate = zoneSource != nullptr ? zoneSource->sampleRate
+                            : (activeSamples[o] != nullptr ? activeSamples[o]->sampleRate : sampleRate);
                         const double sourceNote = target.voiceMode == 0 ? static_cast<double> (v.note) : v.currentNote;
+                        const double rootNote = settings.mode == 3 ? v.zoneRootNote[o]
+                                                                   : static_cast<double> (settings.rootNote);
                         const double sourceRatio = sourceRate / sampleRate * std::exp2 (
-                            (sourceNote - static_cast<double> (settings.rootNote) + settings.semitone + effFine * 0.01) / 12.0) * pitchScale;
+                            (sourceNote - rootNote + settings.semitone + effFine * 0.01) / 12.0) * pitchScale;
                         const double direction = settings.sampleReverse ? -1.0 : 1.0;
                         for (int u = 0; u < settings.unison; ++u)
                         {
@@ -1922,7 +1940,10 @@ public:
             if (pan)
             {
                 const float panMod = extendedVoiceModActive && mod[39 + o] != 0.0f ? mod[7] + mod[39 + o] : mod[7];
-                if (panMod == 0.0f)
+                // A Multisample zone carries its own pan; it is added once here so
+                // the per-sample multiply stays the released one.
+                const float zonePan = settings.mode == 3 ? v.zonePan[o] : 0.0f;
+                if (panMod == 0.0f && zonePan == 0.0f)
                 {
                     for (int u = 0; u < settings.unison; ++u)
                     {
@@ -1937,7 +1958,7 @@ public:
                     for (int u = 0; u < settings.unison; ++u)
                     {
                         const auto index = static_cast<size_t> (u);
-                        const float position = juce::jlimit (-1.0f, 1.0f, settings.pan + cached.spread[index] * 0.75f + panMod);
+                        const float position = juce::jlimit (-1.0f, 1.0f, settings.pan + cached.spread[index] * 0.75f + panMod + zonePan);
                         v.gainLeft[o][index] = std::cos ((position + 1.0f) * pi * 0.25f) * normalisation;
                         v.gainRight[o][index] = std::sin ((position + 1.0f) * pi * 0.25f) * normalisation;
                     }
@@ -1969,6 +1990,14 @@ public:
         for (auto& bank : v.filterBanks) bank.set (v.filterCoefficients);
     }
 
+    // The source a Sample or Multisample voice actually plays. Multisample
+    // resolves its zone once per note-on, so this stays a pointer load.
+    const SampleData* voiceSource (Voice& voice, size_t oscillator) const
+    {
+        if (smooth.osc[oscillator].mode == 3) return voice.zoneSample[oscillator];
+        return activeSamples[oscillator].get();
+    }
+
     void initialiseSampleOscillator (Voice& voice, size_t oscillator, float position)
     {
         auto& state = voice.sampleOsc[oscillator];
@@ -1982,6 +2011,34 @@ public:
         state.mode = settings.mode; state.loop = settings.sampleLoop; state.reverse = settings.sampleReverse;
         state.oldLeft = oldLeft; state.oldRight = oldRight; state.fadeRemaining = 64;
         state.oldTap = oldTap;
+        voice.zoneSample[oscillator] = nullptr;
+        voice.zoneRootNote[oscillator] = 60.0;
+        voice.zoneGain[oscillator] = 1.0f;
+        voice.zonePan[oscillator] = 0.0f;
+        if (settings.mode == 3)
+        {
+            const auto* map = activeMaps[oscillator].get();
+            const auto* zone = map != nullptr
+                ? map->find (voice.note, static_cast<int> (std::lround (voice.targetVelocity * 127.0f)))
+                : nullptr;
+            if (zone == nullptr || zone->sample == nullptr) { voice.controlCounter = 0; return; }
+            voice.zoneSample[oscillator] = zone->sample.get();
+            voice.zoneRootNote[oscillator] = static_cast<double> (zone->keyCenter)
+                + static_cast<double> (zone->tuneSemitones);
+            voice.zoneGain[oscillator] = zone->gain;
+            voice.zonePan[oscillator] = zone->pan;
+            state.loop = zone->loop;
+            const double last = static_cast<double> (zone->sample->audio.getNumSamples() - 1);
+            // Loop points are sample frames, inclusive, exactly as the SFZ file
+            // states them. Without a valid loop the whole sample is the window.
+            const double start = state.loop ? static_cast<double> (zone->loopStart) : 0.0;
+            const double end = state.loop ? juce::jmin (last, static_cast<double> (zone->loopEnd)) : last;
+            state.lower = juce::jmax (0.0, juce::jmin (start, last));
+            state.upper = juce::jmax (state.lower + 1.0, end);
+            state.position.fill (state.lower);
+            voice.controlCounter = 0;
+            return;
+        }
         if (const auto* source = activeSamples[oscillator].get())
         {
             const double last = static_cast<double> (source->audio.getNumSamples() - 1);
@@ -1995,7 +2052,7 @@ public:
 
     ANYVOC_NOINLINE void sampleOscillator (Voice& voice, size_t oscillator, bool audible, float& left, float& right, float* tap)
     {
-        const auto* source = activeSamples[oscillator].get();
+        const auto* source = voiceSource (voice, oscillator);
         if (source == nullptr) return;
         auto& state = voice.sampleOsc[oscillator];
         const auto& settings = smooth.osc[oscillator];
@@ -2008,14 +2065,14 @@ public:
             float l = 0.0f, r = 0.0f;
             if (audible)
                 readPlayback (*source, state.position[index], state.lower, state.upper,
-                              settings.sampleLoop, settings.sampleReverse, l, r, settings.highQuality);
+                              state.loop, state.reverse, l, r, settings.highQuality);
             const float attack = juce::jmin (1.0f, static_cast<float> (state.age[index]) / 64.0f);
             if (state.age[index] < 64) ++state.age[index];
             left += l * voice.gainLeft[oscillator][index] * attack;
             right += r * voice.gainRight[oscillator][index] * attack;
             if (tap != nullptr) *tap += (l + r) * 0.5f * attack / static_cast<float> (settings.unison);
             state.position[index] = advancePlayback (state.position[index], state.increment[index],
-                state.lower, state.upper, settings.sampleLoop, fadeWidth);
+                state.lower, state.upper, state.loop, fadeWidth);
             if (state.position[index] < state.lower || state.position[index] > state.upper)
                 state.finished[index] = true;
         }
@@ -2403,7 +2460,12 @@ public:
             {
                 const auto& state = v.sampleOsc[o];
                 const auto& settings = smooth.osc[o];
-                if (state.mode != settings.mode || state.loop != settings.sampleLoop || state.reverse != settings.sampleReverse)
+                // A Multisample voice owns its loop points, so the zone decides
+                // looping: comparing it against the oscillator switches here
+                // would restart the voice on every sample.
+                const bool loopMoved = settings.mode != 3
+                    && (state.loop != settings.sampleLoop || state.reverse != settings.sampleReverse);
+                if (state.mode != settings.mode || loopMoved)
                     initialiseSampleOscillator (v, o, juce::jlimit (0.0f, 1.0f,
                         (settings.mode == 1 ? target.osc[o].position : settings.position) + mod[o + 2]));
             }
@@ -2459,8 +2521,17 @@ public:
                 float oscLeft = 0.0f, oscRight = 0.0f;
                 float* tap = (required[o] && needCrossTaps) ? &nextTaps[o] : nullptr;
                 if (! required[o]) v.warpTapDc[o] = {};
-                if (settings.mode == 1)
+                if (settings.mode == 1 || settings.mode == 3)
+                {
                     sampleOscillator (v, o, audible, oscLeft, oscRight, tap);
+                    if (settings.mode == 3)
+                    {
+                        const float gain = v.zoneGain[o];
+                        oscLeft *= gain;
+                        oscRight *= gain;
+                        if (tap != nullptr) *tap *= gain;
+                    }
+                }
                 else if (settings.mode == 2)
                 {
                     if (audible)
@@ -2883,11 +2954,13 @@ public:
     std::shared_ptr<const Wavetable> factory;
     std::array<std::shared_ptr<const Wavetable>, 3> userTables, activeTables;
     std::array<std::shared_ptr<const SampleData>, 3> userSamples, activeSamples;
+    std::array<std::shared_ptr<const SampleMap>, 3> userMaps, activeMaps;
     std::mutex tableWriterMutex;
     // A writer retains replaced tables while the audio thread still reads them.
     // Their potentially large allocations are reclaimed by a later writer, not render().
     std::vector<std::shared_ptr<const Wavetable>> retiredTables;
     std::vector<std::shared_ptr<const SampleData>> retiredSamples;
+    std::vector<std::shared_ptr<const SampleMap>> retiredMaps;
     juce::AudioBuffer<float> scratch, controlScratch;
     juce::dsp::Chorus<float> chorus;
     juce::Reverb reverb;
@@ -2998,6 +3071,16 @@ void SynthEngine::render (juce::AudioBuffer<float>& output, juce::MidiBuffer& mi
                 v.controlCounter = 0;
             }
         }
+        auto map = std::atomic_load (&impl->userMaps[o]);
+        if (impl->activeMaps[o] != map)
+        {
+            impl->activeMaps[o] = std::move (map);
+            for (auto& v : impl->voices)
+            {
+                v.sampleOsc[o].mode = -1;
+                v.controlCounter = 0;
+            }
+        }
     }
     impl->chorus.setMix (impl->target.chorus * 0.65f);
     juce::Reverb::Parameters rp;
@@ -3082,13 +3165,57 @@ void SynthEngine::setUserSample (int oscillator, std::shared_ptr<const SampleDat
     if (previous != nullptr) impl->retiredSamples.push_back (std::move (previous));
 }
 
+void SynthEngine::setUserSampleMap (int oscillator, std::shared_ptr<const SampleMap> map)
+{
+    if (oscillator < 0 || oscillator >= 3) return;
+    if (map != nullptr)
+    {
+        // Reject a map the audio thread could not read safely rather than
+        // publishing a half-valid one. The caller keeps its previous map.
+        for (const auto& zone : map->zones)
+            if (zone.sample == nullptr || zone.lowKey > zone.highKey || zone.lowVelocity > zone.highVelocity
+                || zone.keyCenter < 0 || zone.keyCenter > 127 || ! std::isfinite (zone.gain)
+                || ! std::isfinite (zone.pan) || ! std::isfinite (zone.tuneSemitones))
+                return;
+    }
+    const std::lock_guard<std::mutex> lock (impl->tableWriterMutex);
+    auto previous = std::atomic_exchange (&impl->userMaps[static_cast<size_t> (oscillator)], std::move (map));
+    if (previous != nullptr) impl->retiredMaps.push_back (std::move (previous));
+}
+
+std::shared_ptr<const SampleMap> SynthEngine::getSampleMap (int oscillator) const
+{
+    if (oscillator < 0 || oscillator >= 3) return nullptr;
+    return std::atomic_load (&impl->userMaps[static_cast<size_t> (oscillator)]);
+}
+
 float SynthEngine::getSamplePreview (int oscillator, float normalizedPosition) const
 {
     if (oscillator < 0 || oscillator >= 3) return 0.0f;
+    const auto position = finiteClamp (normalizedPosition, 0.0f, 1.0f);
+    if (const auto map = std::atomic_load (&impl->userMaps[static_cast<size_t> (oscillator)]))
+    {
+        // Preview the sample the instrument would actually play: the first zone
+        // that is both audible and holds audio, so a muted first layer does not
+        // flatten the waveform display. A map whose every zone is muted still
+        // previews its first zone rather than showing nothing at all.
+        const SampleZone* chosen = nullptr;
+        for (const auto& zone : map->zones)
+        {
+            if (zone.sample == nullptr || zone.sample->audio.getNumSamples() <= 1) continue;
+            if (chosen == nullptr) chosen = &zone;
+            if (zone.gain > 0.001f) { chosen = &zone; break; }
+        }
+        if (chosen == nullptr) return 0.0f;
+        float left = 0.0f, right = 0.0f;
+        readAudio (*chosen->sample, static_cast<double> (position)
+                   * static_cast<double> (chosen->sample->audio.getNumSamples() - 1), left, right);
+        return left * chosen->gain;
+    }
     const auto sample = std::atomic_load (&impl->userSamples[static_cast<size_t> (oscillator)]);
     if (sample == nullptr) return 0.0f;
     float left = 0.0f, right = 0.0f;
-    readAudio (*sample, static_cast<double> (finiteClamp (normalizedPosition, 0.0f, 1.0f))
+    readAudio (*sample, static_cast<double> (position)
                        * static_cast<double> (sample->audio.getNumSamples() - 1), left, right);
     return left;
 }

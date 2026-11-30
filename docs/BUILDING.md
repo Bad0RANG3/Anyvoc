@@ -1,8 +1,8 @@
 # 构建、仓库结构与贡献
 
-适用版本：**Anyvoc 0.23.0，Windows x64**。本版为每个振荡器加入可选的高质量插值读（参数 `osc1HighQuality`／`osc2HighQuality`／`osc3HighQuality`），波表编辑器新增公式生成器与三个帧处理工具，导入失败会回报具体原因与是否重采样；宿主参数由 1,320 增至 **1,323**、状态 schema 升至 **16**，前 1,320 个参数与 28 个工厂音色保持冻结。质量说明见[插值质量](AUDIO_QUALITY.md)。
+适用版本：**Anyvoc 0.23.5，Windows x64**。本版为每个振荡器加入第四个声源状态 Multisample（导入受约束的 `.sfz`，键区／力度层／根音／循环点参与演奏），采样重采样到 48 kHz 后嵌入状态，删掉原始采样目录工程仍能还原；`ampeg_*` 目前只读取校验、未逐区域生效。宿主参数由 1,323 增至 **1,326**、状态 schema 升至 **17**，前 1,323 个参数与 28 个工厂音色保持冻结，`oscNMode` 仍是三项。支持范围见 [SFZ 子集](SFZ_SUBSET.md)，验证见 [0.23.5 记录](VALIDATION-0.23.5.md)。
 
-[真实隔离诊断](MIDI_ALLOCATION_PROFILING.md) before／after 已通过：五个有界 fixture 私有 HeapBlock 调用 43→0、请求字节 4,096→0，12 个原始音频文件及 fixture manifest 逐字节一致。两侧诊断 CMake 都是 0.20.3，不能充当正式 0.20.4 的构建或发布验收。0.23.0 的正式无插桩 Release、完整 **236 组**、pluginval strictness 5（seed `0x50173ef`）、四演示与 27 份缓存回归字节对比、92 张界面预览、14 个混叠量化 case 均已通过；HQ 打开状态的开销见 `--benchmark-interpolation`（采样 +4.0～4.3%、颗粒 +41.1%、16 声部波表 unison +54.1%），权威包校验结果为包外 `dist/Anyvoc-0.23.0-PackageVerification.json`，最新推送 CI 须按实际 head 另核，详见[0.23.0 记录](VALIDATION-0.23.0.md)。
+[真实隔离诊断](MIDI_ALLOCATION_PROFILING.md) before／after 已通过：五个有界 fixture 私有 HeapBlock 调用 43→0、请求字节 4,096→0，12 个原始音频文件及 fixture manifest 逐字节一致。两侧诊断 CMake 都是 0.20.3，不能充当正式 0.20.4 的构建或发布验收。0.23.5 的正式无插桩 Release、完整 **251 组**（含新增 SFZ 8 组）、pluginval strictness 5（seed `0xeb4782`）、四演示与 27 份缓存回归字节对比、92 张界面预览均已通过；多采样规模（64 区域／≥50 MB）的内存与耗时**未测**，权威包校验结果为包外 `dist/Anyvoc-0.23.5-PackageVerification.json`，最新推送 CI 须按实际 head 另核，详见[0.23.5 记录](VALIDATION-0.23.5.md)。
 
 0.21.0 与更早版本的正式回调结论保留在各自记录中：0.21.0 在 `48 kHz / 256` 下 202,500 块共 15 次超预算（`matrix` 场景），详见 [0.21.0 实时记录](REALTIME-0.21.0.md)。上一版 [0.20.3 候选](VALIDATION-0.20.3.md)及 [a956 CI](GITHUB-CI-0.20.3.md)、已交付 0.20.2 与更早 ZIP 保持冻结；旧 EXE、WAV 和发行 ZIP 不随 Git 克隆提供。测试标准见 [TESTING.md](TESTING.md)。
 
@@ -222,7 +222,7 @@ Git 默认忽略 `build/`、`dist/`、`tools/`。分发二进制时应提供对�
 ## 5. 修改与提交约定
 
 1. 从明确的提交开始，创建功能分支。一次变更同时描述用户可见行为、状态兼容影响和验证结果。
-2. 当前版本宿主参数共 **1,323 个、状态 schema 16**。前 **1,320 个**参数（下标 `0..1319`）的定义、ID、顺序、范围、选项、默认值和版本提示自 0.22.0 起零变动；0.23.0 只在尾部追加 3 个 `VersionHint 16` 参数（`osc1HighQuality`／`osc2HighQuality`／`osc3HighQuality`，bool，默认 `false`）。再往前，0.22.0 在 1,256 之后追加 64 个 `VersionHint 15` 参数（每条路由的 `modNExtEnabled` 与 `modNExtTarget`，共 32 条路由），0.19 的前 1,192 个参数仍对应 0.18。旧 schema 1–15 缺字段补默认；当前 schema 缺字段、重复或非法数据必须原子拒绝。历史目标 0–35 不重排，Macro 1–8 为 28–35，LFO Phase 为 18–27，扩展目标 36–67 见[目标合同](MODULATION_TARGETS_V2.md)。曲线工具仍为 33 点、0.01 步长。
+2. 当前版本宿主参数共 **1,326 个、状态 schema 17**。前 **1,323 个**参数（下标 `0..1322`）的定义、ID、顺序、范围、选项、默认值和版本提示自 0.23.0 起零变动；0.23.5 只在尾部追加 3 个 `VersionHint 17` 参数（`osc1Multisample`／`osc2Multisample`／`osc3Multisample`，bool，默认 `false`）。再往前，0.23.0 在 1,320 之后追加 3 个 `VersionHint 16` 参数（`oscNHighQuality`），0.22.0 在 1,256 之后追加 64 个 `VersionHint 15` 参数（每条路由的 `modNExtEnabled` 与 `modNExtTarget`），0.19 的前 1,192 个参数仍对应 0.18。**`oscNMode` 保持三项**：第四态 Multisample 由 `oscNMultisample` 开关承载，加 choice 项会改变旧工程的归一化映射。旧 schema 1–16 缺字段补默认；当前 schema 缺字段、重复或非法数据必须原子拒绝。历史目标 0–35 不重排，Macro 1–8 为 28–35，LFO Phase 为 18–27，扩展目标 36–67 见[目标合同](MODULATION_TARGETS_V2.md)。曲线工具仍为 33 点、0.01 步长。
 3. 工厂预设 **28 个**，0.20.4 不增加、删除或重排 0.20.3 的预设。已修复错误不必恢复错误音频，但必须解释差异并留下可复现前后证据。
 4. 音频回调中不要做文件 IO、界面操作、阻塞锁或临时堆分配。新增声音算法应有独立参考、边界测试及资源开销记录。
 5. UI 改动需检查正常/最小尺寸、隐藏控件、撤销粒度、宿主自动化回调重入、编辑器关闭后回调安全。曲线 Paste/Load 是整条资产替换，须选 Custom；已 Custom 且参数量化后同值才是无历史的重复导入。Flip/SET/APPLY 身份操作不改形状。测试平台服务只模拟系统剪贴板和原生选择器，真实按钮、事务、codec、磁盘 IO 仍执行；它不代表原生平台交互已验证。详见[专项合同](LFO_CURVE_TOOLS.md)。
@@ -236,7 +236,7 @@ Git 默认忽略 `build/`、`dist/`、`tools/`。分发二进制时应提供对�
 
 [Windows workflow](../.github/workflows/windows.yml)检出固定 JUCE，构建 Release、四套 CTest 和可选探针，执行探针 `--help`、分析器、缓存比较器及无设备运行器检查；它不打开声卡，不运行 pluginval、原生演奏或 DAW，也不自动执行新的隔离 MIDI 分配比较。
 
-0.23.0 本地验收已通过，**0.23.0 的云端 CI 也已在 `main` = `f4ebac1` 上跑通**（运行 `46310022758`，236 组 79／139／12／6 与工具 20／12／7／27 项，见 [GITHUB-CI-0.23.0.md](GITHUB-CI-0.23.0.md)）。0.22.0 的云端 CI 对应 `main` = `7f6d8da`（运行 `46295228019`，230 组 78／136／10／6，见 [GITHUB-CI-0.22.0.md](GITHUB-CI-0.22.0.md)）。[更早的 a956 运行](GITHUB-CI-0.20.3.md)的 220 组和工具 20／12／7 项成功只适用于该 head；[更早 63a8192 失败](GITHUB-CI-REALTIME-0.20.2.md)仍保留。诊断比较器的 27 项自检不并入生产组数（0.23.0 为 **236** 组），真实 before／after 的输入、EXE 和原件须另外归档。GitHub 尚未上传二进制 Release 附件。
+0.23.5 本地验收已通过（251 组 = 81／144／12／8／6，pluginval seed `0xeb4782`），**但 0.23.5 的提交尚未推送，没有对应的云端 CI 运行**。[0.23.0 的云端 CI](GITHUB-CI-0.23.0.md)对应 `main` = `f4ebac1`（运行 `46310022758`，236 组 79／139／12／6 与工具 20／12／7／27 项），[0.22.0](GITHUB-CI-0.22.0.md) 对应 `7f6d8da`（运行 `46295228019`，230 组 78／136／10／6）。[更早的 a956 运行](GITHUB-CI-0.20.3.md)的 220 组和工具 20／12／7 项成功只适用于该 head；[更早 63a8192 失败](GITHUB-CI-REALTIME-0.20.2.md)仍保留。诊断比较器的 27 项自检不并入生产组数（0.23.5 为 **251** 组），真实 before／after 的输入、EXE 和原件须另外归档。GitHub 尚未上传二进制 Release 附件。
 
 ## 7. 报告问题时提供什么
 

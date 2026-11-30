@@ -13,7 +13,9 @@
 #include <functional>
 #include <iostream>
 #include <iomanip>
+#include <initializer_list>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -23,6 +25,8 @@ namespace
 {
 using anyvoc::SynthEngine;
 using anyvoc::SynthSettings;
+using anyvoc::SampleMap;
+using anyvoc::SampleZone;
 constexpr double pi = 3.14159265358979323846;
 
 void require (bool condition, const std::string& message)
@@ -819,6 +823,175 @@ void testInterpolationQualityKernelAndEngine()
         require (sineResidualDb (audio, 48000.0, 440.0) > -40.0,
                  "The traditional path unexpectedly lost its interpolation character");
     }
+}
+
+// Builds a map from explicit zones so a test can state exactly which sample a
+// note must reach, instead of inferring it from a parsed file.
+std::shared_ptr<const SampleMap> makeMap (std::initializer_list<SampleZone> zones)
+{
+    auto map = std::make_shared<SampleMap>();
+    map->name = "Test map";
+    map->zones.assign (zones.begin(), zones.end());
+    return map;
+}
+
+SampleZone zone (const juce::AudioBuffer<float>& audio, double rate, int lowKey, int highKey,
+                 int lowVelocity = 0, int highVelocity = 127, int keyCenter = 60,
+                 float tuneSemitones = 0.0f)
+{
+    SampleZone result;
+    result.sample = SynthEngine::makeSample (audio, rate);
+    require (result.sample != nullptr, "A zone sample was rejected by the engine");
+    result.lowKey = lowKey;
+    result.highKey = highKey;
+    result.lowVelocity = lowVelocity;
+    result.highVelocity = highVelocity;
+    result.keyCenter = keyCenter;
+    result.tuneSemitones = tuneSemitones;
+    return result;
+}
+
+void testMultisampleZones()
+{
+    // Expected pitch is the recorded tone transposed by the key distance from the
+    // zone's centre key. Playback runs at 48 kHz with 48 kHz sources here so the
+    // arithmetic stays readable: factor = 2^((note - keyCenter) / 12).
+    const auto lowQuiet = makeTone (48000.0, .5, 220.0);
+    const auto lowLoud = makeTone (48000.0, .5, 330.0);
+    const auto highQuiet = makeTone (48000.0, .5, 440.0);
+    const auto highLoud = makeTone (48000.0, .5, 660.0);
+
+    SynthEngine engine;
+    auto settings = cleanSettings();
+    settings.osc[0].mode = 3;
+    engine.setSettings (settings);
+    engine.prepare (48000.0, 512);
+    engine.setUserSampleMap (0, makeMap ({
+        zone (lowQuiet, 48000.0, 0, 59, 0, 63),
+        zone (lowLoud, 48000.0, 0, 59, 64, 127),
+        zone (highQuiet, 48000.0, 60, 127, 0, 63),
+        zone (highLoud, 48000.0, 60, 127, 64, 127),
+    }));
+    require (engine.getSampleMap (0) != nullptr && engine.getSampleMap (0)->zones.size() == 4,
+             "The engine did not keep the four-zone map");
+
+    struct Case { int note, velocity; double expected; const char* label; };
+    const std::array<Case, 4> cases { {
+        { 48, 56, 110.0, "low quiet" }, { 48, 112, 165.0, "low loud" },
+        { 72, 56, 880.0, "high quiet" }, { 72, 112, 1320.0, "high loud" },
+    } };
+    for (const auto& item : cases)
+    {
+        engine.reset();
+        const auto audio = render (engine, 12000, 127,
+            { { 0, juce::MidiMessage::noteOn (1, item.note, static_cast<float> (item.velocity) / 127.0f) } });
+        require (inspect (audio).rms > .004, std::string ("Multisample zone was silent: ") + item.label);
+        const auto measured = estimateFrequency (audio, 48000.0);
+        const auto tolerance = item.expected * 0.02;
+        require (std::abs (measured - item.expected) < tolerance,
+                 std::string ("Wrong zone played for ") + item.label + ": expected "
+                     + std::to_string (item.expected) + " Hz, measured " + std::to_string (measured));
+    }
+
+    // A key centre transposes the file: the same sample at keyCenter 60 and 72
+    // must reach about an octave apart, which is how SFZ sampling stays musical.
+    SynthEngine transposing;
+    auto transposeSettings = cleanSettings();
+    transposeSettings.osc[0].mode = 3;
+    transposing.setSettings (transposeSettings);
+    transposing.prepare (48000.0, 512);
+    transposing.setUserSampleMap (0, makeMap ({ zone (makeTone (48000.0, .5, 220.0), 48000.0, 0, 127, 0, 127, 60) }));
+    const auto atRoot = render (transposing, 12000, 127, { { 0, juce::MidiMessage::noteOn (1, 60, .8f) } });
+    require (std::abs (estimateFrequency (atRoot, 48000.0) - 220.0) < 5.0,
+             "A zone at key centre 60 did not play its recorded pitch");
+    transposing.reset();
+    transposing.setUserSampleMap (0, makeMap ({ zone (makeTone (48000.0, .5, 220.0), 48000.0, 0, 127, 0, 127, 72) }));
+    const auto transposed = render (transposing, 12000, 127, { { 0, juce::MidiMessage::noteOn (1, 60, .8f) } });
+    require (std::abs (estimateFrequency (transposed, 48000.0) - 110.0) < 4.0,
+             "A zone at key centre 72 did not transpose down an octave");
+
+    // A loop window must keep the voice alive for far longer than the sample.
+    // 0.05 s of audio with a 900-frame loop plays for the whole render.
+    SynthEngine looping;
+    auto loopSettings = cleanSettings();
+    loopSettings.osc[0].mode = 3;
+    looping.setSettings (loopSettings);
+    looping.prepare (48000.0, 512);
+    auto loopZone = zone (makeTone (48000.0, .05, 220.0), 48000.0, 0, 127);
+    loopZone.loop = true;
+    loopZone.loopStart = 200;
+    loopZone.loopEnd = 1100;
+    looping.setUserSampleMap (0, makeMap ({ loopZone }));
+    const auto looped = render (looping, 24000, 127, { { 0, juce::MidiMessage::noteOn (1, 60, .8f) } });
+    const auto firstHalf = inspect (looped).rms;
+    // Measure the tail only: a one-shot voice would be silent well before 0.5 s.
+    juce::AudioBuffer<float> tail (2, 4800);
+    for (int channel = 0; channel < 2; ++channel)
+        tail.copyFrom (channel, 0, looped, channel, 19200, 4800);
+    require (firstHalf > .01 && inspect (tail).rms > .01,
+             "A looping zone stopped early instead of wrapping its loop window");
+
+    // A zone gain of zero must silence the voice even though the sample is loud.
+    SynthEngine silent;
+    auto silentSettings = cleanSettings();
+    silentSettings.osc[0].mode = 3;
+    silent.setSettings (silentSettings);
+    silent.prepare (48000.0, 512);
+    auto mutedZone = zone (makeTone (48000.0, .5, 220.0), 48000.0, 0, 127);
+    mutedZone.gain = 0.0f;
+    silent.setUserSampleMap (0, makeMap ({ mutedZone }));
+    const auto muted = render (silent, 8192, 127, { { 0, juce::MidiMessage::noteOn (1, 60, .8f) } });
+    require (inspect (muted).peak < 1.0e-6, "A zone with zero gain still produced audio");
+}
+
+void testMultisampleMapReplacement()
+{
+    // An empty or absent map must stay silent: falling back to the stereo Sample
+    // would quietly play the wrong instrument after a failed import.
+    SynthEngine engine;
+    auto settings = cleanSettings();
+    settings.osc[0].mode = 3;
+    engine.setSettings (settings);
+    engine.prepare (48000.0, 512);
+    engine.setUserSample (0, SynthEngine::makeSample (makeTone (24000.0, .5, 220.0), 24000.0));
+    const auto withoutMap = render (engine, 8192, 127, { { 0, juce::MidiMessage::noteOn (1, 60, .8f) } });
+    require (inspect (withoutMap).peak < 1.0e-6,
+             "Multisample mode fell back to the stereo Sample when no map existed");
+
+    engine.reset();
+    engine.setUserSampleMap (0, makeMap ({}));
+    const auto emptyMap = render (engine, 8192, 127, { { 0, juce::MidiMessage::noteOn (1, 60, .8f) } });
+    require (inspect (emptyMap).peak < 1.0e-6, "An empty map produced audio");
+
+    // Replacing the map mid-session must switch the sample a new note reaches.
+    // Note 60 and a centre key of 60 with a 48 kHz source play at the recorded
+    // pitch, so the tone in the map is exactly the tone that must come out.
+    engine.reset();
+    engine.setUserSampleMap (0, makeMap ({ zone (makeTone (48000.0, .5, 220.0), 48000.0, 0, 127) }));
+    const auto first = render (engine, 12000, 127, { { 0, juce::MidiMessage::noteOn (1, 60, .8f) } });
+    require (std::abs (estimateFrequency (first, 48000.0) - 220.0) < 5.0,
+             "The first map did not play its sample");
+    engine.reset();
+    engine.setUserSampleMap (0, makeMap ({ zone (makeTone (48000.0, .5, 330.0), 48000.0, 0, 127) }));
+    const auto second = render (engine, 12000, 127, { { 0, juce::MidiMessage::noteOn (1, 60, .8f) } });
+    require (std::abs (estimateFrequency (second, 48000.0) - 330.0) < 5.0,
+             "A replaced map still played the previous sample");
+    require (engine.getSampleMap (0) != nullptr && engine.getSampleMap (0)->zones.size() == 1,
+             "The published map is not readable from the UI side");
+
+    // An invalid map must be refused outright, leaving the previous one in place.
+    const auto badZone = zone (makeTone (24000.0, .5, 220.0), 24000.0, 90, 10);
+    engine.setUserSampleMap (0, makeMap ({ badZone }));
+    require (engine.getSampleMap (0)->zones.size() == 1
+                 && engine.getSampleMap (0)->zones[0].lowKey == 0,
+             "A map with lokey above hikey was published anyway");
+
+    // Clearing the map must silence the oscillator again.
+    engine.reset();
+    engine.setUserSampleMap (0, nullptr);
+    const auto cleared = render (engine, 8192, 127, { { 0, juce::MidiMessage::noteOn (1, 60, .8f) } });
+    require (inspect (cleared).peak < 1.0e-6, "Clearing the map left audio playing");
+    require (engine.getSampleMap (0) == nullptr, "Clearing the map did not clear the published pointer");
 }
 
 void testSampleEndLoopAndStereo()
@@ -5790,6 +5963,8 @@ int main (int argc, char* argv[])
         , { "Extended granular size, density and spray per-voice modulation oracles", testExtendedGranularModulationOracles }
         , { "Global FX targets polyphonic aggregation, tail continuity and smoothing", testGlobalFxModulationAggregationAndSmoothing }
         , { "Traditional versus high-quality interpolation kernel and sample playback", testInterpolationQualityKernelAndEngine }
+        , { "Multisample key/velocity zones, zone tuning and loop windows", testMultisampleZones }
+        , { "Multisample map replacement, empty maps and bounded zone lookup", testMultisampleMapReplacement }
     };
     int failures = 0;
     for (const auto& test : tests)
