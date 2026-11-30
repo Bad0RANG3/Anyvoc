@@ -13,6 +13,23 @@
 
 namespace anyvoc
 {
+// Rack slot identities. The numeric values are the saved form, so a new effect
+// must be appended here and never inserted, or every stored order shifts.
+enum FxType
+{
+    fxNone = -1,
+    fxDrive = 0,
+    fxChorus,
+    fxDelay,
+    fxReverb,
+    fxEq,
+    fxCompressor,
+    fxPhaser,
+    fxTypeCount
+};
+
+inline constexpr int fxSlotCount = 8;
+
 struct OscSettings
 {
     float position = 0.0f, level = 0.6f, semitone = 0.0f, fine = 0.0f;
@@ -106,6 +123,37 @@ struct SynthSettings
     std::array<ModRoute, modulationRouteCount> routes {};
     float chorus = 0.0f, delayMix = 0.0f, delayTime = 0.3f, delayFeedback = 0.3f;
     float reverb = 0.0f, reverbSize = 0.5f;
+    // The rack order, slot by slot. Each entry is an FxType or fxNone for an
+    // empty slot; a type may appear at most once. The default is the fixed
+    // chain that every release up to 0.24.0 hard-coded, so an old project that
+    // never touched the rack renders byte-identically: read the comment on
+    // Impl::legacyDriveInVoice for why Drive is the one slot that cannot move
+    // into the bus without changing the sum.
+    std::array<int, fxSlotCount> fxSlots { fxDrive, fxChorus, fxDelay, fxReverb,
+                                           fxNone, fxNone, fxNone, fxNone };
+    // Effect parameters that the rack exposes beyond the legacy four. Neutral
+    // values reproduce "no effect", so adding them changes no stored render.
+    std::array<float, 3> eqLow {}, eqMid {}, eqHigh {};      // dB, -18..18
+    float eqMidFrequency = 1000.0f;                          // 200..6000 Hz
+    float compressorThreshold = 0.0f;                        // dB, -48..0
+    float compressorRatio = 4.0f;                            // 1..20
+    float compressorAttack = 0.01f, compressorRelease = 0.15f; // seconds
+    float compressorMakeup = 0.0f;                           // dB, 0..24
+    float phaserRate = 0.4f;                                 // Hz
+    float phaserDepth = 0.6f;                                // 0..1
+    float phaserCentre = 700.0f;                             // Hz
+    float phaserFeedback = 0.3f;                             // 0..0.9
+    int phaserStages = 4;                                    // 2, 4, 6, 8
+    // Bus routing. Every source sits on Main (0) until a program moves it, so a
+    // project that never touches this layer renders the single-path signal it
+    // always did. The order is oscillator A, B, C, Sub, Noise.
+    std::array<int, 5> busRoute {};
+    // Per bus: its output level, and how much of it goes through the rack rather
+    // than straight to the output. The send is what makes the layer series or
+    // parallel: 1 is fully serial through the rack, 0 is a fully dry path, and
+    // the two always sum to the bus's own level.
+    std::array<float, 3> busLevel { 1.0f, 1.0f, 1.0f };      // 0..2
+    std::array<float, 3> busRackSend { 1.0f, 1.0f, 1.0f };   // 0..1
 };
 
 /** Immutable after construction. Frames are periodic single-cycle waveforms;

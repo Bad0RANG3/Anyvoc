@@ -5325,6 +5325,143 @@ private:
 };
 }
 
+
+// The four legacy cards above carry the stages that existed before 0.25.0. The
+// three new stages and the bus map would need a fifth column each, so they live
+// in this overlay instead: one card, one visible home per control, opened from
+// the rack strip. Nothing here is new state, only a view of the same parameters.
+class RackPanel final : public juce::Component
+{
+public:
+    explicit RackPanel (AnyvocAudioProcessor& p)
+        : processor (p)
+    {
+        setBounds (0, 0, designWidth, designHeight);
+        setComponentID ("rackPanel");
+        setTitle ("Effect stages and signal buses");
+
+        done.setButtonText ("DONE"); done.setComponentID ("rackDone"); done.setBounds (990, 132, 92, 29);
+        done.setTooltip ("Close the stage editor. Your changes are already part of the current sound.");
+        done.onClick = [this] { setVisible (false); };
+        done.setWantsKeyboardFocus (false);
+        addAndMakeVisible (done);
+
+        addKnob (eqLow, "eqLow", "LOW", "Low shelf gain at 120 Hz. Zero is exactly transparent.",
+                 Unit::signedPercent, mint, { 60, 214, 96, 92 });
+        addKnob (eqMid, "eqMid", "MID", "Peak gain around MID FREQ. Zero is exactly transparent.",
+                 Unit::signedPercent, mint, { 168, 214, 96, 92 });
+        addKnob (eqHigh, "eqHigh", "HIGH", "High shelf gain at 6.5 kHz. Zero is exactly transparent.",
+                 Unit::signedPercent, mint, { 276, 214, 96, 92 });
+        addKnob (eqMidFreq, "eqMidFreq", "MID FREQ", "Centre of the mid peak.",
+                 Unit::hertz, mint, { 384, 214, 104, 92 });
+
+        addKnob (compThreshold, "compThreshold", "THRESHOLD", "Level where the compressor starts to work.",
+                 Unit::signedPercent, lilac, { 60, 342, 96, 92 });
+        addKnob (compRatio, "compRatio", "RATIO", "How hard levels above the threshold are pressed down.",
+                 Unit::integer, lilac, { 168, 342, 96, 92 });
+        addKnob (compAttack, "compAttack", "ATTACK", "How quickly the compressor clamps a loud transient.",
+                 Unit::seconds, lilac, { 276, 342, 96, 92 });
+        addKnob (compRelease, "compRelease", "RELEASE", "How quickly it lets go again.",
+                 Unit::seconds, lilac, { 384, 342, 96, 92 });
+        addKnob (compMakeup, "compMakeup", "MAKEUP", "Gain added after compression.",
+                 Unit::signedPercent, lilac, { 492, 342, 96, 92 });
+
+        addKnob (phaserRate, "phaserRate", "RATE", "Speed of the phaser sweep.",
+                 Unit::hertz, blue, { 60, 470, 96, 92 });
+        addKnob (phaserDepth, "phaserDepth", "DEPTH", "How far the sweep travels.",
+                 Unit::percent, blue, { 168, 470, 96, 92 });
+        addKnob (phaserCentre, "phaserCentre", "CENTRE", "Middle frequency of the sweep.",
+                 Unit::hertz, blue, { 276, 470, 104, 92 });
+        addKnob (phaserFeedback, "phaserFeedback", "FEEDBACK", "How much output returns to the input.",
+                 Unit::percent, blue, { 392, 470, 96, 92 });
+        addKnob (phaserStages, "phaserStages", "STAGES", "Number of all-pass stages in the sweep.",
+                 Unit::integer, blue, { 500, 470, 96, 92 });
+
+        const std::array<const char*, 5> sources { "busA", "busB", "busC", "busSub", "busNoise" };
+        const std::array<const char*, 5> labels { "OSC A", "OSC B", "OSC C", "SUB", "NOISE" };
+        for (size_t source = 0; source < sources.size(); ++source)
+        {
+            auto routed = std::make_unique<Choice> (processor, sources[source], labels[source],
+                                                   juce::StringArray { "Main", "Bus 1", "Bus 2" },
+                                                   "Which bus this source is filtered and summed into.");
+            addAndMakeVisible (*routed);
+            routed->setBounds (636 + (int) source * 68, 200, 64, 46);
+            routed->box.setTitle (juce::String (labels[source]) + " bus");
+            buses[source] = std::move (routed);
+        }
+
+        addKnob (busOneLevel, "bus1Level", "BUS 1", "Level of everything routed to Bus 1.",
+                 Unit::percent, orange, { 700, 306, 96, 92 });
+        addKnob (busTwoLevel, "bus2Level", "BUS 2", "Level of everything routed to Bus 2.",
+                 Unit::percent, orange, { 812, 306, 96, 92 });
+        addKnob (busOneSend, "bus1Send", "BUS 1 SEND", "How much of Bus 1 runs through the rack; the rest joins it dry.",
+                 Unit::percent, orange, { 700, 430, 104, 92 });
+        addKnob (busTwoSend, "bus2Send", "BUS 2 SEND", "How much of Bus 2 runs through the rack.",
+                 Unit::percent, orange, { 812, 430, 104, 92 });
+
+        refresh();
+    }
+
+    void open() { refresh(); setVisible (true); toFront (false); }
+
+    void refresh()
+    {
+        // A stage's controls only mean something while a slot actually holds it,
+        // so they grey out instead of pretending to work from an empty rack.
+        const auto holds = [this] (int type)
+        {
+            for (int slot = 0; slot < anyvoc::fxSlotCount; ++slot)
+                if ((int) value (processor, "fxSlot" + juce::String (slot + 1)) == type + 1)
+                    return true;
+            return false;
+        };
+        const bool eq = holds (anyvoc::fxEq);
+        const bool compressor = holds (anyvoc::fxCompressor);
+        const bool phaser = holds (anyvoc::fxPhaser);
+        for (auto* control : { eqLow.get(), eqMid.get(), eqHigh.get(), eqMidFreq.get() })
+            control->setAlpha (eq ? 1.0f : 0.4f), control->setEnabled (eq);
+        for (auto* control : { compThreshold.get(), compRatio.get(), compAttack.get(), compRelease.get(), compMakeup.get() })
+            control->setAlpha (compressor ? 1.0f : 0.4f), control->setEnabled (compressor);
+        for (auto* control : { phaserRate.get(), phaserDepth.get(), phaserCentre.get(), phaserFeedback.get(), phaserStages.get() })
+            control->setAlpha (phaser ? 1.0f : 0.4f), control->setEnabled (phaser);
+        repaint();
+    }
+
+    bool hitTest (int x, int y) override { return juce::Rectangle<int> (24, 117, 1076, 461).contains (x, y); }
+
+    void paint (juce::Graphics& g) override
+    {
+        drawCard (g, { 24, 117, 1076, 461 }, "EFFECT STAGES & BUSES", "", mint);
+        const juce::Rectangle<int> sections[3] { { 60, 196, 0, 0 }, { 60, 324, 0, 0 }, { 60, 452, 0, 0 } };
+        const juce::StringArray titles { "PARAMETRIC EQ", "COMPRESSOR", "PHASER" };
+        const std::array<juce::Colour, 3> accents { mint, lilac, blue };
+        for (int i = 0; i < 3; ++i)
+            drawText (g, titles[i], { sections[i].getX(), sections[i].getY(), 320, 16 }, 9.5f,
+                      accents[(size_t) i], true, juce::Justification::centredLeft);
+        drawText (g, "SIGNAL BUSES", { 640, 178, 300, 16 }, 9.5f, orange, true, juce::Justification::centredLeft);
+        drawText (g, "A source routed to a bus still passes the filters; its bus level and rack send decide what "
+                     "reaches the output and how much of it the rack colours.", { 640, 540, 440, 26 }, 10, secondaryText);
+    }
+
+private:
+    void addKnob (std::unique_ptr<Knob>& slot, const char* id, juce::String caption, juce::String tip,
+                  Unit unit, juce::Colour accent, juce::Rectangle<int> bounds)
+    {
+        slot = std::make_unique<Knob> (processor, id, std::move (caption), std::move (tip), unit, accent);
+        addAndMakeVisible (*slot);
+        slot->setBounds (bounds);
+        slot->slider.setComponentID (id);
+    }
+
+    AnyvocAudioProcessor& processor;
+    juce::TextButton done;
+    std::unique_ptr<Knob> eqLow, eqMid, eqHigh, eqMidFreq;
+    std::unique_ptr<Knob> compThreshold, compRatio, compAttack, compRelease, compMakeup;
+    std::unique_ptr<Knob> phaserRate, phaserDepth, phaserCentre, phaserFeedback, phaserStages;
+    std::array<std::unique_ptr<Choice>, 5> buses;
+    std::unique_ptr<Knob> busOneLevel, busTwoLevel, busOneSend, busTwoSend;
+};
+
 class AnyvocAudioProcessorEditor::Interface final : public juce::Component,
                                                   public juce::DragAndDropContainer,
                                                   private juce::Timer
@@ -5362,6 +5499,8 @@ public:
         addChildComponent (*sourcePalette);
         voicingPanel = std::make_unique<VoicingPanel> (processor);
         addChildComponent (*voicingPanel);
+        rackPanel = std::make_unique<RackPanel> (processor);
+        addChildComponent (*rackPanel);
         browser = std::make_unique<PresetBrowser> (processor, presetLibrary, [this] (const anyvoc::PresetEntry& entry) { return loadLibraryEntry (entry); });
         addChildComponent (*browser);
         refreshLfoCards();
@@ -5997,28 +6136,48 @@ private:
 
     void buildEffects()
     {
+        // The rack strip reads left to right: slot 1 runs first and slot 8 last,
+        // and an empty slot is skipped rather than bypassed, so any order of the
+        // eight stages is a legal chain. Reordering while notes sound is safe;
+        // the engine crossfades the outgoing and incoming chains over 5 ms.
+        for (int slot = 0; slot < anyvoc::fxSlotCount; ++slot)
+        {
+            const auto id = "fxSlot" + juce::String (slot + 1);
+            choice (fxPage, id, "SLOT " + juce::String (slot + 1),
+                    juce::StringArray { "Off", "Drive", "Chorus", "Delay", "Reverb", "EQ", "Compressor", "Phaser" },
+                    "Effect in this position of the chain. Slot 1 runs first and slot 8 last; Off leaves the position "
+                    "empty. Reordering while notes sound crossfades instead of clicking.",
+                    { 36 + slot * 134, 176, 128, 36 });
+        }
+
         const std::array<juce::Colour, 4> accents { orange, lilac, mint, blue };
         for (int i = 0; i < 4; ++i)
         {
             const int x = 24 + i * 272;
             effects[(size_t) i] = std::make_unique<EffectDisplay> (processor, i, accents[(size_t) i]);
             fxPage.addAndMakeVisible (*effects[(size_t) i]);
-            effects[(size_t) i]->setBounds (x + 18, 186, 220, 96);
+            effects[(size_t) i]->setBounds (x + 18, 293, 220, 72);
         }
         knob (fxPage, "drive", "DRIVE", "Add warm saturation and harmonics. Higher settings make the tone more aggressive.",
-              Unit::percent, { 86, 307, 132, 146 }, orange);
+              Unit::percent, { 82, 373, 138, 112 }, orange);
         knob (fxPage, "chorusMix", "MIX", "Blend a gently detuned chorus into the dry sound for width and movement.",
-              Unit::percent, { 358, 307, 132, 146 }, lilac);
+              Unit::percent, { 354, 373, 138, 112 }, lilac);
         knob (fxPage, "delayTime", "TIME", "Time between delay repeats, in seconds.",
-              Unit::seconds, { 591, 308, 100, 113 });
+              Unit::seconds, { 575, 373, 92, 92 });
         knob (fxPage, "delayFeedback", "FEEDBACK", "Amount fed back into the delay. Higher settings produce more repeats.",
-              Unit::percent, { 704, 308, 100, 113 });
+              Unit::percent, { 675, 373, 92, 92 });
         knob (fxPage, "delayMix", "MIX", "Balance the dry sound with the echo effect.",
-              Unit::percent, { 650, 437, 98, 107 });
+              Unit::percent, { 625, 470, 92, 92 });
         knob (fxPage, "reverbSize", "SIZE", "Size and decay of the simulated acoustic space.",
-              Unit::percent, { 862, 308, 100, 113 }, blue);
+              Unit::percent, { 848, 373, 92, 108 }, blue);
         knob (fxPage, "reverbMix", "MIX", "Blend the reverb with the dry sound. Start small for a natural result.",
-              Unit::percent, { 976, 308, 100, 113 }, blue);
+              Unit::percent, { 960, 373, 108, 108 }, blue);
+        // The three stages added in 0.25.0 and the bus map need more room than
+        // one card column, so the strip opens an overlay that holds them.
+        button (fxPage, openRackButton, "STAGES & BUSES", { 936, 128, 152, 26 },
+                [this] { openRack(); },
+                "Edit the parametric EQ, the compressor, the phaser and where each source is routed.");
+        openRackButton.setComponentID ("openRack");
     }
 
     void buildFooter()
@@ -6601,22 +6760,38 @@ private:
 
     void paintEffects (juce::Graphics& g)
     {
+        drawCard (g, { 24, 117, 1076, 112 }, "EFFECT RACK", "Slot 1 runs first. An empty slot is skipped.", mint);
         const juce::StringArray names { "SATURATION", "CHORUS", "DELAY", "REVERB" };
         const juce::StringArray subtitles { "Warmth, bite and harmonics", "Width and gentle movement", "Rhythmic echoes and repeats", "A little room. Or a new world." };
         const std::array<juce::Colour, 4> accents { orange, lilac, mint, blue };
         for (int i = 0; i < 4; ++i)
         {
             const int x = 24 + i * 272;
-            drawCard (g, { x, 117, 256, 461 }, names[i], subtitles[i], accents[(size_t) i]);
-            drawText (g, "0" + juce::String (i + 1), { x + 208, 130, 30, 20 }, 11, accents[(size_t) i], true, juce::Justification::centredRight);
+            drawCard (g, { x, 233, 256, 345 }, names[i], subtitles[i], accents[(size_t) i]);
+            drawText (g, "0" + juce::String (i + 1), { x + 208, 246, 30, 20 }, 11, accents[(size_t) i], true, juce::Justification::centredRight);
+            g.setColour (accents[(size_t) i].withAlpha (0.85f)); g.setFont (font (8.5f));
+            g.drawFittedText (rackSlotSummary (i), { x + 104, 247, 96, 15 }, juce::Justification::centredRight, 1);
         }
         const juce::StringArray notes { "Try a little drive to give soft sounds\nmore presence and character.",
             "A subtle mix makes a narrow sound\nfeel wider and more alive.", "", "Turn up SIZE for long, spacious tails.\nUse MIX to keep your sound clear." };
         for (int i : { 0, 1, 3 })
         {
-            g.setColour (secondaryText); g.setFont (font (11));
-            g.drawFittedText (notes[i], { 42 + i * 272, 478, 220, 48 }, juce::Justification::centred, 2);
+            g.setColour (secondaryText); g.setFont (font (10.5f));
+            g.drawFittedText (notes[i], { 34 + i * 272, 519, 200, 34 }, juce::Justification::centred, 2);
         }
+    }
+
+    // One line under each legacy card, so the page always answers "is this
+    // stage actually in the chain, and where?". The pickers above are the
+    // authority; this text merely reads them back.
+    juce::String rackSlotSummary (int legacyIndex) const
+    {
+        const auto stage = legacyIndex + 1; // Drive, Chorus, Delay, Reverb
+        juce::StringArray places;
+        for (int slot = 0; slot < anyvoc::fxSlotCount; ++slot)
+            if ((int) value (processor, "fxSlot" + juce::String (slot + 1)) == stage)
+                places.add (juce::String (slot + 1));
+        return places.isEmpty() ? "Not in the chain" : "SLOT " + places.joinIntoString (" + ");
     }
 
     void paintFooter (juce::Graphics& g)
@@ -6648,6 +6823,7 @@ private:
         if (sourcePalette != nullptr) sourcePalette->setVisible (false);
         if (index != 1 && modulationMatrix != nullptr) modulationMatrix->dismissDetail();
         if (voicingPanel != nullptr) voicingPanel->setVisible (false);
+        if (rackPanel != nullptr) rackPanel->setVisible (false);
         if (browser != nullptr) browser->setVisible (false);
         help.setVisible (false);
         currentPage = index;
@@ -6681,6 +6857,13 @@ private:
         status = "Browse and select freely. LOAD SOUND, double-click or Return loads your selection; the keyboard plays the loaded sound.";
     }
 
+    void openRack()
+    {
+        if (rackPanel == nullptr) return;
+        rackPanel->open();
+        status = "Stages: a slot must hold EQ, Compressor or Phaser before those controls do anything. "
+                 "Buses: Bus 1 and Bus 2 have their own level and rack send.";
+    }
     void openVoicing()
     {
         if (! dismissEnvelopeLab()) return;
@@ -6835,6 +7018,7 @@ private:
         refreshHistoryControls();
         if (browser != nullptr) browser->refresh();
         if (voicingPanel != nullptr && voicingPanel->isVisible()) voicingPanel->refresh();
+        if (rackPanel != nullptr && rackPanel->isVisible()) rackPanel->refresh();
         if (! refreshLfoCards() || ! refreshEnvelopeControls()) return;
         if (envelopeLab != nullptr && envelopeLab->isVisible() && ! envelopeLab->refresh()) return;
         if (modulationMatrix != nullptr) modulationMatrix->refresh();
@@ -6902,9 +7086,11 @@ private:
     std::array<std::unique_ptr<SourceModeChoice>, 3> sourceModes;
     std::array<std::unique_ptr<SoundButtonAttachment>, 3> qualityAttachments;
     juce::TextButton previousPreset, nextPreset, save, load, init, helpButton, panicButton, openFiltersButton, voicingButton;
+    juce::TextButton openRackButton;
     juce::TextButton presetName, browseButton, soundUndo, soundRedo;
     std::unique_ptr<PresetBrowser> browser;
     std::unique_ptr<VoicingPanel> voicingPanel;
+    std::unique_ptr<RackPanel> rackPanel;
     std::unique_ptr<ModulationSourcePalette> sourcePalette;
     juce::TextButton sourcePaletteButton;
     std::array<juce::Component, 2> macroPages;

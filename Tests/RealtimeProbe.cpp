@@ -43,7 +43,7 @@ void help()
     std::cout
         << "AnyvocRealtimeProbe - developer-only silent WASAPI shared callback measurement\n"
         << "  --list                       List shared output endpoints/rates/buffers; no stream opened\n"
-        << "  --case baseline|unison|matrix|matrix-extended|matrix-fx|chaos|chaos-rossler|granular|spectral\n"        << "                               (default baseline)\n"
+        << "  --case baseline|unison|matrix|matrix-extended|matrix-fx|rack-fx|chaos|chaos-rossler|granular|spectral\n"        << "                               (default baseline)\n"
         << "  --seconds N                  Measured audio seconds, 0.1..3600 (default 60)\n"
         << "  --warmup N                   Excluded warmup seconds, 0..60 (default 3)\n"
         << "  --sample-rate N              Requested Hz, or 0 for device default (default 48000)\n"
@@ -93,7 +93,7 @@ Options parseOptions (int argc, char** argv)
         else if (key == "--output") options.output = juce::String (value);
         else throw std::runtime_error ("Unknown argument: " + key);
     }
-    const std::set<std::string> cases { "baseline", "unison", "matrix", "matrix-extended", "matrix-fx", "chaos", "chaos-rossler", "granular", "spectral" };
+    const std::set<std::string> cases { "baseline", "unison", "matrix", "matrix-extended", "matrix-fx", "rack-fx", "chaos", "chaos-rossler", "granular", "spectral" };
     require (cases.count (options.scenario) != 0, "Unknown case");
     require (options.seconds >= .1 && options.seconds <= 3600, "Seconds must be in 0.1..3600");
     require (options.warmup >= 0 && options.warmup <= 60, "Warmup must be in 0..60");
@@ -373,6 +373,59 @@ juce::var configure (AnyvocAudioProcessor& processor, const Options& options)
         field (workload, "spectral_formants", "0, +7, -5 semitones");
         field (workload, "spectral_tilts", "0, -0.6, +0.7");
         field (workload, "description", "16 voices; three audible spectral oscillators analysing a three-second three-partial tone, unison 1 (spectral reads only unison index 0), speeds 1.0/0.25/2.0 with formant and tilt offsets, so the overlap-add, the frame replication branch, the formant branch and the tilt branch all run on every block");
+    }
+    else if (options.scenario == "rack-fx")
+    {
+        // Stage 4A exit gate: every stage the rack can hold is in a slot at once,
+        // so one block runs eight stages plus the bus split instead of the four
+        // the fixed chain used to allow. Sixteen voices stay audible because the
+        // cost that matters is per-sample work, not the note count alone.
+        for (int slot = 1; slot <= anyvoc::fxSlotCount; ++slot)
+            set (processor, "fxSlot" + juce::String (slot), 0.0f);
+        const std::array<int, 8> stages { { 1, 2, 3, 4, 5, 6, 7, 5 } }; // Drive, Chorus, Delay, Reverb, EQ, Comp, Phaser, EQ
+        for (size_t slot = 0; slot < stages.size(); ++slot)
+            set (processor, "fxSlot" + juce::String (static_cast<int> (slot) + 1), static_cast<float> (stages[slot]));
+
+        set (processor, "drive", .55f);
+        set (processor, "chorusMix", .45f);
+        set (processor, "delayMix", .4f);
+        set (processor, "delayTime", .28f);
+        set (processor, "delayFeedback", .45f);
+        set (processor, "reverbMix", .4f);
+        set (processor, "reverbSize", .7f);
+        set (processor, "eqLow", -4.0f);
+        set (processor, "eqMid", 5.0f);
+        set (processor, "eqHigh", -3.0f);
+        set (processor, "eqMidFreq", 1800.0f);
+        set (processor, "compThreshold", -18.0f);
+        set (processor, "compRatio", 6.0f);
+        set (processor, "compAttack", .008f);
+        set (processor, "compRelease", .25f);
+        set (processor, "compMakeup", 3.0f);
+        set (processor, "phaserRate", 1.1f);
+        set (processor, "phaserDepth", .7f);
+        set (processor, "phaserCentre", 1200.0f);
+        set (processor, "phaserFeedback", .45f);
+        set (processor, "phaserStages", 6.0f);
+
+        // Sources spread over the three buses, so the split runs too: Osc C and
+        // the noise share Bus 1, Osc B and the sub share Bus 2, Osc A stays dry
+        // in Main. Bus 2's send keeps part of it in parallel.
+        set (processor, "busC", 1.0f);
+        set (processor, "busNoise", 1.0f);
+        set (processor, "busB", 2.0f);
+        set (processor, "busSub", 2.0f);
+        set (processor, "bus2Level", 1.2f);
+        set (processor, "bus2Send", .6f);
+
+        for (int o = 0; o < 3; ++o)
+            set (processor, "osc" + juce::String (o + 1) + "Level", .22f);
+        set (processor, "subLevel", .12f);
+        set (processor, "noiseLevel", .1f);
+
+        field (workload, "rack_slots", "Drive, Chorus, Delay, Reverb, EQ, Compressor, Phaser, EQ");
+        field (workload, "bus_routes", "Osc A main, Osc B + Sub bus 2, Osc C + Noise bus 1, bus 2 send 0.6");
+        field (workload, "description", "16 voices; all eight rack slots occupied by Drive, Chorus, Delay, Reverb, EQ, Compressor, Phaser and a second EQ, sources spread over Main, Bus 1 and Bus 2 with a partially parallel bus 2, so every stage, the bus split and the crossfade bookkeeping run on every block");
     }
     return workload;
 }

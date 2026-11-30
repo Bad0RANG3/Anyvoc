@@ -1,4 +1,4 @@
-﻿"""Verify completed Windows/source packages against the current release inputs.
+"""Verify completed Windows/source packages against the current release inputs.
 
 Run from any directory with Python 3 after both package commands have finished:
     python scripts/verify-release.py
@@ -173,6 +173,25 @@ FEATURE_POLICIES = {
                     "docs/SPECTRAL.md", "docs/SFZ_SUBSET.md",
                     "docs/MODULATION_TARGETS_V2.md",
                     "docs/AUDIO_QUALITY.md", "docs/VALIDATION-0.24.0.md"),
+    },
+    "0.25.0": {
+        "demos": (MOTION_DEMO, CHAOS_DEMO, MACRO_DEMO),
+        "headers": ("Source/SpectralAnalysis.h", "Source/SpectralAnalysis.cpp",
+                    "Source/SampleData.h", "Source/SfzInstrument.h",
+                    "Source/SfzInstrument.cpp", "Source/SynthEngine.h",
+                    "Source/ModulationRoute.h", "Source/ModulationView.h",
+                    "Source/WavetableFormula.h", "Source/WavetableFormula.cpp",
+                    "Source/WavetableDocument.h", "Source/WavetableDocument.cpp",
+                    "Source/EnvelopeModel.h", "Source/LfoModel.h",
+                    "Source/ChaosLfoModel.h", "Source/LfoCurveDocument.h",
+                    "Source/LfoCurveDocument.cpp", "Source/PluginProcessor.h",
+                    "Source/PluginProcessor.cpp", "Source/PluginEditor.cpp",
+                    "Source/SynthEngine.cpp", "Tests/EngineTests.cpp",
+                    "Tests/ProcessorTests.cpp", "Tests/SfzTests.cpp",
+                    "Tests/SpectralTests.cpp",
+                    "docs/SPECTRAL.md", "docs/FX_RACK.md", "docs/SFZ_SUBSET.md",
+                    "docs/MODULATION_TARGETS_V2.md",
+                    "docs/AUDIO_QUALITY.md", "docs/VALIDATION-0.25.0.md"),
     },
 }
 CHUNK_SIZE = 1024 * 1024

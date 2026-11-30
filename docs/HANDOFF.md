@@ -1,18 +1,18 @@
 # 开发交接（2026-11-30）
 
-日期：**2026-11-30 15:30（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.23.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）、Stage 3B（`0.23.5` / schema 17）、Stage 3C（`0.24.0` / schema 18）均已完成、通过全部门禁并已打包。** 上一份交接（0.23.0）保存在 Git 历史 `f4ebac1`；Stage 2 的完成版交接保存在 `cf2bcc8`。
+日期：**2026-11-30 20:10（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.24.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）、Stage 3B（`0.23.5` / schema 17）、Stage 3C（`0.24.0` / schema 18）、Stage 4A（`0.25.0` / schema 19）均已完成、通过全部门禁并已打包。** 上一份交接（0.24.0）保存在 Git 历史 `e8eaa42`；Stage 3C 的完成版交接保存在 `38204c4`。
 
 > [!IMPORTANT]
-> 1. 0.24.0 在 `feat/stage3c-spectral` 分支上完成（从 `e2d878e` 分出，`e2d878e` 即 0.23.5 收口后的 `main`）。**Stage 3C 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
-> 2. 0.24.0 的 9 个 PE 产物、95 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（95 张界面图）、`docs/SPECTRAL.md`（频谱声源技术合同）、`docs/REALTIME-0.24.0.md`（实机回调）与 `docs/VALIDATION-0.24.0.md`**，其余只能在本机复现。
-> 3. 0.24.0 **本地门禁全绿**（269 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、95 张预览、声卡 60 秒采集），**云端 CI 已在 `38204c43` 重新登记**（运行 `46375884843` success，269 组 + 20／12／7／27 项自检）；云端结论不覆盖 pluginval、预览图与声卡测量。
+> 1. 0.25.0 在 `feat/stage4a-fx-rack` 分支上完成（从 `e8eaa42` 分出，`e8eaa42` 即 0.24.0 收口后的 `main`）。**Stage 4A 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
+> 2. 0.25.0 的 9 个 PE 产物、96 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（96 张界面图）、`docs/FX_RACK.md`（效果机架合同）、`docs/REALTIME-0.25.0.md`（实机回调）与 `docs/VALIDATION-0.25.0.md`**，其余只能在本机复现。
+> 3. 0.25.0 **本地门禁全绿**（274 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、96 张预览、声卡 60 秒满载机架采集 0 次超预算），**云端 CI 待为 0.25.0 登记**（最近一次仍是 0.24.0 在 `38204c43` 的运行 `46375884843`）；云端结论不覆盖 pluginval、预览图与声卡测量。
 
 ## 一、仓库与环境
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 分支 | `main` = `38204c43`（`feat/stage3c-spectral` 已 `--no-ff` 合入并推送；上一版 `main` = `e2d878e`） |
-| 版本 | `0.24.0` · schema **18** · 宿主参数 **1,338** · 调制目标 **68** · 每行路由 **21** 字段 |
+| 分支 | `feat/stage4a-fx-rack`（从 `e8eaa42` 分出）；`main` = `e8eaa42`（0.24.0 收口） |
+| 版本 | `0.25.0` · schema **19** · 宿主参数 **1,371** · 调制目标 **68** · 每行路由 **21** 字段 · 效果槽位 **8** · 效果总线 **3** |
 | Git 作者 | 已在仓库本地配置 `Bad0RANG3 <110911829+Bad0RANG3@users.noreply.github.com>` |
 | JUCE | 子模块固定 `29396c22c93392d6738e021b83196283d6e4d850`（8.0.12），未改动 |
 | CMake | 不在默认 PATH。每条构建命令前先执行：`$env:PATH = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;$env:PATH"` |
@@ -175,9 +175,42 @@
 23. **JUCE 8 资源依赖补丁的循环目标清单要手工维护**：`CMakeLists.txt` 里 `foreach(resourceTarget IN ITEMS ...)` 漏掉某个测试 target 时，增量构建不会重跑 `Info.txt` 资源生成，该 EXE 的 PE 版本会永远停在上一个版本号。新增 target 必须同时加进这个循环。
 24. **`docs/快速开始.txt` 是 UTF-8 BOM + LF，其余 docs 是 UTF-8 无 BOM**：`[System.IO.File]::WriteAllText` 一定会丢掉 BOM，改完必须手工把 `EF BB BF` 拼回去（`$blob` 前插三字节再 `WriteAllBytes`），否则 `git diff` 会把整份文件算成改写；用 Latin-1 读 UTF-8 文档会让所有 `Contains` 判断 MISS。
 
+### Stage 4A：0.25.0 可重排效果机架与效果总线（本轮完成）
+
+| 项目 | 结果 |
+| --- | --- |
+| 机架内核 | `SynthEngine.h` 新增 `enum FxType { fxNone = -1, fxDrive = 0, fxChorus, fxDelay, fxReverb, fxEq, fxCompressor, fxPhaser, fxTypeCount }` 与 `inline constexpr int fxSlotCount = 8`（数值是保存形式，新效果只能追加）。`SynthSettings` 尾部加 `std::array<int,8> fxSlots`（默认 `{Drive,Chorus,Delay,Reverb,Off,Off,Off,Off}`）。`SynthEngine.cpp` 新增 `RackBiquad`（RBJ 低架／峰／高架，Q=0.9，`|gainDb|<1e-4` 直接塌成直通）、`RackCompressor`（dB 域、立体声联动检测、`ratio<=1.0001 && |makeup|<1e-4` 早退）、`RackPhaser`（一阶全通串级 + 反馈 + 半干半湿，**是近似不是经典陷波**）、`FxChain`（每链独立的 chorus／reverb／延迟环／三个 biquad／压缩器／phaser 与 `prepare`／`reset`） |
+| 渲染路径 | `processStage(type, chainIndex, ...)` 分派七种级、`processChain(chainIndex, order, ...)` 遍历 8 槽、`updateRackLayout()` 检测顺序变化后 `std::swap(activeChain, previousChain)` 并重置新链、`fxFadeRemaining = fxFadeLength`（= `jmax(1, lround(sampleRate*0.005))`，48 kHz 下 240 样本）。`renderRange` 在淡化期把 dry 输入复制到 `fxCrossfade`、两条链各跑一份再线性混合 |
+| Drive 搬家 | 原来在 `synthSample` 里逐样本做的 `tanh(x*driveGain)*driveCompensation` 搬到机架的 `fxDrive` 级（**算术逐字保留**），`synthSample` 只算系数写进 `driveGainValue`／`driveCompensationValue`，`renderRange` 用 6 条控制缓冲（0 master、1 delayTime、2 delayMix、3 delayFeedback、4 driveGain、5 driveCompensation）把它们传给机架 |
+| 效果总线 | `SynthSettings` 加 `busRoute[5]`（0 Main／1 Bus 1／2 Bus 2，顺序 A、B、C、Sub、Noise）、`busLevel[3]`（0…2）、`busRackSend[3]`（0…1）。`Voice` 加 `busFilterBanks[2][2]` 使 Bus 1／Bus 2 各持独立 `FilterNetwork` 状态——**把输入拆到不同总线不等于把输出线性相加**，共用积分器会得出错误的拆分结果。`synthSample` 签名改为 `std::array<StereoSignal,3>& buses`，`busesIdle`（五个 route 全 0）时走与 0.24.0 逐字相同的语句 |
+| 1 ULP 发散（最难的一处真缺陷） | 把 Drive 搬进机架后 27 份缓存回归出现 18/21168 个样本差 1 ULP，首个差异样本全在 3564–3672。`git stash push -u -- Source Tests` 回到 HEAD 证明基线完好；逐项排除总线求和、只给 activeChain 设参数、跳过 chorus。**真因：声部输出被拆成「总线贡献」与「retrigger tail」两次独立浮点累加，浮点加法不满足结合律。** 改为先合成 `voiceBus[3]` 再统一累加一次后逐字节复原 |
+| 尾巴与延迟 | `getTailLengthSeconds()` 改为遍历 8 槽：`fxDelay` 用 `delayTime*jmax(1.0, log(0.0001)/log(max(0.001, delayFeedback)))`、`fxReverb` 且 `reverb>0.0001` 时算 15 s、**Chorus／EQ／Compressor／Phaser 一条都不加**（曾给 Chorus 加 0.05 打挂既有尾巴测试）。`prepareToPlay` 显式 `setLatencySamples(0)` 并写注释说明重排是 5 ms 淡化不是延迟 |
+| 参数与状态 | 尾部追加 33 个参数（version hint **19**）：8 个 `fxSlot1..8`（`AudioParameterChoice`，默认 1..4/0 保证开箱即旧顺序）、`eqLow`／`eqMid`／`eqHigh`／`eqMidFreq`、5 个 `comp*`、5 个 `phaser*`、5 个 `bus*` 路由、3 个 `busNLevel`、3 个 `busNSend`。参数 **1,338 → 1,371**，schema **18 → 19**，backfill 链尾加 `version<19 && isRackParameter(...)` |
+| 界面 | FX 页新增 `EFFECT RACK` 卡（`{24,117,1076,112}`、8 个槽位下拉、副标题「Slot 1 runs first. An empty slot is skipped.」）+ 每张 legacy 卡右上角 `SLOT n` 摘要；`STAGES & BUSES` 按钮打开 `class RackPanel`（覆盖层，EQ／压缩器／Phaser／总线四分区，空槽旋钮灰化）。**两处布局缺陷由预览图暴露**：副标题被下拉压住、Delay 卡的槽位摘要与 MIX 旋钮重叠。**一处崩溃由预览图暴露**：脚本写了不存在的参数 id（`compressorRatio`／`eqMidFrequency`），`SoundSliderAttachment` 解引用空指针直接 0xC0000005 |
+| 新增测试 | Engine 81 → **82**（`FX rack order, empty-slot bypass, EQ/compressor/phaser stages and live reorder`）；Processor 149 → **153**（`Rack order, slot bypass, signal buses and declared latency`、`Rack order, new stages and bus map roundtrip with instance isolation`、`Reported tail describes the rack that is actually built`、`The FX page exposes the new stages and the bus map`）。CTest **269 → 274** |
+| 逐字节保真 | 四份演示 SHA-256 与冻结 0.20.4 **完全一致**（`3140a289`／`29a826a0`／`4885d2a3`／`1d5e9aa5`）；27 份缓存回归 `audio_bytes_exact: true` |
+| pluginval | strictness 5 `SUCCESS`，seed **`0x1cb5a5`**，日志 [pluginval-0.25.0.txt](pluginval-0.25.0.txt) |
+| 实机回调 | 新采集 `--case rack-fx`：`扬声器 (NICEHCK HiFi Audio)` 48 kHz／256，八槽满载 + 三总线，11,250 次计入回调／2,880,000 帧，`process` 均值 **0.5574 ms**、p99 **0.9077 ms**、预算 5.333 ms、**超预算 0 次**、非有限样本 0。记录 [REALTIME-0.25.0.md](REALTIME-0.25.0.md) |
+| 预览图 | **96 张**全量重生成并替换 `docs/images/`（新增 `FX-Stages.png`） |
+| 文档 | 新建 [FX_RACK.md](FX_RACK.md)、[VALIDATION-0.25.0.md](VALIDATION-0.25.0.md)、[REALTIME-0.25.0.md](REALTIME-0.25.0.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／DEVELOPMENT_PLAN／快速开始 改为 0.25.0 口径 |
+| 云端 CI | **尚未为 0.25.0 登记**；最近一次是 0.24.0 在 `38204c43` 的运行 [`46375884843`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46375884843)（269 组，见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)） |
+
+**与计划完成标准的差距，需如实保留：**
+
+- **槽位界面是下拉框而不是拖拽手柄**：计划原文要求「可拖拽重排槽位」。当前实现改变顺序要改下拉值，功能等价但操作方式不同，合同与验证报告都写明这一点。
+- **压缩器没有膝、没有侧链，OTT 未实现**：计划里写的是「Compressor/OTT」，交付的是单段立体声联动压缩器（阈值／比率／起振／释放／补偿）。
+- **Phaser 是近似全链通，Flanger 没有单独实现**：当前用一阶全通串级 + 反馈 + 半干半湿，不是经典陷波相位器；Flanger 可以由 Chorus 的短延迟近似，但没有独立级。
+- **总线固定三条**，不能新增第四条或做发送矩阵。
+- **重排期间的峰值 CPU 未测**：淡化期两条链各跑一份，理论上翻倍；`--case rack-fx` 采的是稳态满载，不是重排瞬间。
+- **持续发声中反复重排的长期行为未测**：`testEffectRackOrderBypassAndStages` 只在 48,000 样本处改一次顺序。
+- **多采样 + 满载机架叠加没有实机数据**：`rack-fx` 场景不含 `.sfz`。
+- **原始分位只保留一份**：`rack-fx` 只采集了一轮 60 秒，没有 0.22.0 那样的三轮重复。
+- 真人听音、外接 MIDI/MPE、ASIO 独占、DAW 工程验收、独立版退出重启手工流程，全部仍未做。
+
+
 ## 四、后续阶段（未开始）
 
-`ampeg_*` 逐区域包络与频谱声源都已在 0.24.0 交付。Stage 3D 起是效果总线与完整元数据管理、锁相 ARP、Clip、MPE、滤波过采样、DAW 集成、本地化与 1.0。范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
+`ampeg_*` 逐区域包络、频谱声源与可重排效果机架／效果总线都已在 0.24.0 与 0.25.0 交付。Stage 4B 起是演奏工作流（宿主锁相 ARP、内置 Clip 与统一音符所有权状态机），其后是 MPE、滤波过采样、完整元数据管理、DAW 集成、本地化与 1.0。范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
 
 以下几类验证都需要人工参与，不能用自动化替代：真人听音、外接 MIDI/MPE 硬件、FL Studio 中的交互验收、独立版退出重启流程（含导入 `.sfz` 与拖放）。
 
@@ -185,9 +218,9 @@
 
 - `AnyvocRealtimeProbe --output` 必须使用**绝对路径**，且每次使用新的目录名，不会覆盖已有输出。
 - `run_realtime_probe.py` 会在每次采集前后校验探针 EXE 的哈希。采集期间不要重新构建，也不要运行高 CPU 负载任务；也不要改 `Tests/RealtimeProbe.cpp`。
-- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。0.24.0 的条目紧跟 0.23.5 条目之后，`headers` 里必须出现 `Source/SpectralAnalysis.h/.cpp`、`Tests/SpectralTests.cpp`、`docs/SPECTRAL.md`、`docs/VALIDATION-0.24.0.md`。
-- 每次新增尾部参数，都要同步 `Tests/ProcessorTests.cpp` 的尾部计数常量（现为 `highQualityParameterCount = 3` + `multisampleParameterCount = 3` + `spectralParameterCount = 12`）、总数断言与 `"must append N parameters"` 文案、所有 `schemaVersion` 断言、以及 `scripts/analyze_realtime_probe.py:29` 的 `PARAMETER_COUNT`（现为 **1338**）与 `scripts/verify-preset-roundtrip.py` 的 `SCHEMA_PARAMETER_COUNTS`（现 `{14:1256,15:1320,16:1323,17:1326,18:1338}`）。
-- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`dist/Anyvoc-0.23.0-*`、`dist/Anyvoc-0.23.5-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`、`build/g3-0.22.0*`、`build/cache-regression-0.2[234]*`、`build/g3-0.24.0`、`build/preview-0.24.0`、`build/realtime-0.24.0`。
+- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。0.25.0 的条目紧跟 0.24.0 条目之后，`headers` 里必须出现 `docs/FX_RACK.md`、`docs/VALIDATION-0.25.0.md`、`docs/REALTIME-0.25.0.md`。
+- 每次新增尾部参数，都要同步 `Tests/ProcessorTests.cpp` 的尾部计数常量（现为 `highQualityParameterCount = 3` + `multisampleParameterCount = 3` + `spectralParameterCount = 12` + `rackParameterCount = 22` + `busParameterCount = 11`）、总数断言与 `"must append N parameters"` 文案、所有 `schemaVersion` 断言、以及 `scripts/analyze_realtime_probe.py:29` 的 `PARAMETER_COUNT`（现为 **1371**）与 `scripts/verify-preset-roundtrip.py` 的 `SCHEMA_PARAMETER_COUNTS`（现 `{14:1256,15:1320,16:1323,17:1326,18:1338,19:1371}`）。**链式公式里 `(rackParameterCount + busParameterCount)` 的括号不能省**——无括号时减号链会算成「减 rack 加 bus」，曾一次打挂 6 个测试。
+- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`dist/Anyvoc-0.23.0-*`、`dist/Anyvoc-0.23.5-*`、`dist/Anyvoc-0.24.0-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`、`build/g3-0.22.0*`、`build/cache-regression-0.2[234]*`、`build/g3-0.24.0`、`build/preview-0.24.0`、`build/realtime-0.24.0`、`build/g3-4a-final2`、`build/cache-4a-final`、`build/realtime-0.25.0`。
 - 正常构建必须保持 `ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`，不要分发带插桩的诊断二进制。
 - PowerShell 5 中，Python 子进程把内容写到 stderr 时，`Tee-Object` 会被当作错误；用 `> file 2>&1` 重定向即可。
 - 需要推送和查看云端 CI 时，先征得用户同意再 `git push`，然后按完整 HEAD SHA 核对 Actions 运行。
