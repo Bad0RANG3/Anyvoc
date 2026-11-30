@@ -811,6 +811,10 @@ struct Voice
     std::array<Envelope, 2> extraEnvelopes;
     std::array<StateVariableFilter, 2> filterCoefficients;
     std::array<FilterNetwork, 2> filterBanks;
+    // Buses 1 and 2 own a private filter pair each. Main keeps the filterBanks
+    // above, so the whole pre-bus signal path is untouched; these two are only
+    // transitioned and processed once a source actually routes off Main.
+    std::array<std::array<FilterNetwork, 2>, 2> busFilterBanks;
 };
 
 struct MonoNote
@@ -914,9 +918,247 @@ SynthSettings sanitise (SynthSettings s)
     s.delayFeedback = finiteClamp (s.delayFeedback, 0.0f, 0.92f, 0.3f);
     s.reverb = finiteClamp (s.reverb, 0.0f, 1.0f);
     s.reverbSize = finiteClamp (s.reverbSize, 0.0f, 1.0f, 0.5f);
+    // The rack: a slot holding an unknown value is dropped rather than trusted,
+    // and a value repeated twice keeps only its first occurrence.
+    std::array<bool, fxTypeCount> used {};
+    std::array<int, fxSlotCount> slots {};
+    for (size_t i = 0; i < static_cast<size_t> (fxSlotCount); ++i)
+    {
+        const int type = s.fxSlots[i];
+        if (type < 0 || type >= fxTypeCount || used[static_cast<size_t> (type)])
+        {
+            slots[i] = fxNone;
+            continue;
+        }
+        used[static_cast<size_t> (type)] = true;
+        slots[i] = type;
+    }
+    s.fxSlots = slots;
+    for (auto& band : s.eqLow) band = finiteClamp (band, -18.0f, 18.0f);
+    for (auto& band : s.eqMid) band = finiteClamp (band, -18.0f, 18.0f);
+    for (auto& band : s.eqHigh) band = finiteClamp (band, -18.0f, 18.0f);
+    s.eqMidFrequency = finiteClamp (s.eqMidFrequency, 200.0f, 6000.0f, 1000.0f);
+    s.compressorThreshold = finiteClamp (s.compressorThreshold, -48.0f, 0.0f);
+    s.compressorRatio = finiteClamp (s.compressorRatio, 1.0f, 20.0f, 4.0f);
+    s.compressorAttack = finiteClamp (s.compressorAttack, 0.0005f, 0.5f, 0.01f);
+    s.compressorRelease = finiteClamp (s.compressorRelease, 0.005f, 2.0f, 0.15f);
+    s.compressorMakeup = finiteClamp (s.compressorMakeup, 0.0f, 24.0f);
+    s.phaserRate = finiteClamp (s.phaserRate, 0.02f, 8.0f, 0.4f);
+    s.phaserDepth = finiteClamp (s.phaserDepth, 0.0f, 1.0f, 0.6f);
+    s.phaserCentre = finiteClamp (s.phaserCentre, 60.0f, 6000.0f, 700.0f);
+    s.phaserFeedback = finiteClamp (s.phaserFeedback, 0.0f, 0.9f, 0.3f);
+    s.phaserStages = juce::jlimit (1, 8, s.phaserStages);
+    for (auto& route : s.busRoute) route = juce::jlimit (0, 2, route);
+    for (auto& level : s.busLevel) level = juce::jlimit (0.0f, 2.0f, level);
+    for (auto& send : s.busRackSend) send = juce::jlimit (0.0f, 1.0f, send);
     return s;
 }
 }
+
+// One biquad. A zero-gain shelf collapses to a passthrough on the first
+// sample (b0 = 1, everything else 0), so an EQ slot left at 0 dB costs four
+// multiplies and changes nothing.
+struct RackBiquad
+{
+    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+    float z1L = 0.0f, z2L = 0.0f, z1R = 0.0f, z2R = 0.0f;
+
+    void reset() { z1L = z2L = z1R = z2R = 0.0f; }
+
+    void setLowShelf (float gainDb, float hz, double sampleRate)
+    {
+        if (std::abs (gainDb) < 1.0e-4f) { *this = RackBiquad {}; return; }
+        const double a = std::pow (10.0, gainDb / 40.0);
+        const double w = 2.0 * pi * juce::jlimit (20.0, sampleRate * 0.45, (double) hz) / sampleRate;
+        const double cs = std::cos (w), sn = std::sin (w);
+        const double alpha = sn / 2.0 * std::sqrt ((a + 1.0 / a) * (1.0 / 0.9 - 1.0) + 2.0);
+        const double twoSqrtAAlpha = 2.0 * std::sqrt (a) * alpha;
+        const double a0 = (a + 1.0) + (a - 1.0) * cs + twoSqrtAAlpha;
+        b0 = static_cast<float> (a * ((a + 1.0) - (a - 1.0) * cs + twoSqrtAAlpha) / a0);
+        b1 = static_cast<float> (2.0 * a * ((a - 1.0) - (a + 1.0) * cs) / a0);
+        b2 = static_cast<float> (a * ((a + 1.0) - (a - 1.0) * cs - twoSqrtAAlpha) / a0);
+        a1 = static_cast<float> (-2.0 * ((a - 1.0) + (a + 1.0) * cs) / a0);
+        a2 = static_cast<float> (((a + 1.0) + (a - 1.0) * cs - twoSqrtAAlpha) / a0);
+    }
+
+    void setHighShelf (float gainDb, float hz, double sampleRate)
+    {
+        if (std::abs (gainDb) < 1.0e-4f) { *this = RackBiquad {}; return; }
+        const double a = std::pow (10.0, gainDb / 40.0);
+        const double w = 2.0 * pi * juce::jlimit (20.0, sampleRate * 0.45, (double) hz) / sampleRate;
+        const double cs = std::cos (w), sn = std::sin (w);
+        const double alpha = sn / 2.0 * std::sqrt ((a + 1.0 / a) * (1.0 / 0.9 - 1.0) + 2.0);
+        const double twoSqrtAAlpha = 2.0 * std::sqrt (a) * alpha;
+        const double a0 = (a + 1.0) - (a - 1.0) * cs + twoSqrtAAlpha;
+        b0 = static_cast<float> (a * ((a + 1.0) + (a - 1.0) * cs + twoSqrtAAlpha) / a0);
+        b1 = static_cast<float> (-2.0 * a * ((a - 1.0) + (a + 1.0) * cs) / a0);
+        b2 = static_cast<float> (a * ((a + 1.0) + (a - 1.0) * cs - twoSqrtAAlpha) / a0);
+        a1 = static_cast<float> (2.0 * ((a - 1.0) - (a + 1.0) * cs) / a0);
+        a2 = static_cast<float> (((a + 1.0) - (a - 1.0) * cs - twoSqrtAAlpha) / a0);
+    }
+
+    void setMidPeak (float gainDb, float hz, double sampleRate)
+    {
+        if (std::abs (gainDb) < 1.0e-4f) { *this = RackBiquad {}; return; }
+        const double a = std::pow (10.0, gainDb / 40.0);
+        const double w = 2.0 * pi * juce::jlimit (20.0, sampleRate * 0.45, (double) hz) / sampleRate;
+        const double cs = std::cos (w), sn = std::sin (w);
+        const double alpha = sn / (2.0 * 0.9);
+        const double a0 = 1.0 + alpha / a;
+        b0 = static_cast<float> ((1.0 + alpha * a) / a0);
+        b1 = static_cast<float> (-2.0 * cs / a0);
+        b2 = static_cast<float> ((1.0 - alpha * a) / a0);
+        a1 = static_cast<float> (-2.0 * cs / a0);
+        a2 = static_cast<float> ((1.0 - alpha / a) / a0);
+    }
+
+    void process (float* left, float* right, int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            const float xl = left[i];
+            const float yl = b0 * xl + z1L;
+            z1L = b1 * xl - a1 * yl + z2L;
+            z2L = b2 * xl - a2 * yl;
+            left[i] = yl;
+
+            const float xr = right[i];
+            const float yr = b0 * xr + z1R;
+            z1R = b1 * xr - a1 * yr + z2R;
+            z2R = b2 * xr - a2 * yr;
+            right[i] = yr;
+        }
+    }
+};
+
+// Stereo-linked peak compressor. The detector is rectified and smoothed in the
+// linear domain, the gain computer works in dB, and both channels share one gain
+// so the image never shifts while it works.
+struct RackCompressor
+{
+    float thresholdDb = 0.0f, ratio = 4.0f, attack = 0.01f, release = 0.15f, makeupDb = 0.0f;
+    float envelope = 0.0f, attackCoeff = 1.0f, releaseCoeff = 1.0f;
+
+    void set (float threshold, float newRatio, float newAttack, float newRelease, float makeup, double sampleRate)
+    {
+        thresholdDb = juce::jlimit (-48.0f, 0.0f, threshold);
+        ratio = juce::jlimit (1.0f, 20.0f, newRatio);
+        attack = juce::jlimit (0.0005f, 0.5f, newAttack);
+        release = juce::jlimit (0.005f, 2.0f, newRelease);
+        makeupDb = juce::jlimit (0.0f, 24.0f, makeup);
+        const auto sr = static_cast<float> (juce::jmax (1000.0, sampleRate));
+        attackCoeff = 1.0f - std::exp (-1.0f / (attack * sr));
+        releaseCoeff = 1.0f - std::exp (-1.0f / (release * sr));
+    }
+
+    void reset() { envelope = 0.0f; }
+
+    void process (float* left, float* right, int count)
+    {
+        // A ratio of one is mathematically unity; skip the loop so an idling
+        // compressor cannot colour the signal through rounding.
+        if (ratio <= 1.0001f && std::abs (makeupDb) < 1.0e-4f) return;
+        for (int i = 0; i < count; ++i)
+        {
+            const float detector = juce::jmax (std::abs (left[i]), std::abs (right[i]));
+            const float coeff = detector > envelope ? attackCoeff : releaseCoeff;
+            envelope += coeff * (detector - envelope);
+            const float db = juce::Decibels::gainToDecibels (juce::jmax (envelope, 1.0e-6f), -120.0f);
+            float reductionDb = 0.0f;
+            if (db > thresholdDb)
+                reductionDb = db - (thresholdDb + (db - thresholdDb) / ratio);
+            const float gain = juce::Decibels::decibelsToGain (makeupDb - reductionDb, -120.0f);
+            left[i] *= gain;
+            right[i] *= gain;
+        }
+    }
+};
+
+// Cascaded all-pass phaser with a shared LFO. Eight stages cover the deepest
+// setting; the count setting walks the same coefficient through fewer of them.
+struct RackPhaser
+{
+    float rate = 0.4f, depth = 0.6f, centre = 700.0f, feedback = 0.3f;
+    int stages = 4;
+    double phase = 0.0;
+    std::array<float, 8> zL {}, zR {};
+    float feedbackL = 0.0f, feedbackR = 0.0f;
+
+    void reset() { zL.fill (0.0f); zR.fill (0.0f); feedbackL = feedbackR = 0.0f; phase = 0.0; }
+
+    void process (float* left, float* right, int count, double sampleRate)
+    {
+        const int used = juce::jlimit (1, 8, stages);
+        const double increment = juce::jlimit (0.02f, 8.0f, rate) / juce::jmax (1.0, sampleRate);
+        for (int i = 0; i < count; ++i)
+        {
+            const float lfo = 0.5f + 0.5f * std::sin (static_cast<float> (phase) * 2.0f * pi);
+            const float hz = juce::jlimit (60.0f, static_cast<float> (sampleRate * 0.45),
+                                           centre * std::pow (2.0f, depth * (lfo * 2.0f - 1.0f) * 2.0f));
+            const float t = std::tan (pi * hz / static_cast<float> (sampleRate));
+            const float a = (t - 1.0f) / (t + 1.0f);
+            float l = left[i] + feedbackL * juce::jlimit (0.0f, 0.9f, feedback);
+            float r = right[i] + feedbackR * juce::jlimit (0.0f, 0.9f, feedback);
+            for (int s = 0; s < used; ++s)
+            {
+                const float yl = a * l + zL[static_cast<size_t> (s)];
+                zL[static_cast<size_t> (s)] = l - a * yl;
+                l = yl;
+                const float yr = a * r + zR[static_cast<size_t> (s)];
+                zR[static_cast<size_t> (s)] = r - a * yr;
+                r = yr;
+            }
+            feedbackL = l;
+            feedbackR = r;
+            left[i] = 0.5f * (left[i] + l);
+            right[i] = 0.5f * (right[i] + r);
+            phase += increment;
+            if (phase >= 1.0) phase -= std::floor (phase);
+        }
+    }
+};
+
+// One complete rack. Two of these exist so an order change can crossfade
+// instead of stepping; only the active one advances in steady state.
+struct FxChain
+{
+    juce::dsp::Chorus<float> chorus;
+    juce::Reverb reverb;
+    std::vector<float> delayLeft, delayRight;
+    int delayWrite = 0;
+    float delayLowLeft = 0.0f, delayLowRight = 0.0f;
+    RackBiquad lowShelf, midBand, highShelf;
+    RackCompressor compressor;
+    RackPhaser phaser;
+
+    void prepare (double sampleRate, int maxBlock)
+    {
+        delayLeft.assign (static_cast<size_t> (std::ceil (sampleRate * 2.1)) + 8, 0.0f);
+        delayRight.assign (delayLeft.size(), 0.0f);
+        chorus.prepare ({ sampleRate, static_cast<juce::uint32> (juce::jmax (1, maxBlock)), 2 });
+        chorus.setRate (0.32f);
+        chorus.setDepth (0.32f);
+        chorus.setCentreDelay (12.0f);
+        chorus.setFeedback (0.08f);
+        reverb.setSampleRate (sampleRate);
+        compressor.set (0.0f, 4.0f, 0.01f, 0.15f, 0.0f, sampleRate);
+    }
+
+    void reset()
+    {
+        delayWrite = 0;
+        delayLowLeft = delayLowRight = 0.0f;
+        std::fill (delayLeft.begin(), delayLeft.end(), 0.0f);
+        std::fill (delayRight.begin(), delayRight.end(), 0.0f);
+        chorus.reset();
+        reverb.reset();
+        lowShelf = RackBiquad {};
+        midBand = RackBiquad {};
+        highShelf = RackBiquad {};
+        compressor.reset();
+        phaser.reset();
+    }
+};
 
 class SynthEngine::Impl
 {
@@ -936,15 +1178,19 @@ public:
         sampleRate = std::isfinite (newSampleRate) && newSampleRate > 1000.0 ? newSampleRate : 44100.0;
         maxBlock = juce::jmax (1, newMaxBlock);
         scratch.setSize (2, maxBlock, false, false, true);
-        controlScratch.setSize (4, maxBlock, false, false, true);
-        delayLeft.assign (static_cast<size_t> (std::ceil (sampleRate * 2.1)) + 8, 0.0f);
-        delayRight.assign (delayLeft.size(), 0.0f);
-        chorus.prepare ({ sampleRate, static_cast<juce::uint32> (maxBlock), 2 });
-        chorus.setRate (0.32f);
-        chorus.setDepth (0.32f);
-        chorus.setCentreDelay (12.0f);
-        chorus.setFeedback (0.08f);
-        reverb.setSampleRate (sampleRate);
+        // 0 master gain, 1 delay time, 2 delay mix, 3 delay feedback,
+        // 4 drive gain, 5 drive compensation.
+        controlScratch.setSize (6, maxBlock, false, false, true);
+        fxCrossfade.setSize (2, maxBlock, false, false, true);
+        busDry.setSize (2, maxBlock, false, false, true);
+        busWet.setSize (2, maxBlock, false, false, true);
+        for (auto& chain : chains) chain.prepare (sampleRate, maxBlock);
+        fxFadeRemaining = 0;
+        fxFadeLength = juce::jmax (1, (int) std::lround (sampleRate * 0.005));
+        appliedOrder = target.fxSlots;
+        previousOrder = appliedOrder;
+        activeChain = 0;
+        previousChain = 1;
         smoothing = 1.0f - std::exp (-1.0f / static_cast<float> (0.015 * sampleRate));
         prepared = true;
         reset();
@@ -994,12 +1240,12 @@ public:
         snapFilterTopology();
         snapWarpModes();
         ageCounter = 0;
-        delayWrite = 0;
-        delayLowLeft = delayLowRight = 0.0f;
-        std::fill (delayLeft.begin(), delayLeft.end(), 0.0f);
-        std::fill (delayRight.begin(), delayRight.end(), 0.0f);
-        chorus.reset();
-        reverb.reset();
+        for (auto& chain : chains) chain.reset();
+        appliedOrder = target.fxSlots;
+        previousOrder = appliedOrder;
+        activeChain = 0;
+        previousChain = 1;
+        fxFadeRemaining = 0;
         rng = 0x51f15e5u;
         updateEnvelopeRates();
     }
@@ -1046,6 +1292,11 @@ public:
         {
             voice.filterBanks[filterBank] = voice.filterBanks[previousBank];
             voice.filterBanks[filterBank].transition (filterTopologies[previousBank], desired);
+            for (auto& busBanks : voice.busFilterBanks)
+            {
+                busBanks[filterBank] = busBanks[previousBank];
+                busBanks[filterBank].transition (filterTopologies[previousBank], desired);
+            }
             voice.controlCounter = 0;
         }
         filterTopologies[filterBank] = desired;
@@ -1581,6 +1832,16 @@ public:
         approach (smooth.filterKeyTrack, target.filterKeyTrack); approach (smooth.filter2KeyTrack, target.filter2KeyTrack);
         approach (smooth.drive, target.drive); approach (smooth.delayMix, target.delayMix);
         approach (smooth.delayTime, target.delayTime); approach (smooth.delayFeedback, target.delayFeedback);
+        // The bus map is structural, so it is copied whole like a unison count:
+        // smoothing a route would leave a source in two places at once. The gains
+        // that ride on top of it are smoothed, so muting a bus fades instead of
+        // cutting.
+        smooth.busRoute = target.busRoute;
+        for (size_t n = 0; n < 3; ++n)
+        {
+            approach (smooth.busLevel[n], target.busLevel[n]);
+            approach (smooth.busRackSend[n], target.busRackSend[n]);
+        }
         approach (smooth.amp.sustain, target.amp.sustain); approach (smooth.filter.sustain, target.filter.sustain);
         for (size_t i = 0; i < smooth.extraEnvelopes.size(); ++i)
             approach (smooth.extraEnvelopes[i].sustain, target.extraEnvelopes[i].sustain);
@@ -2029,6 +2290,8 @@ public:
             v.filterCoefficients[1].set (cutoffB, juce::jlimit (0.0f, 1.0f, smooth.filter2Resonance + mod[10]), sampleRate);
         }
         for (auto& bank : v.filterBanks) bank.set (v.filterCoefficients);
+        for (auto& busBanks : v.busFilterBanks)
+            for (auto& bank : busBanks) bank.set (v.filterCoefficients);
     }
 
     // The source a Sample or Multisample voice actually plays. Multisample
@@ -2501,14 +2764,16 @@ public:
         }
     }
 
-    void synthSample (float& left, float& right, bool captureTelemetry)
+    // Each voice adds itself to the three buses; the caller owns the summing so
+    // the rack sees one input and the dry part goes round it.
+    void synthSample (std::array<StereoSignal, 3>& buses, bool captureTelemetry)
     {
         updateFilterTopology();
         updateWarpModes();
         smoothParameters();
         for (size_t o = 0; o < 3; ++o) oscControlCache[o].refresh (smooth.osc[o]);
         const auto globalLfo = nextLfos (captureTelemetry);
-        left = right = 0.0f;
+        for (auto& bus : buses) bus = {};
         // The FX accumulators live on the object and are only cleared when a
         // global FX route exists, so the legacy path pays nothing per sample.
         if (hasGlobalFxMod)
@@ -2735,23 +3000,86 @@ public:
                     v.crossTaps[source] = finiteClamp (nextTaps[source], -1.0f, 1.0f);
             const float gain = amplitude * (0.25f + 0.75f * v.velocity) * juce::jlimit (0.0f, 2.0f, 1.0f + mod[6]) * 0.23f;
             const float balance = juce::jlimit (0.0f, 1.0f, smooth.filterBalance + mod[11]);
-            auto filtered = v.filterBanks[filterBank].process (oscillatorSignals, filterTopologies[filterBank], balance);
-            if (filterFadeRemaining > 0)
+            // With every source on Main this block is the pre-0.25.0 statement
+            // character for character. Splitting only starts once a program moves
+            // something off Main, and then each bus runs the same filter over just
+            // its own sources: the filter is linear, so splitting the inputs
+            // across instances is exactly the sum of the whole.
+            const bool busesIdle = smooth.busRoute[0] == 0 && smooth.busRoute[1] == 0
+                && smooth.busRoute[2] == 0 && smooth.busRoute[3] == 0 && smooth.busRoute[4] == 0;
+            std::array<StereoSignal, 3> filteredByBus {};
+            if (busesIdle)
             {
-                const auto previousBank = 1u - filterBank;
-                const auto previous = v.filterBanks[previousBank].process (oscillatorSignals, filterTopologies[previousBank], balance);
-                const float mix = static_cast<float> (filterFadeRemaining) / static_cast<float> (filterFadeLength);
-                filtered.left += (previous.left - filtered.left) * mix;
-                filtered.right += (previous.right - filtered.right) * mix;
+                auto& main = filteredByBus[0];
+                main = v.filterBanks[filterBank].process (oscillatorSignals, filterTopologies[filterBank], balance);
+                if (filterFadeRemaining > 0)
+                {
+                    const auto previousBank = 1u - filterBank;
+                    const auto previous = v.filterBanks[previousBank].process (oscillatorSignals, filterTopologies[previousBank], balance);
+                    const float mix = static_cast<float> (filterFadeRemaining) / static_cast<float> (filterFadeLength);
+                    main.left += (previous.left - main.left) * mix;
+                    main.right += (previous.right - main.right) * mix;
+                }
             }
-            float vl = filtered.left * gain, vr = filtered.right * gain;
+            else
+            {
+                for (size_t bus = 0; bus < 3; ++bus)
+                {
+                    std::array<StereoSignal, 5> inputs {};
+                    bool carriesSomething = false;
+                    for (size_t source = 0; source < 5; ++source)
+                        if (static_cast<size_t> (juce::jlimit (0, 2, smooth.busRoute[source])) == bus)
+                        {
+                            inputs[source] = oscillatorSignals[source];
+                            carriesSomething = true;
+                        }
+                    if (! carriesSomething) continue;
+                    auto& banks = bus == 0 ? v.filterBanks : v.busFilterBanks[bus - 1];
+                    auto& output = filteredByBus[bus];
+                    output = banks[filterBank].process (inputs, filterTopologies[filterBank], balance);
+                    if (filterFadeRemaining > 0)
+                    {
+                        const auto previousBank = 1u - filterBank;
+                        const auto previous = banks[previousBank].process (inputs, filterTopologies[previousBank], balance);
+                        const float mix = static_cast<float> (filterFadeRemaining) / static_cast<float> (filterFadeLength);
+                        output.left += (previous.left - output.left) * mix;
+                        output.right += (previous.right - output.right) * mix;
+                    }
+                }
+            }
+            // One voice adds a single summed value to each bus, exactly as the
+            // pre-0.25.0 code added one sum to one output: floating point
+            // addition is not associative, so splitting the per-voice total into
+            // several partial adds would move the last bit of the result.
+            std::array<StereoSignal, 3> voiceBus {};
+            for (size_t bus = 0; bus < 3; ++bus)
+            {
+                const float level = juce::jlimit (0.0f, 2.0f, smooth.busLevel[bus]);
+                voiceBus[bus] = { filteredByBus[bus].left * gain * level,
+                                  filteredByBus[bus].right * gain * level };
+            }
+            StereoSignal voiceOut {};
             if (v.tailRemaining > 0)
             {
+                // A retrigger fades the previous note out over 64 samples. That
+                // tail is part of the voice's output, so it is summed exactly
+                // where the voice is and published as the last sample too: the
+                // release path snapshots lastLeft/lastRight, and dropping the
+                // tail here would silence the end of a retriggered note.
                 const float fade = static_cast<float> (v.tailRemaining--) / 64.0f;
-                vl += v.tailLeft * fade; vr += v.tailRight * fade;
+                const size_t tailBus = static_cast<size_t> (juce::jlimit (0, 2, smooth.busRoute[0]));
+                const float tailLevel = juce::jlimit (0.0f, 2.0f, smooth.busLevel[tailBus]);
+                voiceBus[tailBus].left += v.tailLeft * fade * tailLevel;
+                voiceBus[tailBus].right += v.tailRight * fade * tailLevel;
             }
-            v.lastLeft = vl; v.lastRight = vr;
-            left += vl; right += vr;
+            for (size_t bus = 0; bus < 3; ++bus)
+            {
+                buses[bus].left += voiceBus[bus].left;
+                buses[bus].right += voiceBus[bus].right;
+                voiceOut.left += voiceBus[bus].left;
+                voiceOut.right += voiceBus[bus].right;
+            }
+            v.lastLeft = voiceOut.left; v.lastRight = voiceOut.right;
         }
         if (filterFadeRemaining > 0) --filterFadeRemaining;
         bool warpFadeFinished = false;
@@ -2761,7 +3089,12 @@ public:
         if (modeTailRemaining > 0)
         {
             const float fade = static_cast<float> (modeTailRemaining--) / 64.0f;
-            for (const auto& tail : modeTails) { left += tail.left * fade; right += tail.right * fade; }
+            const float mainLevel = juce::jlimit (0.0f, 2.0f, smooth.busLevel[0]);
+            for (const auto& tail : modeTails)
+            {
+                buses[0].left += tail.left * fade * mainLevel;
+                buses[0].right += tail.right * fade * mainLevel;
+            }
         }
         if (hasGlobalFxMod)
         {
@@ -2800,10 +3133,8 @@ public:
         else
             smoothFxMod.fill (0.0f);
         const float effDrive = hasGlobalFxMod ? juce::jlimit (0.0f, 1.0f, smooth.drive + smoothFxMod[0]) : smooth.drive;
-        const float driveGain = 1.0f + effDrive * 9.0f;
-        const float driveCompensation = 1.0f / (1.0f + effDrive * 2.0f);
-        left = std::tanh (left * driveGain) * driveCompensation;
-        right = std::tanh (right * driveGain) * driveCompensation;
+        driveGainValue = 1.0f + effDrive * 9.0f;
+        driveCompensationValue = 1.0f / (1.0f + effDrive * 2.0f);
         renderPpq += transportBpm / (60.0 * sampleRate);
         if (renderPpq >= 1.0) renderPpq -= std::floor (renderPpq);
     }
@@ -2820,10 +3151,32 @@ public:
             auto* delayTime = controlScratch.getWritePointer (1);
             auto* delayMix = controlScratch.getWritePointer (2);
             auto* delayFeedback = controlScratch.getWritePointer (3);
+            auto* driveGain = controlScratch.getWritePointer (4);
+            auto* driveCompensation = controlScratch.getWritePointer (5);
+            auto* dryLeft = busDry.getWritePointer (0);
+            auto* dryRight = busDry.getWritePointer (1);
             for (int i = 0; i < count; ++i)
             {
-                synthSample (left[i], right[i], start + i + 1 == totalOutputSamples);
+                std::array<StereoSignal, 3> buses;
+                synthSample (buses, start + i + 1 == totalOutputSamples);
+                // Each bus feeds the rack by its send and the output by the rest.
+                // An untouched program keeps every send at 1.0, where the dry sum
+                // is exactly zero and the wet sum is the pre-0.25.0 signal.
+                left[i] = 0.0f;
+                right[i] = 0.0f;
+                dryLeft[i] = 0.0f;
+                dryRight[i] = 0.0f;
+                for (size_t bus = 0; bus < 3; ++bus)
+                {
+                    const float send = juce::jlimit (0.0f, 1.0f, smooth.busRackSend[bus]);
+                    left[i] += buses[bus].left * send;
+                    right[i] += buses[bus].right * send;
+                    dryLeft[i] += buses[bus].left * (1.0f - send);
+                    dryRight[i] += buses[bus].right * (1.0f - send);
+                }
                 masterGain[i] = smooth.master;
+                driveGain[i] = driveGainValue;
+                driveCompensation[i] = driveCompensationValue;
                 if (hasGlobalFxMod)
                 {
                     delayTime[i] = juce::jlimit (0.03f, 1.5f, smooth.delayTime + smoothFxMod[3] * 1.47f);
@@ -2840,7 +3193,7 @@ public:
             if (hasGlobalFxMod)
             {
                 const float effChorus = juce::jlimit (0.0f, 1.0f, target.chorus + smoothFxMod[1]);
-                chorus.setMix (effChorus * 0.65f);
+                chains[activeChain].chorus.setMix (effChorus * 0.65f);
                 const float effReverbMix = juce::jlimit (0.0f, 1.0f, target.reverb + smoothFxMod[5]);
                 const float effReverbSize = juce::jlimit (0.0f, 1.0f, target.reverbSize + smoothFxMod[6]);
                 juce::Reverb::Parameters rp;
@@ -2850,40 +3203,48 @@ public:
                 rp.wetLevel = effReverbMix * 0.38f;
                 rp.dryLevel = 0.5f - effReverbMix * 0.09f;
                 rp.freezeMode = 0.0f;
-                reverb.setParameters (rp);
+                chains[activeChain].reverb.setParameters (rp);
             }
-            auto block = juce::dsp::AudioBlock<float> (scratch).getSubBlock (0, static_cast<size_t> (count));
-            juce::dsp::ProcessContextReplacing<float> context (block);
-            chorus.process (context);
-            const auto delaySize = static_cast<int> (delayLeft.size());
-            for (int i = 0; i < count; ++i)
+            if (fxFadeRemaining > 0 && fxFadeRemaining < fxFadeLength + 1 && fxFadeLength > 0)
             {
-                // Single precision can round (-0.0009765625 + 100808) to
-                // exactly 100808 at the 0.3 s / 48 kHz wrap, indexing one past
-                // the ring. Keep position arithmetic in double and enforce [0, size).
-                const double ringLength = static_cast<double> (delaySize);
-                double read = static_cast<double> (delayWrite) - static_cast<double> (delayTime[i]) * sampleRate;
-                // The ring is longer than the maximum 2 s delay, so one wrap suffices.
-                if (read < 0.0) read += ringLength;
-                if (read >= ringLength) read = 0.0;
-                const int a = juce::jlimit (0, delaySize - 1, static_cast<int> (read));
-                const int b = a + 1 < delaySize ? a + 1 : 0;
-                const float mix = static_cast<float> (juce::jlimit (0.0, 1.0, read - static_cast<double> (a)));
-                const float dl = delayLeft[static_cast<size_t> (a)] + mix * (delayLeft[static_cast<size_t> (b)] - delayLeft[static_cast<size_t> (a)]);
-                const float dr = delayRight[static_cast<size_t> (a)] + mix * (delayRight[static_cast<size_t> (b)] - delayRight[static_cast<size_t> (a)]);
-                delayLowLeft += 0.35f * (dl - delayLowLeft);
-                delayLowRight += 0.35f * (dr - delayLowRight);
-                delayLeft[static_cast<size_t> (delayWrite)] = std::tanh (left[i] + delayLowRight * delayFeedback[i]);
-                delayRight[static_cast<size_t> (delayWrite)] = std::tanh (right[i] + delayLowLeft * delayFeedback[i]);
-                left[i] += dl * delayMix[i];
-                right[i] += dr * delayMix[i];
-                if (++delayWrite == delaySize) delayWrite = 0;
+                // A rack edit swapped the order. Run the outgoing rack and the
+                // incoming rack on the same dry input, then blend, so the change
+                // arrives as a 5 ms fade instead of a step in the middle of a note.
+                auto* fadeLeft = fxCrossfade.getWritePointer (0);
+                auto* fadeRight = fxCrossfade.getWritePointer (1);
+                for (int i = 0; i < count; ++i)
+                {
+                    fadeLeft[i] = left[i];
+                    fadeRight[i] = right[i];
+                }
+                processChain (previousChain, previousOrder, fadeLeft, fadeRight, count,
+                              masterGain, delayTime, delayMix, delayFeedback, driveGain, driveCompensation);
+                processChain (activeChain, appliedOrder, left, right, count,
+                              masterGain, delayTime, delayMix, delayFeedback, driveGain, driveCompensation);
+                const int fade = juce::jmin (fxFadeRemaining, count);
+                for (int i = 0; i < fade; ++i)
+                {
+                    const float t = static_cast<float> (fxFadeRemaining - i) / static_cast<float> (fxFadeLength);
+                    left[i] = fadeLeft[i] * t + left[i] * (1.0f - t);
+                    right[i] = fadeRight[i] * t + right[i] * (1.0f - t);
+                }
+                fxFadeRemaining -= fade;
             }
-            reverb.processStereo (left, right, count);
+            else
+            {
+                fxFadeRemaining = 0;
+                processChain (activeChain, appliedOrder, left, right, count,
+                              masterGain, delayTime, delayMix, delayFeedback, driveGain, driveCompensation);
+            }
             auto* outLeft = output.getWritePointer (0, start);
             auto* outRight = output.getNumChannels() > 1 ? output.getWritePointer (1, start) : nullptr;
             for (int i = 0; i < count; ++i)
             {
+                // The dry part of every bus rejoins the sum here, past the rack but
+                // before the master stage, so a bus can run series, parallel or any
+                // blend of the two.
+                left[i] += dryLeft[i];
+                right[i] += dryRight[i];
                 // A soft ceiling bounds extreme modulation, stacked voices, and feedback.
                 const float l = std::isfinite (left[i]) ? std::tanh (left[i] * masterGain[i]) : 0.0f;
                 const float r = std::isfinite (right[i]) ? std::tanh (right[i] * masterGain[i]) : 0.0f;
@@ -2892,6 +3253,147 @@ public:
             }
             start += count;
             length -= count;
+        }
+    }
+
+    // One rack slot. The legacy four keep their exact 0.24.0 arithmetic; the
+    // added three are neutral at their defaults, so a project that never opens
+    // the rack renders exactly what it did before this release.
+    void processStage (int type, int chainIndex, float* left, float* right, int count,
+                       const float* delayTime, const float* delayMix, const float* delayFeedback,
+                       const float* driveGain, const float* driveCompensation,
+                       float* lowShelfOut = nullptr)
+    {
+        auto& chain = chains[chainIndex];
+        switch (type)
+        {
+            case fxDrive:
+                for (int i = 0; i < count; ++i)
+                {
+                    left[i] = std::tanh (left[i] * driveGain[i]) * driveCompensation[i];
+                    right[i] = std::tanh (right[i] * driveGain[i]) * driveCompensation[i];
+                }
+                break;
+
+            case fxChorus:
+            {
+                float* channels[2] = { left, right };
+                juce::dsp::AudioBlock<float> block (channels, 2, static_cast<size_t> (count));
+                juce::dsp::ProcessContextReplacing<float> context (block);
+                chain.chorus.process (context);
+                break;
+            }
+
+            case fxDelay:
+            {
+                const auto delaySize = static_cast<int> (chain.delayLeft.size());
+                for (int i = 0; i < count; ++i)
+                {
+                    // Single precision can round (-0.0009765625 + 100808) to
+                    // exactly 100808 at the 0.3 s / 48 kHz wrap, indexing one past
+                    // the ring. Keep position arithmetic in double and enforce [0, size).
+                    const double ringLength = static_cast<double> (delaySize);
+                    double read = static_cast<double> (chain.delayWrite) - static_cast<double> (delayTime[i]) * sampleRate;
+                    // The ring is longer than the maximum 2 s delay, so one wrap suffices.
+                    if (read < 0.0) read += ringLength;
+                    if (read >= ringLength) read = 0.0;
+                    const int a = juce::jlimit (0, delaySize - 1, static_cast<int> (read));
+                    const int b = a + 1 < delaySize ? a + 1 : 0;
+                    const float mix = static_cast<float> (juce::jlimit (0.0, 1.0, read - static_cast<double> (a)));
+                    const float dl = chain.delayLeft[static_cast<size_t> (a)] + mix * (chain.delayLeft[static_cast<size_t> (b)] - chain.delayLeft[static_cast<size_t> (a)]);
+                    const float dr = chain.delayRight[static_cast<size_t> (a)] + mix * (chain.delayRight[static_cast<size_t> (b)] - chain.delayRight[static_cast<size_t> (a)]);
+                    chain.delayLowLeft += 0.35f * (dl - chain.delayLowLeft);
+                    chain.delayLowRight += 0.35f * (dr - chain.delayLowRight);
+                    chain.delayLeft[static_cast<size_t> (chain.delayWrite)] = std::tanh (left[i] + chain.delayLowRight * delayFeedback[i]);
+                    chain.delayRight[static_cast<size_t> (chain.delayWrite)] = std::tanh (right[i] + chain.delayLowLeft * delayFeedback[i]);
+                    left[i] += dl * delayMix[i];
+                    right[i] += dr * delayMix[i];
+                    if (++chain.delayWrite == delaySize) chain.delayWrite = 0;
+                }
+                break;
+            }
+
+            case fxReverb:
+                chain.reverb.processStereo (left, right, count);
+                break;
+
+            case fxEq:
+                chain.lowShelf.process (left, right, count);
+                chain.midBand.process (left, right, count);
+                chain.highShelf.process (left, right, count);
+                juce::ignoreUnused (lowShelfOut);
+                break;
+
+            case fxCompressor:
+                chain.compressor.process (left, right, count);
+                break;
+
+            case fxPhaser:
+                chain.phaser.process (left, right, count, static_cast<double> (sampleRate));
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    void processChain (int chainIndex, const std::array<int, fxSlotCount>& order,
+                       float* left, float* right, int count,
+                       const float* masterGain, const float* delayTime, const float* delayMix,
+                       const float* delayFeedback, const float* driveGain, const float* driveCompensation)
+    {
+        juce::ignoreUnused (masterGain);
+        for (size_t slot = 0; slot < static_cast<size_t> (fxSlotCount); ++slot)
+        {
+            const int type = order[slot];
+            if (type < 0 || type >= fxTypeCount) continue;
+            processStage (type, chainIndex, left, right, count,
+                          delayTime, delayMix, delayFeedback, driveGain, driveCompensation);
+        }
+    }
+
+
+    // The rack order can change while the audio thread is rendering. Compare the
+    // requested order with the one actually running and, if it differs, hand the
+    // running order to the spare rack and let renderRange crossfade.
+    void updateRackLayout()
+    {
+        if (target.fxSlots == appliedOrder) return;
+        previousOrder = appliedOrder;
+        appliedOrder = target.fxSlots;
+        std::swap (activeChain, previousChain);
+        chains[static_cast<size_t> (activeChain)].reset();
+        fxFadeRemaining = fxFadeLength;
+    }
+
+    // Everything an effect slot needs is derived from target here, once per
+    // render call, so the per-sample path stays branch-free where it matters.
+    void updateFxParameters()
+    {
+        updateRackLayout();
+        for (auto& chain : chains)
+        {
+            chain.chorus.setMix (target.chorus * 0.65f);
+            juce::Reverb::Parameters rp;
+            rp.roomSize = target.reverbSize;
+            rp.damping = 0.5f;
+            rp.width = 1.0f;
+            rp.wetLevel = target.reverb * 0.38f;
+            // JUCE's classic reverb scales its dry parameter by two internally.
+            rp.dryLevel = 0.5f - target.reverb * 0.09f;
+            rp.freezeMode = 0.0f;
+            chain.reverb.setParameters (rp);
+            chain.lowShelf.setLowShelf (target.eqLow[0], 120.0f, sampleRate);
+            chain.midBand.setMidPeak (target.eqMid[0], target.eqMidFrequency, sampleRate);
+            chain.highShelf.setHighShelf (target.eqHigh[0], 6500.0f, sampleRate);
+            chain.compressor.set (target.compressorThreshold, target.compressorRatio,
+                                  target.compressorAttack, target.compressorRelease,
+                                  target.compressorMakeup, sampleRate);
+            chain.phaser.rate = target.phaserRate;
+            chain.phaser.depth = target.phaserDepth;
+            chain.phaser.centre = target.phaserCentre;
+            chain.phaser.feedback = target.phaserFeedback;
+            chain.phaser.stages = target.phaserStages;
         }
     }
 
@@ -3103,11 +3605,21 @@ public:
     std::vector<std::shared_ptr<const SampleMap>> retiredMaps;
     std::vector<std::shared_ptr<const SpectralFrameCache>> retiredSpectra;
     juce::AudioBuffer<float> scratch, controlScratch;
-    juce::dsp::Chorus<float> chorus;
-    juce::Reverb reverb;
-    std::vector<float> delayLeft, delayRight;
-    int delayWrite = 0;
-    float delayLowLeft = 0.0f, delayLowRight = 0.0f;
+    // Two racks: the applied order runs on one while the previous order fades
+    // out on the other after a layout edit. Steady state only touches the first.
+    std::array<FxChain, 2> chains;
+    std::array<int, fxSlotCount> appliedOrder { fxDrive, fxChorus, fxDelay, fxReverb, fxNone, fxNone, fxNone, fxNone };
+    std::array<int, fxSlotCount> previousOrder { fxDrive, fxChorus, fxDelay, fxReverb, fxNone, fxNone, fxNone, fxNone };
+    int activeChain = 0;
+    int previousChain = 1;
+    int fxFadeRemaining = 0;
+    int fxFadeLength = 0;
+    juce::AudioBuffer<float> fxCrossfade;
+    // The part of the three buses that bypasses the rack, and the part it takes.
+    // A program that leaves every send at 1.0 puts the whole signal in busWet and
+    // leaves busDry at zero, so the sum is exactly what the single path produced.
+    juce::AudioBuffer<float> busDry, busWet;
+    float driveGainValue = 1.0f, driveCompensationValue = 1.0f;
 };
 
 SynthEngine::SynthEngine() : impl (std::make_unique<Impl>()) {}
@@ -3237,16 +3749,7 @@ void SynthEngine::render (juce::AudioBuffer<float>& output, juce::MidiBuffer& mi
             }
         }
     }
-    impl->chorus.setMix (impl->target.chorus * 0.65f);
-    juce::Reverb::Parameters rp;
-    rp.roomSize = impl->target.reverbSize;
-    rp.damping = 0.5f;
-    rp.width = 1.0f;
-    rp.wetLevel = impl->target.reverb * 0.38f;
-    // JUCE's classic reverb scales its dry parameter by two internally.
-    rp.dryLevel = 0.5f - impl->target.reverb * 0.09f;
-    rp.freezeMode = 0.0f;
-    impl->reverb.setParameters (rp);
+    impl->updateFxParameters();
     const int totalSamples = output.getNumSamples();
     int cursor = 0;
     for (const auto metadata : midi)

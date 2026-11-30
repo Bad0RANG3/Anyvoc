@@ -253,6 +253,12 @@ private:
     std::atomic<float> *filterRouting,*filterBalance,*filterSlope,*filter2Slope,*filterKeyTrack,*filter2KeyTrack;
     std::array<std::atomic<float>*,5> filterRoutes;
     std::atomic<float> *chorus,*delayMix,*delayTime,*delayFeedback,*reverb,*reverbSize;
+    std::array<std::atomic<float>*,anyvoc::fxSlotCount> fxSlotParams;
+    std::atomic<float> *eqLowParam,*eqMidParam,*eqHighParam,*eqMidFreqParam;
+    std::atomic<float> *compThreshold,*compRatio,*compAttack,*compRelease,*compMakeup;
+    std::atomic<float> *phaserRate,*phaserDepth,*phaserCentre,*phaserFeedback,*phaserStages;
+    std::array<std::atomic<float>*,5> busRouteParams;
+    std::array<std::atomic<float>*,3> busLevelParams,busRackSendParams;
     std::atomic<float> *arpEnabled,*arpRate,*arpOctaves,*arpGate;
     anyvoc::SynthEngine engine;
     juce::AudioFormatManager formats;

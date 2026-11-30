@@ -5844,6 +5844,144 @@ void testGlobalFxModulationAggregationAndSmoothing()
     }
 }
 
+void testFxRackOrderBypassAndStages()
+{
+    using namespace anyvoc;
+    auto base = []
+    {
+        auto s = cleanSettings();
+        s.osc[0].level = 0.5f;
+        s.amp = { 0.002f, 0.02f, 0.9f, 0.05f };
+        s.cutoff = 18000.0f;
+        s.resonance = 0.0f;
+        return s;
+    };
+    const std::vector<Event> held { { 0, juce::MidiMessage::noteOn (1, 57, 0.9f) } }; // A3, 220 Hz
+    auto renderSettings = [&] (const SynthSettings& s, int frames = 24000)
+    {
+        SynthEngine engine;
+        engine.setSettings (s);
+        engine.prepare (48000.0, 256);
+        return render (engine, frames, 127, held);
+    };
+    const std::array<int, fxSlotCount> empty { fxNone, fxNone, fxNone, fxNone,
+                                               fxNone, fxNone, fxNone, fxNone };
+
+    // 1. The default rack is exactly the chain every release before 0.25.0 hard-coded.
+    const SynthSettings defaults;
+    require (defaults.fxSlots[0] == fxDrive && defaults.fxSlots[1] == fxChorus
+                 && defaults.fxSlots[2] == fxDelay && defaults.fxSlots[3] == fxReverb
+                 && defaults.fxSlots[4] == fxNone && defaults.fxSlots[5] == fxNone
+                 && defaults.fxSlots[6] == fxNone && defaults.fxSlots[7] == fxNone,
+             "The default rack is not the legacy Drive-Chorus-Delay-Reverb order");
+
+    // 2. An empty slot is a true bypass, not a neutral setting: Drive reads zero
+    //    while its slot is empty, so nothing about the sum may change.
+    auto silentRack = base();
+    silentRack.fxSlots = empty;
+    auto driven = silentRack; driven.drive = 0.9f;
+    auto undriven = silentRack; undriven.drive = 0.0f;
+    const auto bypassed = renderSettings (driven), neutral = renderSettings (undriven);
+    require (audioDifference (bypassed, neutral) == 0.0f,
+             "Drive reached the output while its slot was empty");
+    require (inspect (neutral).rms > .001, "The empty-rack fixture was silent");
+
+    // 3. Order proof. Drive is a memoryless nonlinearity and Delay is linear, so
+    //    tanh(echo(x)) and echo(tanh(x)) cannot agree sample for sample.
+    auto driveThenDelay = base();
+    driveThenDelay.drive = 0.85f;
+    driveThenDelay.delayMix = 0.5f; driveThenDelay.delayTime = 0.11f; driveThenDelay.delayFeedback = 0.45f;
+    driveThenDelay.fxSlots = { fxDrive, fxDelay, fxNone, fxNone, fxNone, fxNone, fxNone, fxNone };
+    auto delayThenDrive = driveThenDelay;
+    delayThenDrive.fxSlots = { fxDelay, fxDrive, fxNone, fxNone, fxNone, fxNone, fxNone, fxNone };
+    const auto driveFirst = renderSettings (driveThenDelay), delayFirst = renderSettings (delayThenDrive);
+    require (audioDifference (driveFirst, delayFirst) > 1.0e-3f,
+             "Drive then Delay rendered identically to Delay then Drive");
+    require (audioDifference (driveFirst, neutral) > 1.0e-3f
+                 && audioDifference (delayFirst, neutral) > 1.0e-3f,
+             "A two-slot rack did not change the sound");
+
+    // 4. Drive before a deep cut saturates far harder than the cut before Drive.
+    auto saturateThenCut = base();
+    saturateThenCut.drive = 0.9f;
+    saturateThenCut.eqLow[0] = -18.0f;
+    saturateThenCut.fxSlots = { fxDrive, fxEq, fxNone, fxNone, fxNone, fxNone, fxNone, fxNone };
+    auto cutThenSaturate = saturateThenCut;
+    cutThenSaturate.fxSlots = { fxEq, fxDrive, fxNone, fxNone, fxNone, fxNone, fxNone, fxNone };
+    require (audioDifference (renderSettings (saturateThenCut), renderSettings (cutThenSaturate)) > 1.0e-3f,
+             "Drive then a low cut rendered identically to the cut then Drive");
+
+    // 5. A flat EQ is bit-exact, and a real boost audibly lifts its band.
+    auto flatEq = base();
+    flatEq.fxSlots = { fxEq, fxNone, fxNone, fxNone, fxNone, fxNone, fxNone, fxNone };
+    require (audioDifference (renderSettings (flatEq), neutral) == 0.0f,
+             "An EQ with every band at 0 dB changed the audio");
+    auto midBoost = flatEq;
+    midBoost.eqMid[0] = 12.0f;
+    midBoost.eqMidFrequency = 220.0f;
+    auto midCut = flatEq;
+    midCut.eqMid[0] = -12.0f;
+    midCut.eqMidFrequency = 220.0f;
+    const auto boostedRms = inspect (renderSettings (midBoost)).rms;
+    const auto cutRms = inspect (renderSettings (midCut)).rms;
+    const auto flatRms = inspect (neutral).rms;
+    require (boostedRms > flatRms * 1.35 && cutRms < flatRms * 0.75,
+             "The mid band at 220 Hz did not move the 220 Hz tone: flat=" + std::to_string (flatRms)
+                 + " boost=" + std::to_string (boostedRms) + " cut=" + std::to_string (cutRms));
+
+    // 6. The compressor only works when it is asked to.
+    auto compOn = base();
+    compOn.fxSlots = { fxCompressor, fxNone, fxNone, fxNone, fxNone, fxNone, fxNone, fxNone };
+    compOn.compressorThreshold = -40.0f; compOn.compressorRatio = 10.0f;
+    auto compFlat = compOn; compFlat.compressorRatio = 1.0f;
+    const auto compressed = inspect (renderSettings (compOn)).rms;
+    const auto uncompressed = inspect (renderSettings (compFlat)).rms;
+    require (uncompressed > compressed * 1.4,
+             "A 10:1 compressor above threshold did not reduce level: off=" + std::to_string (uncompressed)
+                 + " on=" + std::to_string (compressed));
+
+    // 7. The phaser is a real stage, and it leaves a lasting audible signature.
+    auto phased = base();
+    phased.fxSlots = { fxPhaser, fxNone, fxNone, fxNone, fxNone, fxNone, fxNone, fxNone };
+    const auto phaserAudio = renderSettings (phased);
+    (void) inspect (phaserAudio);
+    require (audioDifference (phaserAudio, neutral) > 1.0e-3f,
+             "The phaser slot rendered the dry signal unchanged");
+
+    // 8. Reordering mid-note must crossfade, never step.
+    auto legacy = base();
+    legacy.drive = 0.45f; legacy.chorus = 0.4f;
+    legacy.delayMix = 0.35f; legacy.delayTime = 0.18f; legacy.delayFeedback = 0.3f;
+    legacy.reverb = 0.35f; legacy.reverbSize = 0.5f;
+    auto swapped = legacy;
+    swapped.fxSlots = { fxDelay, fxReverb, fxChorus, fxDrive, fxNone, fxNone, fxNone, fxNone };
+    SynthEngine engine;
+    engine.prepare (48000.0, 128);
+    engine.setSettings (legacy);
+    juce::AudioBuffer<float> live (2, 48000);
+    live.clear();
+    bool switched = false;
+    for (int start = 0; start < live.getNumSamples(); start += 128)
+    {
+        const auto length = juce::jmin (128, live.getNumSamples() - start);
+        juce::AudioBuffer<float> block (2, length);
+        block.clear();
+        juce::MidiBuffer midi;
+        if (start == 0) midi.addEvent (juce::MidiMessage::noteOn (1, 57, 0.9f), 0);
+        if (! switched && start >= 24000) { engine.setSettings (swapped); switched = true; }
+        engine.render (block, midi);
+        for (int channel = 0; channel < 2; ++channel)
+            live.copyFrom (channel, start, block, channel, 0, length);
+    }
+    require (switched, "The live rack switch never ran");
+    const auto liveStats = inspect (live);
+    require (liveStats.rms > .001, "The live rack switch fixture was silent");
+    float largestStep = 0.0f;
+    for (int sample = 1; sample < live.getNumSamples(); ++sample)
+        largestStep = juce::jmax (largestStep, std::abs (live.getSample (0, sample) - live.getSample (0, sample - 1)));
+    require (largestStep < 0.35f,
+             "Reordering the rack mid-note stepped the output by " + std::to_string (largestStep));
+}
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI initialiseJuce;
@@ -5965,6 +6103,7 @@ int main (int argc, char* argv[])
         , { "Traditional versus high-quality interpolation kernel and sample playback", testInterpolationQualityKernelAndEngine }
         , { "Multisample key/velocity zones, zone tuning and loop windows", testMultisampleZones }
         , { "Multisample map replacement, empty maps and bounded zone lookup", testMultisampleMapReplacement }
+        , { "FX rack order, empty-slot bypass, EQ/compressor/phaser stages and live reorder", testFxRackOrderBypassAndStages }
     };
     int failures = 0;
     for (const auto& test : tests)

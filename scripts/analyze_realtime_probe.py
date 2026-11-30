@@ -1,4 +1,4 @@
-﻿"""Independently check a real-device probe JSON report and its raw callback CSV.
+"""Independently check a real-device probe JSON report and its raw callback CSV.
 
 Uses only the Python standard library. PASS means the supplied measurement is
 internally consistent, complete, finite, non-silent before clearing and silent
@@ -26,7 +26,7 @@ CSV_FIELDS = (
     "hardware_nonzero_after_clear",
 )
 FLOAT_FIELDS = {"sample_rate", "sum_squares", "peak"}
-PARAMETER_COUNT = 1338
+PARAMETER_COUNT = 1371
 MAX_REPORT_BYTES = 4 * 1024 * 1024
 MAX_CSV_BYTES = 512 * 1024 * 1024
 MAX_ROWS = 2_000_000

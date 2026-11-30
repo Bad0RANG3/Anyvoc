@@ -1,40 +1,42 @@
 # Anyvoc 当前状态
 
-核对日期：2026-11-30。**当前版本为 0.24.0（Stage 3C 频谱声源；自动化门禁全部通过、原生实机手工验收待补）：为每个振荡器加入第五个声源状态 Spectral，导入任意录音后离线做完 STFT 分析并重合成——不改音高就能在录音里前后移动，改音高也不会改变时长，FORMANT 与 TILT 单独重塑音色。参数从 1,326 扩到 1,338、schema 从 17 升到 18，而前 1,326 个宿主参数、28 个工厂音色和四份核心演示的逐字节浮点音频全部零漂移；本版同时把 3B 遗留的 `ampeg_*` 做成逐区域生效。正式 Release、269 组 CTest、pluginval strictness 5（seed `0x1cb5a5`）、四份核心演示逐字节回归、27 份缓存回归逐字节对比、95 张界面预览与发行包校验均已通过；真实声卡 60 秒频谱回调采集也已入档。** 详见 [0.24.0 验证报告](VALIDATION-0.24.0.md)、[频谱声源](SPECTRAL.md)、[实机回调](REALTIME-0.24.0.md) 与 [SFZ 子集](SFZ_SUBSET.md)。
+核对日期：2026-11-30。**当前版本为 0.25.0（Stage 4A 可重排效果机架与效果总线；自动化门禁全部通过、原生实机手工验收待补）：把原来写死的 Drive→Chorus→Delay→Reverb 顺序升级成八个可重排槽位，新增三段参数 EQ、压缩器与 Phaser，加入 Main／Bus 1／Bus 2 三条效果总线（每个声源与滤波输出可选路由、各自电平与机架发送量、可串可并），槽位改序走 5 ms 交叉淡化因而不需要延迟补偿。参数从 1,338 扩到 1,371、schema 从 18 升到 19，而前 1,338 个宿主参数、默认槽位顺序、28 个工厂音色和四份核心演示的逐字节浮点音频全部零漂移。正式 Release、274 组 CTest、pluginval strictness 5（seed `0x1cb5a5`）、四份核心演示逐字节回归、27 份缓存回归逐字节对比、96 张界面预览与发行包校验均已通过；真实声卡 60 秒满载机架回调采集也已入档。** 详见 [0.25.0 验证报告](VALIDATION-0.25.0.md)、[效果机架合同](FX_RACK.md) 与 [实机回调](REALTIME-0.25.0.md)。
 
-本机当前发行版入口为 **`dist/Anyvoc-0.24.0-Windows/Anyvoc.exe`**，最终包校验以包外 `dist/Anyvoc-0.24.0-PackageVerification.json` 为准。此前交付的 `0.23.5`（含 [0.23.5 验证](VALIDATION-0.23.5.md) 与 [SFZ 子集](SFZ_SUBSET.md)）、`0.23.0`（含 [0.23.0 验证](VALIDATION-0.23.0.md) 与 [混叠量化报告](aliasing-report-0.23.0.json)）、`0.22.0`（含 [0.22.0 验证](VALIDATION-0.22.0.md) 与 [8 场景实机回调](REALTIME-0.22.0.md)）、`0.21.0`、冻结的 `0.20.4`（含 [云端 CI 归档](GITHUB-CI-0.20.4.md) 与 [实机基线](REALTIME-0.20.4.md)）、`0.20.3` 与 `0.20.2` 发行包及档案保持只读。
+本机当前发行版入口为 **`dist/Anyvoc-0.25.0-Windows/Anyvoc.exe`**，最终包校验以包外 `dist/Anyvoc-0.25.0-PackageVerification.json` 为准。此前交付的 `0.24.0`（含 [0.24.0 验证](VALIDATION-0.24.0.md) 与 [频谱声源](SPECTRAL.md)）、`0.23.5`（含 [0.23.5 验证](VALIDATION-0.23.5.md) 与 [SFZ 子集](SFZ_SUBSET.md)）、`0.23.0`（含 [0.23.0 验证](VALIDATION-0.23.0.md) 与 [混叠量化报告](aliasing-report-0.23.0.json)）、`0.22.0`（含 [0.22.0 验证](VALIDATION-0.22.0.md) 与 [8 场景实机回调](REALTIME-0.22.0.md)）、`0.21.0`、冻结的 `0.20.4`（含 [云端 CI 归档](GITHUB-CI-0.20.4.md) 与 [实机基线](REALTIME-0.20.4.md)）、`0.20.3` 与 `0.20.2` 发行包及档案保持只读。
 
 Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独立版体验。它是原创合成器，**尚未达到完整 Serum 2 功能或声音等价，不支持 Serum 预设**。FL Studio 和其他 DAW 仍须分别实测。
 
 ## 这次改善了什么
 
-0.24.0 做的是「让 Anyvoc 能把一段录音变成可演奏的乐器，而不只是把它放慢放快」。
+0.25.0 做的是「让效果链的**顺序**成为可编辑的乐句，而不是编译期常量」。
 
-频谱声源：新增第五个声源状态 **Spectral**。导入一段音频（最长 20 秒、转成单声道）后，插件用 2,048 点窗／512 点跳距做 STFT，把幅度与相位量化后存进不可变缓存——分析在工作线程完成，音频线程只读。重合成是相位声码器：按扫描位置取帧、按 SPEED 推进、按 SEMITONE／FINE 与调制搬移整族分音、按 FORMANT 移动共振峰、按 TILT 改变亮度。**变速不改音高、变调不改时长**，两条轴互不牵连。
+八槽机架：原来的 Drive／Chorus／Delay／Reverb 四个固定级升成 **8 个槽位**，每个槽位可选 Off、Drive、Chorus、Delay、Reverb、EQ、Compressor、Phaser；槽位 1 先跑、槽位 8 最后，空槽直接跳过。新增的三段参数 EQ（低频搁架／中频峰值／高频搁架，0 dB 时塌成逐位直通）、立体声联动的压缩器（阈值／比率／起振／释放／补偿）与近似 Phaser 都是独立可放入任意槽位的级，算法与常数写在 [效果机架合同](FX_RACK.md)。
 
-零额外延迟：`SpectralVoice::latencySamples` 是 **0**。扫描头从当前位置直接起播，不等待下一帧对齐，因此重合成信号的第 0 个样本就对应源的第 0 个样本——纯正弦用例以「同幅同相、没有前导静音」锁定这一点，`setLatencySamples` 也不需要为非零值上报。
+改序不爆音但也不需要延迟补偿：拖动槽位时引擎把新旧两条链各跑一份，在 **5 ms**（48 kHz 下 240 样本）内线性交叉淡化，因此 `setLatencySamples` 仍是 **0**；`getTailLengthSeconds()` 改为按当前槽位里实际存在的 Delay／Reverb 计算，全部槽位 Off 时只报包络释放。
 
-可视化：SYNTH 页与 Source Lab 里的频谱图是**真实分析结果**，不是假动画。频率轴是对数的（40 Hz 到 `min(采样率/2, 20 kHz)`），亮度是 −60 dB 起的 dB 映射——第一版用线性轴与线性幅度，音乐内容全压在底部一行，读作空矩形，这是出图时才发现的真缺陷。
+三条效果总线：每个声源（Osc A／B／C、Sub、Noise）和滤波输出可以选 Main、Bus 1 或 Bus 2，每条总线有自己的电平（0…2）与「过机架」发送量（0…1）。发送量 1 表示该总线全串行过机架，0 表示全并行绕过——因此可以全串行、全并行或任意混合，机架之后、master 软限幅之前汇合。每条总线持有独立的滤波器状态，把输入拆到不同总线不等于把输出线性相加。
 
-结清 3B 遗留：`ampeg_*` 现在**逐区域生效**。`SampleZone` 与 `SfzRegion` 带 `hasAmpEnvelope` 标记，声部为每个振荡器持独立的三组包络与 `EnvelopeRates`；只有文件里真正写过 `ampeg_*` 的区域才启用，因此旧渲染逐字节不变。
+向下兼容：默认槽位仍是 `{Drive, Chorus, Delay, Reverb, Off, Off, Off, Off}`，所以新实例、旧工程与 28 个工厂音色开箱即旧顺序；Drive 的应用点从 `synthSample` 搬到机架（算术逐字保留），声部输出仍然只累加一次，否则多声部叠加会在 1 ULP 级别发散——这是本版花最久才定位的一处真实缺陷。
 
-## Stage 3C 验收到哪一步
+## Stage 4A 验收到哪一步
 
 | 项目 | 当前结论 |
 | --- | --- |
-| 参数与状态兼容 | 前 1,326 个宿主参数 ID／顺序／范围／默认值／version hint 全部未动，新增 12 个 `oscN{Spectral,SpectralSpeed,SpectralFormant,SpectralTilt}`（version hint 18）只在尾部；`oscNMode` 仍是三项；schema 17 旧状态按默认值补齐，schema 18 遇到坏 `<SPECTRAL>` 原子拒绝。 |
-| 逐字节声音回归 | Legacy、LFO Motion、Chaos、Macro 四份演示与冻结 0.20.4 基线 **SHA-256 完全一致**（`3140a289`／`29a826a0`／`4885d2a3`／`1d5e9aa5`）；27 份 raw float32 缓存回归逐字节一致，`audio_bytes_exact: true`。频谱走独立路径，默认工程不含频谱源。 |
-| 参考信号验证 | 13 组用例：纯正弦 1:1 同幅同相、双音分音分辨、脉冲串谱平坦且升 12 半音后整族移动、扫频跟随扫描头、变速 0.25x／2x／冻结的实际时长、变调不改变时长、共振峰移动不改基频、倾斜改亮度、静音与超短拒绝、16 复音有界、坏几何拒绝。 |
-| 延迟上限 | 文档写明 **0 额外块延迟**，由 `latencySamples == 0` 与「第 0 个样本起同幅同相」双向锁定，两处证据都在 [SPECTRAL.md](SPECTRAL.md) 与 `Tests/SpectralTests.cpp`。 |
-| 实时性能 | 真实声卡 60 秒采集 PASS：`扬声器 (NICEHCK HiFi Audio)`、48 kHz／256 样本、16 复音三振荡器全频谱，11,250 次计入回调（总 11,813）／2,880,000 帧；`process` 均值 **1.3959 ms**、p99 **3.0434 ms**、max 5.8284 ms，预算 5.333 ms，超预算 6 次。见 [REALTIME-0.24.0.md](REALTIME-0.24.0.md)。 |
-| 正式构建与测试 | 无插桩 Release 成功；**269／269（81／149／12／8／6／13）**，总 213.01 秒。九个 PE 版本均为 0.24.0，`ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`。 |
-| 插件与界面 | pluginval strictness 5 PASS，seed `0x1cb5a5`；**95 张**预览全量重生成并替换 `docs/images/`。85 张沿用旧布局，10 张因新增第五态而重绘。 |
-| 频率轴与亮度 | **出图暴露的两处真缺陷**：频谱图初版用线性频率轴（内容压在底部一行）与线性幅度（除最强分音外全黑），改为对数轴 40 Hz–20 kHz 与 −60 dB 映射后才有可读层次。 |
-| 旋钮重叠 | **出图暴露的第三处真缺陷**：`OscillatorDetail` 的颗粒旋钮与频谱旋钮同排同位，初版用 `setAlpha(0.3f)` 幽灵化导致两套标签叠字不可读，改为按模式 `setVisible` 全隐藏。 |
-| SYNTH 页 caption | **第四处真缺陷**：`POSITION` 旋钮的 caption 三元只有 WAVE／START／CENTRE，频谱与多采样都落到 CENTRE；已补 ZONE／POSITION 并用 `effectiveMode` 取值。 |
-| 原生与外部边界 | 仍**未验收**：独立版里手工走导入音频→扫描→SAVE→退出→重启→LOAD；外接 MIDI／MPE 控制器、真人听音、ASIO 独占、DAW 宿主工程、macOS／AU／AAX。本轮不据自动测试、离屏快照或静音探针宣布这些通过。 |
+| 参数与状态兼容 | 前 1,338 个宿主参数 ID／顺序／范围／默认值／version hint 全部未动，新增 33 个参数（8 个 `fxSlotN` 槽位、4 个 EQ、5 个压缩器、5 个 Phaser、5 个 `bus*` 路由、3 个 `busNLevel`、3 个 `busNSend`，version hint 19）只在尾部；`oscNMode` 仍是三项；schema 17／18 旧状态按默认值补齐，默认槽位即旧串联顺序。 |
+| 逐字节声音回归 | Legacy、LFO Motion、Chaos、Macro 四份演示与冻结 0.20.4 基线 **SHA-256 完全一致**（`3140a289`／`29a826a0`／`4885d2a3`／`1d5e9aa5`）；27 份 raw float32 缓存回归逐字节一致，`audio_bytes_exact: true`。 |
+| 顺序与旁通证明 | 新增 `FX rack order, empty-slot bypass, EQ/compressor/phaser stages and live reorder`：空槽是真旁通（全 Off 与空机架逐位相同）、`Drive→Delay` 与 `Delay→Drive` 最大绝对差 > 1e-3、EQ 0 dB 与空机架逐位相同、220 Hz ±12 dB 的 RMS 比值落在 1.35／0.75 之外、压缩器 10:1 相对 1:1 压低 1.4 倍以上、Phaser 不是直通、48000 样本中途改序相邻样本最大跳变 < 0.35。 |
+| 总线与延迟上报 | `Rack order, slot bypass, signal buses and declared latency` 断言：五个声源分别路由到 Bus 1 后该总线独有内容、静音总线不串音、Bus 1 与 Bus 2 互相独立、`getLatencySamples() == 0`、状态往返后槽位与总线映射不变。 |
+| 实时性能 | 真实声卡 60 秒采集 PASS：`扬声器 (NICEHCK HiFi Audio)`、48 kHz／256 样本、八槽满载（Drive／Chorus／Delay／Reverb／EQ／压缩器／Phaser／EQ）+ 三总线，11,250 次计入回调（总 11,813）／2,880,000 帧；`process` 均值 **0.5574 ms**、p99 **0.9077 ms**、max 1.5895 ms，预算 5.333 ms，超预算 **0** 次，非有限样本 0 个。见 [REALTIME-0.25.0.md](REALTIME-0.25.0.md)。 |
+| 正式构建与测试 | 无插桩 Release 成功；**274／274（82／153／12／8／6／13）**，总 221.68 秒。九个 PE 版本均为 0.25.0，`ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`。 |
+| 插件与界面 | pluginval strictness 5 PASS，seed `0x1cb5a5`；**96 张**预览全量重生成并替换 `docs/images/`（新增 `FX-Stages.png`）。 |
+| 机架界面 | FX 页新增 `EFFECT RACK` 卡（8 个槽位下拉 + 每张 legacy 卡的 `SLOT n` 摘要）与 `STAGES & BUSES` 覆盖层（EQ／压缩器／Phaser／总线四分区，空槽旋钮灰化）。列出的操作是下拉框而非拖拽手柄，这一点写在合同里。 |
+| 出图暴露的缺陷 | **两处**：机架副标题被槽位下拉压住、Delay 卡的槽位摘要与 MIX 旋钮重叠——都是预览图才看见的，已改坐标。 |
+| 1 ULP 发散 | **最难的一处真缺陷**：把 Drive 搬到机架后 27 份缓存回归出现 18/21168 个样本差 1 ULP，首个差异样本全在 3564–3672。根因是声部输出被拆成两次浮点累加（总线贡献 + retrigger tail），不满足结合律；改回一次累加后逐字节复原。 |
+| 原生与外部边界 | 仍**未验收**：独立版里手工拖动槽位→SAVE→退出→重启→LOAD；外接 MIDI／MPE 控制器、真人听音、ASIO 独占、DAW 宿主工程、macOS／AU／AAX。本轮不据自动测试、离屏快照或静音探针宣布这些通过。 |
 
-## 冻结的 0.23.5 / 0.23.0 / 0.22.0 / 0.21.0 / 0.20.4 证据
+## 冻结的 0.24.0 / 0.23.5 / 0.23.0 / 0.22.0 / 0.21.0 / 0.20.4 证据
+
+[0.24.0 验证记录](VALIDATION-0.24.0.md)保留 269 组、离线 STFT 分析缓存、相位声码器重合成（变速不改音高、变调不改时长、零额外块延迟）、真实频谱图与 SFZ `ampeg_*` 逐区域生效、`0x1cb5a5` pluginval 与云端运行 `46375884843`；[频谱声源](SPECTRAL.md)冻结算法与已知限制；[声卡回调](REALTIME-0.24.0.md)保留 16 复音三振荡器全频谱 60 秒采集；[云端 CI 归档](GITHUB-CI-0.24.0.md)对应 `38204c43`。
 
 [0.23.5 验证记录](VALIDATION-0.23.5.md)保留 252 组、受约束 SFZ 读取器（4 header／22 opcode／30 忽略项／14 条硬性拒绝）、键区与力度层多采样引擎、工程自包含、四态声源与 pluginval seed `0x1cb5a5`；[SFZ 子集](SFZ_SUBSET.md)冻结支持范围；[云端 CI 归档](GITHUB-CI-0.23.5.md)对应 `85edf363`／`68cbd723`／`606b7c6`／`b586b81` 四次运行。
 
@@ -56,7 +58,7 @@ Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独�
 | --- | --- | --- |
 | 声源 | 三个波表／采样／颗粒／多采样／**频谱**振荡器、Sub、Noise；16 复音、1–7 路 Unison；**逐振荡器高质量插值开关**；**SFZ 键区／力度层多采样**（音频嵌入工程）；**相位声码器频谱重合成**（零额外块延迟） | 频谱源上限 20 秒且强制单声道、96 kHz 源在 24 kHz 以上为空；改音高时单分音电平不守恒（相位声码器固有性质）；频谱模式只读 Unison 索引 0，推 Unison 不加厚；`loop_start/loop_end` 不随重采样缩放；单份乐器编码后上限 16 MB、整工程 32 MB；只提供两档读内核，没有按变调比自动切换的带限重采样。 |
 | 波表与 Warp | 每帧 2,048 点、最多 32 帧；绘制、谐波幅相、渐变、导出；**公式生成器**；**七种帧处理（含相位对齐、谱域低通、帧交叉淡化）**；双层 Warp 与 FM/PM/AM/RM | 没有图像／音频转波表、没有帧间频谱插值编辑、没有完整过采样抗混叠。 |
-| 滤波与效果 | 双滤波器、低／高／带通、12／24 dB、串并联和声源路由；Drive、Chorus、Delay、Reverb | 更多滤波模型、效果种类和效果总线未完成。 |
+| 滤波与效果 | 双滤波器、低／高／带通、12／24 dB、串并联和声源路由；**8 槽可重排效果机架**（Drive、Chorus、Delay、Reverb、三段参数 EQ、压缩器、Phaser，槽位改序 5 ms 交叉淡化）；**Main／Bus 1／Bus 2 三条效果总线**，各自电平与机架发送量 | 槽位界面是下拉框而非拖拽手柄；EQ 只有三段、无动态频段；压缩器无膝、无侧链，OTT 未实现；Phaser 是近似全通链而非经典陷波，Flanger 未单独实现；总线固定三条；重排期间的峰值 CPU 与持续发声中反复重排的长期行为尚未测量。 |
 | 四条包络 | Delay/Attack/Hold/Decay/Sustain/Release、曲率、BPM、Legato 重触发；可拖节点；**SFZ `ampeg_*` 逐区域生效** | Amp 决定声部寿命，其余包络不延长已经结束的声部；区域包络只在文件真正写过 `ampeg_*` 时启用。 |
 | 十个 LFO | 基础波形、Random、33 点 Custom、Lorenz/Rössler；Free/Trigger/Envelope、Swing、20–1,000 Hz Audio Rate | Random 与 Chaos 不使用 Phase/Direction；高速不等于全面抗混叠。 |
 | 曲线工具 | 网格、吸附、选区、翻转、位移缩放、数值 SET、复制粘贴和 `.anycurve` | 仍为 33 点、参数精度 0.01；工具查看状态不写入音色。系统剪贴板尚无原生验收。 |
@@ -66,11 +68,11 @@ Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独�
 
 ## 下一步待办
 
-1. **Stage 4**：效果架构与演奏工作流（可重排效果链与效果总线、宿主锁相琶音器与内置 Clip／音序器、统一音符所有权状态机）。阶段与完成条件见[路线图](ROADMAP.md)与[分阶段开发计划](DEVELOPMENT_PLAN.md)。
+1. **Stage 4B**：演奏工作流（宿主锁相琶音器与内置 Clip／音序器、统一音符所有权状态机）；Stage 4A 的效果机架与总线已交付，合同见[效果机架](FX_RACK.md)。阶段与完成条件见[路线图](ROADMAP.md)与[分阶段开发计划](DEVELOPMENT_PLAN.md)。
 2. 外接 MIDI／MPE 控制器、真人听音、ASIO 独占与 FL Studio 等 DAW 工程验收仍未有结论；用户需要 DAW 时先验证 FL Studio。
-3. 原生实机手工验收（独立版里走导入音频与 `.sfz`／拖放／Undo-Redo／SAVE→退出→重启→LOAD）是 0.22.0、0.23.0、0.23.5 与 0.24.0 共同的缺口。
-4. 多采样规模实测只覆盖一条路径：`--multisample-scale` 给出 64 键区／58.6 MB 源库的离线数据（见验证表），但**没有** ≥50 MB 存储后音频或 64 个力度层同时覆盖的极端组合；0.24.0 的声卡采集覆盖的是频谱负载，不是多采样负载。
-5. 0.24.0 的门禁全部通过，**云端 CI 已在 `38204c43` 重新登记**：`main` = `38204c43`（`Merge Stage 3C: the spectral source`）的[运行 46375884843](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46375884843) success（20 分 4 秒，8 个步骤全 success），**269 组**（81／149／12／8／6／13，JUnit 258 秒）+ 20／12／7／27 项工具自检全绿，7 成员附件 13,805 字节（digest `sha256:00fd496e…` 与本地重算一致）逐字节归档为 `docs/github-ci-0.24.0-*`，见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)。此前的 0.23.5 四次 success 见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)。云端只证明该 head 能构建并跑通测试，不替代 pluginval、预览图、字节回归与声卡测量。
+3. 原生实机手工验收（独立版里走导入音频与 `.sfz`／拖动效果槽位／拖放／Undo-Redo／SAVE→退出→重启→LOAD）是 0.22.0 以来各版共同的缺口，0.25.0 也不例外。
+4. 多采样规模实测只覆盖一条路径：`--multisample-scale` 给出 64 键区／58.6 MB 源库的离线数据（见验证表），但**没有** ≥50 MB 存储后音频或 64 个力度层同时覆盖的极端组合；0.25.0 的声卡采集覆盖的是**八槽满载机架**负载，不是多采样负载，也不是两者叠加。
+5. 0.25.0 的门禁全部通过，**云端 CI 尚未登记**：最近一次登记仍是 0.24.0 在 `38204c43` 的运行 [`46375884843`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46375884843)（269 组，见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)）。推送后须为 0.25.0 的 head 重新登记，未登记前本地 274 组结果是本版唯一自动化证据。云端只证明该 head 能构建并跑通测试，不替代 pluginval、预览图、字节回归与声卡测量。
 
 目前没有外接 MIDI、真人听音或跨 DAW 的验收结论。逐字节回归只覆盖固定的四份演示与 27 份缓存 fixture，不代表任意音色或任意素材；离线平均性能与静音探针不保证实时无掉音。
 
@@ -78,6 +80,7 @@ Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独�
 
 | 版本 | 交付范围与独立证据 |
 | --- | --- |
+| 0.25.0 | 可重排效果机架与效果总线（八槽位 + 三段 EQ／压缩器／Phaser、5 ms 交叉淡化、Main／Bus 1／Bus 2、按槽位计算的尾巴；1,338→1,371 参数、schema 18→19）；[本机验证](VALIDATION-0.25.0.md)、[效果机架合同](FX_RACK.md)、[声卡 60 秒回调](REALTIME-0.25.0.md)、[pluginval](pluginval-0.25.0.txt)。 |
 | 0.24.0 | 频谱声源（STFT 分析缓存、相位声码器重合成、零额外块延迟、真实频谱图）+ `ampeg_*` 逐区域生效（1,326→1,338 参数、schema 17→18）；[本机验证](VALIDATION-0.24.0.md)、[频谱声源](SPECTRAL.md)、[声卡 60 秒回调](REALTIME-0.24.0.md)、[pluginval](pluginval-0.24.0.txt)、[云端 CI](GITHUB-CI-0.24.0.md)。 |
 | 0.23.5 | 多采样与 SFZ 键区（受约束 SFZ 读取器、键区／力度层引擎、工程自包含、四态声源；1,323→1,326 参数、schema 16→17）；[本机验证](VALIDATION-0.23.5.md)、[SFZ 子集](SFZ_SUBSET.md)、[pluginval](pluginval-0.23.5.txt)、[云端 CI](GITHUB-CI-0.23.5.md)。 |
 | 0.23.0 | 音质与波表编辑升级（逐振荡器高质量插值、公式生成器、三种新帧工具、导入报告；1,320→1,323 参数、schema 15→16）；[本机验证](VALIDATION-0.23.0.md)、[插值质量说明](AUDIO_QUALITY.md)、[混叠量化报告](aliasing-report-0.23.0.json)、[pluginval](pluginval-0.23.0.txt)、[云端 CI](GITHUB-CI-0.23.0.md)。 |

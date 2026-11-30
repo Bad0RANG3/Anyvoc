@@ -81,6 +81,13 @@ bool isSpectralParameter(const juce::String& id)
         if(id=="osc"+juce::String(n)+suffix)return true;
     return false;
 }
+bool isRackParameter(const juce::String& id)
+{
+    // The whole rack arrived at schema 19. Every id under it starts with fxSlot,
+    // eq, comp or phaser, and none of those prefixes existed before.
+    return id.startsWith("bus") || id.startsWith("fxSlot") || id.startsWith("eqLow") || id.startsWith("eqMid")
+        || id.startsWith("eqHigh") || id.startsWith("comp") || id.startsWith("phaser");
+}
 bool isLfoParameter(const juce::String& id)
 {
     if(id=="tempo")return true;
@@ -981,6 +988,70 @@ juce::AudioProcessorValueTreeState::ParameterLayout AnyvocAudioProcessor::makePa
             "Osc "+letter+" Spectral Tilt",juce::NormalisableRange<float>(-1.0f,1.0f,0.001f),0.0f,
             juce::AudioParameterFloatAttributes{}.withLabel("Tilt")));
     }
+    for(int n=1;n<=anyvoc::fxSlotCount;++n){
+        const auto id="fxSlot"+juce::String(n);
+        // The first four slots ship holding the legacy series chain, so a project
+        // that predates the rack, or a fresh instance, renders the same order of
+        // Drive -> Chorus -> Delay -> Reverb it always did. Slots five to eight
+        // start empty.
+        const int fallback=n<=4?n:0;
+        layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{id,19},
+            "FX Slot "+juce::String(n),juce::StringArray{"Off","Drive","Chorus","Delay","Reverb","EQ","Compressor","Phaser"},fallback));
+    }
+    // Bus routing. Every source starts on Main and every send starts at 1.0, so
+    // a fresh instance and every pre-0.25.0 project render the single path.
+    for(const auto* source:{"A","B","C","Sub","Noise"})
+        layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{juce::String("bus")+source,19},
+            juce::String("Bus ")+source,juce::StringArray{"Main","Bus 1","Bus 2"},0));
+    // The three ids name their bus rather than counting from one, so "bus1"
+    // always means Bus 1 and never the main path by accident.
+    for(const auto* bus:{"Main","1","2"}){
+        const auto suffix=juce::String(bus);
+        layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bus"+suffix+"Level",19},
+            "Bus "+suffix+" Level",juce::NormalisableRange<float>(0.0f,2.0f,0.001f),1.0f,
+            juce::AudioParameterFloatAttributes{}.withLabel("Level")));
+        layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bus"+suffix+"Send",19},
+            "Bus "+suffix+" Rack Send",juce::NormalisableRange<float>(0.0f,1.0f,0.001f),1.0f,
+            juce::AudioParameterFloatAttributes{}.withLabel("Send")));
+    }
+    for(const auto* band:{"Low","Mid","High"}){
+        const auto id=juce::String("eq")+band;
+        layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{id,19},
+            juce::String("EQ ")+band,juce::NormalisableRange<float>(-18.0f,18.0f,0.01f),0.0f,
+            juce::AudioParameterFloatAttributes{}.withLabel("dB")));
+    }
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"eqMidFreq",19},
+        "EQ Mid Frequency",juce::NormalisableRange<float>(200.0f,6000.0f,1.0f,0.4f),1000.0f,
+        juce::AudioParameterFloatAttributes{}.withLabel("Hz")));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"compThreshold",19},
+        "Compressor Threshold",juce::NormalisableRange<float>(-48.0f,0.0f,0.01f),0.0f,
+        juce::AudioParameterFloatAttributes{}.withLabel("dB")));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"compRatio",19},
+        "Compressor Ratio",juce::NormalisableRange<float>(1.0f,20.0f,0.01f,0.4f),4.0f,
+        juce::AudioParameterFloatAttributes{}.withLabel(":1")));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"compAttack",19},
+        "Compressor Attack",juce::NormalisableRange<float>(0.0005f,0.5f,0.0f,0.35f),0.01f,
+        juce::AudioParameterFloatAttributes{}.withLabel("s")));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"compRelease",19},
+        "Compressor Release",juce::NormalisableRange<float>(0.005f,2.0f,0.0f,0.5f),0.15f,
+        juce::AudioParameterFloatAttributes{}.withLabel("s")));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"compMakeup",19},
+        "Compressor Makeup",juce::NormalisableRange<float>(0.0f,24.0f,0.01f),0.0f,
+        juce::AudioParameterFloatAttributes{}.withLabel("dB")));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"phaserRate",19},
+        "Phaser Rate",juce::NormalisableRange<float>(0.02f,8.0f,0.0f,0.35f),0.4f,
+        juce::AudioParameterFloatAttributes{}.withLabel("Hz")));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"phaserDepth",19},
+        "Phaser Depth",juce::NormalisableRange<float>(0.0f,1.0f,0.001f),0.6f,
+        juce::AudioParameterFloatAttributes{}.withLabel("")));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"phaserCentre",19},
+        "Phaser Centre",juce::NormalisableRange<float>(60.0f,6000.0f,0.0f,0.35f),700.0f,
+        juce::AudioParameterFloatAttributes{}.withLabel("Hz")));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"phaserFeedback",19},
+        "Phaser Feedback",juce::NormalisableRange<float>(0.0f,0.9f,0.001f),0.3f,
+        juce::AudioParameterFloatAttributes{}.withLabel("")));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"phaserStages",19},
+        "Phaser Stages",1,8,4));
     return layout;
 }
 
@@ -1016,6 +1087,13 @@ AnyvocAudioProcessor::AnyvocAudioProcessor()
     const std::array<const char*,5> sourceRoutes{"osc1FilterRoute","osc2FilterRoute","osc3FilterRoute","subFilterRoute","noiseFilterRoute"};
     for(size_t n=0;n<5;++n)filterRoutes[n]=p(sourceRoutes[n]);
     chorus=p("chorusMix");delayMix=p("delayMix");delayTime=p("delayTime");delayFeedback=p("delayFeedback");reverb=p("reverbMix");reverbSize=p("reverbSize");
+    for(int n=0;n<anyvoc::fxSlotCount;++n) fxSlotParams[static_cast<size_t>(n)]=p("fxSlot"+juce::String(n+1));
+    eqLowParam=p("eqLow");eqMidParam=p("eqMid");eqHighParam=p("eqHigh");eqMidFreqParam=p("eqMidFreq");
+    compThreshold=p("compThreshold");compRatio=p("compRatio");compAttack=p("compAttack");compRelease=p("compRelease");compMakeup=p("compMakeup");
+    phaserRate=p("phaserRate");phaserDepth=p("phaserDepth");phaserCentre=p("phaserCentre");phaserFeedback=p("phaserFeedback");phaserStages=p("phaserStages");
+    const char* busSources[]{"busA","busB","busC","busSub","busNoise"};
+    for(size_t n=0;n<5;++n) busRouteParams[n]=p(busSources[n]);
+    {const char* levelIds[]{"busMainLevel","bus1Level","bus2Level"};const char* sendIds[]{"busMainSend","bus1Send","bus2Send"};for(size_t n=0;n<3;++n){busLevelParams[n]=p(levelIds[n]);busRackSendParams[n]=p(sendIds[n]);}}
     arpEnabled=p("arpEnabled");arpRate=p("arpRate");arpOctaves=p("arpOctaves");arpGate=p("arpGate");
     tempo=p("tempo");swingAmount=p("swingAmount");swingDivision=p("swingDivision");
     voiceMode=p("voiceMode");glideTime=p("glideTime");glideAlways=p("glideAlways");
@@ -1147,11 +1225,35 @@ anyvoc::SynthSettings AnyvocAudioProcessor::readSettings()
     for(size_t n=0;n<macroParams.size();++n)s.macros[n]=v(macroParams[n]);
     readAudioModulationRoutes(s.routes);
     s.chorus=v(chorus);s.delayMix=v(delayMix);s.delayTime=v(delayTime);s.delayFeedback=v(delayFeedback);s.reverb=v(reverb);s.reverbSize=v(reverbSize);
+    for(size_t n=0;n<static_cast<size_t>(anyvoc::fxSlotCount);++n){
+        const int choice=static_cast<int>(v(fxSlotParams[n]));
+        s.fxSlots[n]=choice>0?choice-1:anyvoc::fxNone;
+    }
+    s.eqLow[0]=v(eqLowParam);s.eqMid[0]=v(eqMidParam);s.eqHigh[0]=v(eqHighParam);s.eqMidFrequency=v(eqMidFreqParam);
+    s.compressorThreshold=v(compThreshold);s.compressorRatio=v(compRatio);s.compressorAttack=v(compAttack);
+    s.compressorRelease=v(compRelease);s.compressorMakeup=v(compMakeup);
+    s.phaserRate=v(phaserRate);s.phaserDepth=v(phaserDepth);s.phaserCentre=v(phaserCentre);
+    s.phaserFeedback=v(phaserFeedback);s.phaserStages=static_cast<int>(v(phaserStages));
+    for(size_t n=0;n<5;++n) s.busRoute[n]=static_cast<int>(v(busRouteParams[n]));
+    for(size_t n=0;n<3;++n){s.busLevel[n]=v(busLevelParams[n]);s.busRackSend[n]=v(busRackSendParams[n]);}
     return s;
 }
 
 void AnyvocAudioProcessor::prepareToPlay(double sr,int maxBlock)
-{ MacroResetScope reset(macroResetEpoch);sampleRate=sr;engine.prepare(sr,maxBlock);engine.setSettings(readSettings());clearArp();arpWasEnabled=false;wasPlaying=false;outputLevel.store(0); }
+{
+    MacroResetScope reset(macroResetEpoch);
+    sampleRate=sr;
+    engine.prepare(sr,maxBlock);
+    // Nothing in the rack delays the signal: every stage runs on the block it
+    // was handed, so the plugin reports no latency and the host compensates
+    // other plugins against a zero. Reordering is a 5 ms fade, not a delay.
+    setLatencySamples(0);
+    engine.setSettings(readSettings());
+    clearArp();
+    arpWasEnabled=false;
+    wasPlaying=false;
+    outputLevel.store(0);
+}
 void AnyvocAudioProcessor::resetEngine()
 {
     MacroResetScope reset(macroResetEpoch);
@@ -1160,12 +1262,35 @@ void AnyvocAudioProcessor::resetEngine()
 void AnyvocAudioProcessor::releaseResources() { resetEngine();clearArp(); }
 double AnyvocAudioProcessor::getTailLengthSeconds() const
 {
-    const double delayTail=v(delayMix)>0.0001f ? v(delayTime)*juce::jmax(1.0,std::log(0.0001)/std::log(juce::jmax(0.001,static_cast<double>(v(delayFeedback))))) : 0.0;
+    // The rack is reorderable, so the tail is what the loaded order actually
+    // rings for: a remain-on-Delay still echoes after the note, and Reverb is
+    // the long one. Asking the slots instead of the fixed 0.24.0 chain means a
+    // project with every slot Off reports only the envelope release, and a
+    // project that moved Reverb to slot one is not credited with a tail it no
+    // longer has.
+    const double delaySeconds=juce::jmax(0.001,static_cast<double>(v(delayTime)));
+    const double delayTail=v(delayMix)>0.0001f
+        ? delaySeconds*juce::jmax(1.0,std::log(0.0001)/std::log(juce::jmax(0.001,static_cast<double>(v(delayFeedback)))))
+        : 0.0;
+    double rackTail=0.0;
+    for(int slot=0;slot<anyvoc::fxSlotCount;++slot){
+        const int choice=static_cast<int>(v(fxSlotParams[static_cast<size_t>(slot)]));
+        if(choice<=0)continue;
+        switch(choice-1){
+            case anyvoc::fxDelay: rackTail=juce::jmax(rackTail,delayTail); break;
+            // JUCE's Reverb has no tail query; 15 s is the ceiling the fixed
+            // chain used and it stays the honest upper bound here.
+            case anyvoc::fxReverb: if(v(reverb)>0.0001f)rackTail=juce::jmax(rackTail,15.0); break;
+            // Chorus, EQ, Compressor and Phaser have no ringing state: their
+            // output stops the moment the input does, so they add nothing here.
+            default: break;
+        }
+    }
     anyvoc::EnvelopeSettings ampEnvelope;
     ampEnvelope.release=v(envParams[0].release);ampEnvelope.tempoSync=v(envParams[0].tempoSync)>.5f;
     ampEnvelope.divisions[4]=static_cast<int>(v(envParams[0].divisions[4]));
     const double tailTempo=hostTempo.load()?actualTempo.load():v(tempo);
-    return anyvoc::envelopeStageSeconds(ampEnvelope,4,tailTempo)+delayTail+(v(reverb)>0.0001f?15.0:0.0)+.1;
+    return anyvoc::envelopeStageSeconds(ampEnvelope,4,tailTempo)+rackTail+.1;
 }
 bool AnyvocAudioProcessor::isBusesLayoutSupported(const BusesLayout& l) const {return l.getMainInputChannelSet().isDisabled() && (l.getMainOutputChannelSet()==juce::AudioChannelSet::stereo() || l.getMainOutputChannelSet()==juce::AudioChannelSet::mono());}
 void AnyvocAudioProcessor::clearArp()
@@ -1363,7 +1488,7 @@ void AnyvocAudioProcessor::applyProgram(int index,bool userEdit)
 juce::ValueTree AnyvocAudioProcessor::createState() const
 {
     auto state=const_cast<juce::AudioProcessorValueTreeState&>(apvts).copyState();
-    state.setProperty("schemaVersion",18,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
+    state.setProperty("schemaVersion",19,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
     const auto identity = std::atomic_load (&presetIdentity);
     const auto name = identity ? identity->name : juce::String (presets[static_cast<size_t> (juce::jlimit (0, static_cast<int> (presets.size()) - 1, currentProgram.load()))].name);
     state.setProperty ("presetName", name, nullptr);
@@ -1438,7 +1563,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     if(recordUserEdit && history->isPublishing())return false;
     const auto initialGeneration=history->generation();
     const int version=static_cast<int>(incoming.getProperty("schemaVersion",0));
-    if(!incoming.hasType("ANYVOC") || version<1 || version>18)return false;
+    if(!incoming.hasType("ANYVOC") || version<1 || version>19)return false;
     const int incomingProgram = juce::jlimit (0, getNumPrograms() - 1, static_cast<int> (incoming.getProperty ("program", 0)));
     const bool hasName = incoming.hasProperty ("presetName"), hasId = incoming.hasProperty ("presetId");
     if (hasName != hasId) return false;
@@ -1614,7 +1739,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
         if(seenSpectra[static_cast<size_t>(n)] && newSamples[static_cast<size_t>(n)]==nullptr)return false;
     for(auto* base:getParameters())if(auto* param=dynamic_cast<juce::RangedAudioParameter*>(base)){
         if(seenParameters.contains(param->paramID))continue;
-        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID)) || (version<18 && isSpectralParameter(param->paramID))))return false;
+        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID)) || (version<18 && isSpectralParameter(param->paramID)) || (version<19 && isRackParameter(param->paramID))))return false;
         cleaned.getChildWithProperty("id",param->paramID).setProperty("value",param->convertFrom0to1(param->getDefaultValue()),nullptr);
     }
     if(recordUserEdit && (history->isPublishing() || history->generation()!=initialGeneration))return false;
