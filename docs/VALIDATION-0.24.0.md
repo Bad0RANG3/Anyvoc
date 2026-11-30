@@ -58,7 +58,7 @@
 | **G3. 逐字节音频等价与独立分析** | **PASS** | 4 份核心 24-bit WAV（Legacy `3140a289...`、Motion `29a826a0...`、Chaos `4885d2a3...`、Macro `1d5e9aa5...`）与冻结 `0.20.4` 基线 **SHA-256 完全一致**（在 `ampeg` 改动**之后**重新渲染）；27 份 raw float32 缓存回归（9 组 fixture × 3 采样率 × 3 缓冲，`3,250,368` 字节）`audio_bytes_exact: true`、`manifest_fields_exact: true`、`failures: []`。证据在 `build/g3-0.24.0/`。 |
 | **G4. VST3 规范校验** | **PASS** | `pluginval.exe --strictness-level 5 --validate-in-process --skip-gui-tests` 退出码 0，末尾 `SUCCESS`，random seed `0x1cb5a5`；日志 [pluginval-0.24.0.txt](pluginval-0.24.0.txt)（836,758 字节）。 |
 | **G5. UI 静态布局回归** | **PASS** | 重新生成全部 **95 张** PNG（`9,573,873` 字节）并替换 `docs/images/`；1120×760、1008×684、1568×1064 三种尺寸无裁切或重叠，底栏版本号显示 `ANYVOC / 0.24.0`；SYNTH 页三个五项模式下拉、Spectral 频谱图与 `POSITION/SPEED/FORMANT/TILT` 四个控件、Source Lab 第五态说明均完整可见。**首轮预览图暴露了四类真实缺陷**（线性频率轴、线性幅度、旋钮重叠、caption 三元缺分支），全部修复后重新出图。 |
-| **G6. 工具自检与 CI 说明** | **PASS** | `analyze_realtime_probe.py --self-test`（参数量口径 1,338）PASS；`compare-cache-regression.py --self-test` PASS；`verify-release.py --self-test-paths` 与 `Tests/RealtimeRunnerTests.py` 7 项、`Tests/MidiAllocationComparatorTests.py` 27 项沿用 0.23.5 结论。云端 Actions 本轮**未重新登记**（见第四节第 6 条）。 |
+| **G6. 工具自检与 CI 说明** | **PASS** | `analyze_realtime_probe.py --self-test`（参数量口径 1,338）PASS；`compare-cache-regression.py --self-test` PASS；`verify-release.py --self-test-paths` 与 `Tests/RealtimeRunnerTests.py` 7 项、`Tests/MidiAllocationComparatorTests.py` 27 项沿用 0.23.5 结论。云端 Actions 已在 `38204c43` 重新登记：运行 `46375884843` success，269 组 + 20／12／7／27 项工具自检全绿（见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md) 与第四节第 6 条）。 |
 | **G7. 发行包校验** | 待打包 | 见第五节。 |
 | **频谱参考信号（Stage 3C 专项）** | **PASS** | `Tests/SpectralTests.cpp` 13 组：纯正弦 1:1 原速下第 0 个样本起同幅同相；双音两个分音都保住；脉冲串谱平坦（5 个谐波在解析值 `2A/period` 的 ×0.7…×1.35 内、谐波间 `< 0.35×`）、升 12 半音后整族移动且间隙仍为空；扫频源在不同扫描位置听到不同时刻的频率；变调与变速互相独立；共振峰移动后基频不变；倾斜改变高低频能量比；静音与超短输入安全拒绝；16 复音有界。 |
 | **延迟上限（Stage 3C 专项）** | **PASS** | `SpectralVoice::latencySamples = 0` 写入 [SPECTRAL.md](SPECTRAL.md) 第二节第 6 小节，并由 `testPureToneRoundTrip` 直接守护（第 0 个样本即对齐）；不给宿主上报延迟，`setLatencySamples` 未被调用。 |
@@ -92,7 +92,7 @@
 3. **20 秒、单声道**。多声道源在分析前被平均成单声道，立体声信息不进频谱图。96 kHz 会话下 20 kHz 以上没有分析内容（几何固定）。
 4. **`oscNMode` 仍是三项**，第五态靠额外开关。这是为了不改变 0.19–0.23.x 工程的归一化映射而付的明确代价，与 3B 的 Multisample 同构。
 5. **实机回调只测了一条路径**。[REALTIME-0.24.0.md](REALTIME-0.24.0.md) 是共享模式 WASAPI、48 kHz / 256 帧、Unison 1、三个振荡器全频谱、16 复音、60 秒**单次**采集。没有三轮重复、没有 ASIO 独占、没有「高 Unison + 三频谱」的组合，也没有放声或录音来检测可听丢块。探针自己写明 `no allocation/lock-freedom or audible-dropout claim`。
-6. **云端 CI 本轮未重新登记**。0.24.0 的门禁全部在本地完成；GitHub Actions 的最新一次登记仍是 0.23.5 的四次运行（见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)）。云端**不运行** pluginval、不生成预览图、不比较演示 WAV、不接触声卡，因此它无论如何都不会改变本报告里其它任何结论。
+6. **云端 CI 已在 `38204c43` 重新登记**。`main` = `38204c43`（`Merge Stage 3C: the spectral source`）的运行 [`46375884843`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46375884843) success，20 分 4 秒，269 组（81／149／12／8／6／13）+ 20／12／7／27 项工具自检，7 成员附件 13,805 字节归档为 `docs/github-ci-0.24.0-*`，详见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)。云端**不运行** pluginval、不生成预览图、不比较演示 WAV、不接触声卡，因此它无论如何都不会改变本报告里其它任何结论。
 7. **`ampeg_*` 的边界**：只有文件真正写过 `ampeg_*` 的区域才有自己的包络；未写过的区域继续用全局 AMP ENVELOPE。因此「每个区域一条独立包络」这句话的准确形式是「写过 `ampeg_*` 的区域各有一条」。逐区域包络**不**参与滤波器包络、也不参与任何调制目的地。
 8. **合成器层面未验证的形态**：频谱源在 Mono／Legato／Glide 下的行为没有专门的用例；`ampeg_*` 与 Unison 的交互没有专门用例（Unison 对频谱本就无效）。
 9. **未替代的人工与外部硬件边界**：真人耳朵主观听音、物理外接 MIDI／MPE 控制器、ASIO 独占低延迟、主流 DAW 工程操作、macOS／AU／AAX 仍属独立证据类别。独立版里手工走「导入 WAV → 切第五态 → 拖 POSITION → SAVE → 退出 → 重启 → LOAD」的原生验收仍未完成。

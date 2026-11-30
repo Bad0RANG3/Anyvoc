@@ -70,7 +70,7 @@ Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独�
 2. 外接 MIDI／MPE 控制器、真人听音、ASIO 独占与 FL Studio 等 DAW 工程验收仍未有结论；用户需要 DAW 时先验证 FL Studio。
 3. 原生实机手工验收（独立版里走导入音频与 `.sfz`／拖放／Undo-Redo／SAVE→退出→重启→LOAD）是 0.22.0、0.23.0、0.23.5 与 0.24.0 共同的缺口。
 4. 多采样规模实测只覆盖一条路径：`--multisample-scale` 给出 64 键区／58.6 MB 源库的离线数据（见验证表），但**没有** ≥50 MB 存储后音频或 64 个力度层同时覆盖的极端组合；0.24.0 的声卡采集覆盖的是频谱负载，不是多采样负载。
-5. 0.24.0 的门禁全部在本地完成，**云端 CI 本轮未重新登记**。0.23.5 的四次运行仍 success：`85edf363` 的 [运行 46332312413](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46332312413)（18 分 41 秒）、归档提交 `68cbd723` 的 [运行 46334896965](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46334896965)（14 分 45 秒）、打包修复提交 `606b7c6` 的 [运行 46337469804](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46337469804)（19 分 39 秒）与音频预算修复提交 `b586b81` 的 [运行 46345075854](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46345075854)（17 分 55 秒），前三次各 251 组（81／144／12／8／6）、第四次 **252 组（81／145／12／8／6）**，均含 20／12／7／27 项工具自检且全绿；见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)。它只证明这些 head 能构建并跑通测试，不替代 pluginval、预览图、字节回归与声卡测量；0.24.0 的提交仍须按各自 HEAD SHA 另核。
+5. 0.24.0 的门禁全部通过，**云端 CI 已在 `38204c43` 重新登记**：`main` = `38204c43`（`Merge Stage 3C: the spectral source`）的[运行 46375884843](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46375884843) success（20 分 4 秒，8 个步骤全 success），**269 组**（81／149／12／8／6／13，JUnit 258 秒）+ 20／12／7／27 项工具自检全绿，7 成员附件 13,805 字节（digest `sha256:00fd496e…` 与本地重算一致）逐字节归档为 `docs/github-ci-0.24.0-*`，见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)。此前的 0.23.5 四次 success 见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)。云端只证明该 head 能构建并跑通测试，不替代 pluginval、预览图、字节回归与声卡测量。
 
 目前没有外接 MIDI、真人听音或跨 DAW 的验收结论。逐字节回归只覆盖固定的四份演示与 27 份缓存 fixture，不代表任意音色或任意素材；离线平均性能与静音探针不保证实时无掉音。
 
@@ -78,7 +78,7 @@ Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独�
 
 | 版本 | 交付范围与独立证据 |
 | --- | --- |
-| 0.24.0 | 频谱声源（STFT 分析缓存、相位声码器重合成、零额外块延迟、真实频谱图）+ `ampeg_*` 逐区域生效（1,326→1,338 参数、schema 17→18）；[本机验证](VALIDATION-0.24.0.md)、[频谱声源](SPECTRAL.md)、[声卡 60 秒回调](REALTIME-0.24.0.md)、[pluginval](pluginval-0.24.0.txt)。 |
+| 0.24.0 | 频谱声源（STFT 分析缓存、相位声码器重合成、零额外块延迟、真实频谱图）+ `ampeg_*` 逐区域生效（1,326→1,338 参数、schema 17→18）；[本机验证](VALIDATION-0.24.0.md)、[频谱声源](SPECTRAL.md)、[声卡 60 秒回调](REALTIME-0.24.0.md)、[pluginval](pluginval-0.24.0.txt)、[云端 CI](GITHUB-CI-0.24.0.md)。 |
 | 0.23.5 | 多采样与 SFZ 键区（受约束 SFZ 读取器、键区／力度层引擎、工程自包含、四态声源；1,323→1,326 参数、schema 16→17）；[本机验证](VALIDATION-0.23.5.md)、[SFZ 子集](SFZ_SUBSET.md)、[pluginval](pluginval-0.23.5.txt)、[云端 CI](GITHUB-CI-0.23.5.md)。 |
 | 0.23.0 | 音质与波表编辑升级（逐振荡器高质量插值、公式生成器、三种新帧工具、导入报告；1,320→1,323 参数、schema 15→16）；[本机验证](VALIDATION-0.23.0.md)、[插值质量说明](AUDIO_QUALITY.md)、[混叠量化报告](aliasing-report-0.23.0.json)、[pluginval](pluginval-0.23.0.txt)、[云端 CI](GITHUB-CI-0.23.0.md)。 |
 | 0.22.0 | 扩展调制目标（36→68 目标、1,256→1,320 参数、schema 14→15、19→21 字段）；[本机验证](VALIDATION-0.22.0.md)、[8 场景实机回调记录](REALTIME-0.22.0.md)、[目标合同](MODULATION_TARGETS_V2.md)、[云端 CI](GITHUB-CI-0.22.0.md)。 |

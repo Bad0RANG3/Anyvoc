@@ -5,13 +5,13 @@
 > [!IMPORTANT]
 > 1. 0.24.0 在 `feat/stage3c-spectral` 分支上完成（从 `e2d878e` 分出，`e2d878e` 即 0.23.5 收口后的 `main`）。**Stage 3C 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
 > 2. 0.24.0 的 9 个 PE 产物、95 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（95 张界面图）、`docs/SPECTRAL.md`（频谱声源技术合同）、`docs/REALTIME-0.24.0.md`（实机回调）与 `docs/VALIDATION-0.24.0.md`**，其余只能在本机复现。
-> 3. 0.24.0 **本地门禁全绿**（269 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、95 张预览、声卡 60 秒采集）。云端 CI **本轮未重新登记**；**不以本地结果代替云端结论**。
+> 3. 0.24.0 **本地门禁全绿**（269 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、95 张预览、声卡 60 秒采集），**云端 CI 已在 `38204c43` 重新登记**（运行 `46375884843` success，269 组 + 20／12／7／27 项自检）；云端结论不覆盖 pluginval、预览图与声卡测量。
 
 ## 一、仓库与环境
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 分支 | `feat/stage3c-spectral`（从 `main@e2d878e` 分出） |
+| 分支 | `main` = `38204c43`（`feat/stage3c-spectral` 已 `--no-ff` 合入并推送；上一版 `main` = `e2d878e`） |
 | 版本 | `0.24.0` · schema **18** · 宿主参数 **1,338** · 调制目标 **68** · 每行路由 **21** 字段 |
 | Git 作者 | 已在仓库本地配置 `Bad0RANG3 <110911829+Bad0RANG3@users.noreply.github.com>` |
 | JUCE | 子模块固定 `29396c22c93392d6738e021b83196283d6e4d850`（8.0.12），未改动 |
@@ -137,6 +137,7 @@
 | 预览图 | **95 张**全量重生成并替换 `docs/images/`（新增 `Spectral.png`、`Spectral-Lab.png`、`Spectral-Lab-small.png`）。首轮出图暴露出上面三处界面缺陷，修完重出 |
 | 文档 | [VALIDATION-0.24.0.md](VALIDATION-0.24.0.md)、[SPECTRAL.md](SPECTRAL.md)、[REALTIME-0.24.0.md](REALTIME-0.24.0.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／DEVELOPMENT_PLAN／SFZ_SUBSET／快速开始 改为 0.24.0 口径 |
 | 构建修复 | `CMakeLists.txt` 的 JUCE 资源依赖补丁循环漏了 `AnyvocSfzTests`，导致该 EXE 的 PE 版本一直停在 0.23.0；已补入 |
+| 云端 CI | `main` = `38204c43`（`Merge Stage 3C: the spectral source`），运行 [`46375884843`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46375884843) success，20 分 4 秒：**269 组**（81／149／12／8／6／13，JUnit 258 秒）+ 20／12／7／27 项工具自检，7 成员附件 13,805 字节逐字节归档为 `docs/github-ci-0.24.0-*`，见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md) |
 
 **与计划完成标准的差距，需如实保留：**
 

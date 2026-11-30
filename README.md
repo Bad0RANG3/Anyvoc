@@ -93,7 +93,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1
 | :--- | :--- |
 | [构建指南](docs/BUILDING.md) | 环境、编译、演示渲染与打包。 |
 | [测试与验收](docs/TESTING.md) | 操作步骤、通过标准、自动测试与人工验收边界。 |
-| [0.24.0 验证报告](docs/VALIDATION-0.24.0.md) | 本版频谱分析缓存、相位声码器重合成、零延迟设计、`ampeg_*` 逐区域包络的合同、门禁结果与十条诚实披露；[频谱声源](docs/SPECTRAL.md) 说明算法、参数与已知限制；[声卡回调记录](docs/REALTIME-0.24.0.md) 保留 60 秒采集原始分位。 |
+| [0.24.0 验证报告](docs/VALIDATION-0.24.0.md) | 本版频谱分析缓存、相位声码器重合成、零延迟设计、`ampeg_*` 逐区域包络的合同、门禁结果与十条诚实披露；[频谱声源](docs/SPECTRAL.md) 说明算法、参数与已知限制；[声卡回调记录](docs/REALTIME-0.24.0.md) 保留 60 秒采集原始分位；[云端 CI](docs/GITHUB-CI-0.24.0.md) 对应 `38204c43` 的运行 `46375884843`（269 组 + 20／12／7／27 项自检）。 |
 | [0.23.5 验证报告](docs/VALIDATION-0.23.5.md) | 0.23.5 的 SFZ 读取器、键区多采样、工程自包含与撤销的合同、门禁结果与证据边界；[SFZ 子集](docs/SFZ_SUBSET.md) 冻结支持范围。 |
 | [历史记录](docs/VALIDATION.md) | 各版本本机验证、指定提交 CI 与原生操作证据。 |
 

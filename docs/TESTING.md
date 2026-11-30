@@ -1,6 +1,6 @@
 # Anyvoc 测试与验收指南
 
-本指南针对 **0.24.0 / Windows x64 / VST3 与独立版**。本版为每个振荡器加入第五个声源状态 **Spectral**（离线 STFT 分析 + 相位声码器重合成，扫描位置／速度与音高／共振峰独立，零额外块延迟），并让 3B 遗留的 `ampeg_*` **逐区域生效**；宿主参数 **1,338**、状态 schema **18**、28 个工厂音色不变，`oscNMode` 仍是三项。**正式 Release、269 组（81／149／12／8／6／13）、pluginval strictness 5、四演示与 27 份缓存回归字节对比、95 张界面预览及包完整性校验均已通过；本版新做了一次真实声卡 60 秒频谱回调采集（[REALTIME-0.24.0.md](REALTIME-0.24.0.md)，11,250 次回调、`process` p99 3.0434 ms／预算 5.333 ms），云端 CI 本轮未重新登记（沿用 0.23.5 结论）。真人听音、外接 MIDI／MPE 与 DAW 工程操作仍未验收。** 结果见[本版验证](VALIDATION-0.24.0.md)、[频谱声源](SPECTRAL.md)与[云端 CI 记录](GITHUB-CI-0.23.5.md)，SFZ 支持范围见 [SFZ 子集](SFZ_SUBSET.md)。
+本指南针对 **0.24.0 / Windows x64 / VST3 与独立版**。本版为每个振荡器加入第五个声源状态 **Spectral**（离线 STFT 分析 + 相位声码器重合成，扫描位置／速度与音高／共振峰独立，零额外块延迟），并让 3B 遗留的 `ampeg_*` **逐区域生效**；宿主参数 **1,338**、状态 schema **18**、28 个工厂音色不变，`oscNMode` 仍是三项。**正式 Release、269 组（81／149／12／8／6／13）、pluginval strictness 5、四演示与 27 份缓存回归字节对比、95 张界面预览及包完整性校验均已通过；本版新做了一次真实声卡 60 秒频谱回调采集（[REALTIME-0.24.0.md](REALTIME-0.24.0.md)，11,250 次回调、`process` p99 3.0434 ms／预算 5.333 ms），云端 CI 已在 `38204c43` 重新登记（269 组 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)）。真人听音、外接 MIDI／MPE 与 DAW 工程操作仍未验收。** 结果见[本版验证](VALIDATION-0.24.0.md)、[频谱声源](SPECTRAL.md)与[云端 CI 记录](GITHUB-CI-0.24.0.md)，SFZ 支持范围见 [SFZ 子集](SFZ_SUBSET.md)。
 
 自动测试、诊断分配计数、pluginval、原生输出、听音及 DAW 工程重开是不同证据，不能互相替代，也不证明 Serum 2 等价。
 
@@ -15,7 +15,7 @@
 | 正式 pluginval／界面 | **PASS**：strictness 5，seed `0x1cb5a5`；**95 张** PNG 预览生成并替换 `docs/images/`，`1120×760` 与 `1008×684` 下 SYNTH 页三个**五项**模式下拉、Spectral 频谱图与 `POSITION/SPEED/FORMANT/TILT` 四个控件、Source Lab 的五项模式与 `IMPORT` 按钮均无裁切重叠。 |
 | 多采样规模 | **PASS（离线）**。`--multisample-scale` 用 8 个 192 kHz／5 秒／立体声源文件（58.6 MB）铺成 64 个键区／力度层的乐器：导入 1.20 秒、保存 0.10 秒、恢复 0.09 秒，存储后音频 14.6 MB、状态块 14.7 MB，进程峰值工作集增量 27.8 MB；16 复音渲染 2 个音频秒耗时 0.1436 秒（`wall/audio = 0.0718`）。这是离线渲染，不是声卡回调；≥50 MB 存储后音频与 64 个力度层同时覆盖仍未实测。上限分两级且判据一致：单乐器编码后 16 MB、整工程 32 MB（`Multisample audio budgets` 用例守护）。 |
 | 实机回调 | **本版未重跑**。多采样与 Sample 模式共用 `sampleOscillator` 读取路径，默认工程不含 `.sfz`，故沿用 [REALTIME-0.22.0.md](REALTIME-0.22.0.md) 的 8 场景 × 60 秒 × 3 轮 24 次采集（270,000 块）；开启多采样后没有实机数据。 |
-| 云端 CI | **本轮未重新登记**。0.24.0 的门禁全部在本地完成；GitHub Actions 的最新登记仍是 0.23.5 的四次运行（`85edf363` 的 [`46332312413`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46332312413)、`68cbd723` 的 [`46334896965`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46334896965)、`606b7c6` 的 [`46337469804`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46337469804) 各 251 组，`b586b81` 的 [`46345075854`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46345075854) 为 252 组，均含 20／12／7／27 项工具自检，见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)）。云端不跑 pluginval、不生成预览、不比较演示 WAV、不接触声卡，因此它不会改变本版任何结论；新提交仍须按对应 HEAD SHA 另核。 |
+| 云端 CI | **PASS**。`main` = `38204c43`（`Merge Stage 3C: the spectral source`）的运行 [`46375884843`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46375884843) success，20 分 4 秒：**269 组**（81／149／12／8／6／13，JUnit 258 秒）+ 20／12／7／27 项工具自检，7 成员附件 13,805 字节逐字节归档为 `docs/github-ci-0.24.0-*`，见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)。云端不跑 pluginval、不生成预览、不比较演示 WAV、不接触声卡，因此它不改变本版其它任何结论；更早的 0.23.5 四次运行见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)。 |
 
 初次 C 强制包含失败、二次 Defs.txt 配置失败、辅助身份核验器错误和工具启动器环境失败均保留，见版本报告。后续结论需分别绑定正式输入及 EXE；离线分配计数不替代实时测量。
 
