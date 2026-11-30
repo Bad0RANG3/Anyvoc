@@ -22,6 +22,11 @@ foreach ($binary in @($standalone, $module)) {
         throw "Binary version does not match $version. Reconfigure and rebuild Release: $binary"
     }
 }
+if (Test-Path -LiteralPath $destination) {
+    # Rebuilding into an existing folder leaves files that the source tree no
+    # longer has, and the release check then rejects them as unexpected.
+    Remove-Item -LiteralPath $destination -Recurse -Force
+}
 New-Item -ItemType Directory -Force -Path $destination | Out-Null
 Copy-Item -LiteralPath $bundle -Destination $destination -Recurse -Force
 $packagedStandalone = Join-Path $destination 'Anyvoc.exe'

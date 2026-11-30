@@ -66,7 +66,7 @@ Anyvoc 已有独立演奏、调音和音色保存能力，当前优先完善独�
 2. 外接 MIDI／MPE 控制器、真人听音、ASIO 独占与 FL Studio 等 DAW 工程验收仍未有结论；用户需要 DAW 时先验证 FL Studio。
 3. 原生实机手工验收（独立版里走导入 `.sfz`／拖放／Undo-Redo／SAVE→退出→重启→LOAD）是 0.22.0、0.23.0 与 0.23.5 共同的缺口。
 4. 多采样规模实测：开发计划要求 64 区域／≥50 MB 库的内存峰值、加载耗时与 16 复音实时回调耗时，本版**只有上限拒绝与功能测试**，规模数据待补。
-5. 0.23.5 的云端 Actions [运行 46332312413](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46332312413) 在 `main` = `85edf363` 上 `success`（18 分 41 秒）：云端 251 组（81／144／12／8／6，JUnit 232.51 秒）与 20／12／7／27 项工具自检全绿，7 成员附件已归档为 `docs/github-ci-0.23.5/`，见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)。它只证明该 head 能构建并跑通测试，不替代 pluginval、预览图、字节回归与声卡测量；后续新提交仍须按各自 HEAD SHA 另核。
+5. 0.23.5 的两次云端运行都 success：`main` = `85edf363` 的 [运行 46332312413](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46332312413)（18 分 41 秒）与归档提交 `68cbd723` 的 [运行 46334896965](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46334896965)（14 分 45 秒），各 251 组（81／144／12／8／6）与 20／12／7／27 项工具自检全绿，用例名集合两次完全相同；两次的 7 成员附件已逐字节归档为 `docs/github-ci-0.23.5-*` 与 `docs/github-ci-0.23.5-run2-*`，见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)。它只证明这些 head 能构建并跑通测试，不替代 pluginval、预览图、字节回归与声卡测量；后续新提交仍须按各自 HEAD SHA 另核。
 
 目前没有外接 MIDI、真人听音或跨 DAW 的验收结论。逐字节回归只覆盖固定的四份演示与 27 份缓存 fixture，不代表任意音色或任意素材；离线平均性能与静音探针不保证实时无掉音。
 

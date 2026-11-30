@@ -105,8 +105,9 @@
 | 逐字节保真 | 四份演示 SHA-256 与冻结 0.20.4 **完全一致**；27 份缓存回归 `audio_bytes_exact: true`（3,250,368 字节） |
 | pluginval | strictness 5 `SUCCESS`，seed **`0xeb4782`**，日志 [pluginval-0.23.5.txt](pluginval-0.23.5.txt) |
 | 预览图 | 92 张全量重生成并替换 `docs/images/`。**首轮出图暴露真缺陷**：`SourceModeChoice` 缺 `resized()`，内嵌 `ComboBox` 一直 0×0、SYNTH 页看不到模式控件——补 `resized()` 后重建 |
-| 文档 | [VALIDATION-0.23.5.md](VALIDATION-0.23.5.md)、[SFZ_SUBSET.md](SFZ_SUBSET.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／DEVELOPMENT_PLAN／快速开始 改为 0.23.5 口径 |
-| 发行包 | `dist/Anyvoc-0.23.5-Windows`、`-Windows-x64.zip`、`-Source.zip`、`-PackageVerification.json` 校验通过 |
+| 文档 | [VALIDATION-0.23.5.md](VALIDATION-0.23.5.md)、[SFZ_SUBSET.md](SFZ_SUBSET.md)、[GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／DEVELOPMENT_PLAN／快速开始 改为 0.23.5 口径 |
+| 发行包 | `dist/Anyvoc-0.23.5-Windows`、`-Windows-x64.zip`（52,054,178 字节／877 文件／`ee144c44…`）、`-Source.zip`（55,166,725 字节／5,293 文件／`6d6c3614…`）、`-PackageVerification.json` 校验通过 |
+| 云端 CI | 两次 success：`main` = `85edf363`（运行 `46332312413`，18 分 41 秒）与归档提交 `68cbd723`（运行 `46334896965`，14 分 45 秒），各 251 组（81／144／12／8／6）+ 20／12／7／27 项自检，两次用例名集合逐行相同；16 个成员逐字节归档为 `docs/github-ci-0.23.5-*` 与 `docs/github-ci-0.23.5-run2-*`，见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md) |
 
 **与计划完成标准的差距，需如实保留：**
 
