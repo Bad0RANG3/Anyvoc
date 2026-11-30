@@ -5,7 +5,7 @@
 > [!IMPORTANT]
 > 1. 0.26.0 在 `main` 上直接完成（自 `aba1cf2` 起改 9 个文件 + 新增 `Source/MpeExpression.h`）。**Stage 4C 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
 > 2. 0.26.0 的 9 个 PE 产物、98 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（98 张界面图）、`docs/MPE.md`（MPE 合同）、`docs/VALIDATION-0.26.0.md` 与 `Source/MpeExpression.h`（纯头文件）**，其余只能在本机复现。
-> 3. 0.26.0 **本地门禁全绿**（281 组、pluginval `--random-seed 0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、98 张预览），**云端 CI 待本轮推送后登记**（上一版是 0.25.5 在 `ec12251370d0` 的运行 `46445754396`）；云端结论不覆盖 pluginval、预览图与声卡测量。**本版未新增声卡采集**，沿用 0.25.0 的 `rack-fx` 记录。
+> 3. 0.26.0 **本地门禁全绿**（281 组、pluginval `--random-seed 0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、98 张预览），**云端 CI 已登记**：head `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`（281 组 + 20／12／7／27 项自检），见 [GITHUB-CI-0.26.0.md](GITHUB-CI-0.26.0.md)；上一版是 0.25.5 在 `ec12251370d0` 的运行 `46445754396`；云端结论不覆盖 pluginval、预览图与声卡测量。**本版未新增声卡采集**，沿用 0.25.0 的 `rack-fx` 记录。
 
 ## 一、仓库与环境
 
@@ -192,7 +192,7 @@
 | pluginval | strictness 5 `SUCCESS`，**`--random-seed 0x1cb5a5`**（**注意：真实参数名是 `--random-seed`，历史文档里写的 `--seed` 是错的**），日志 [pluginval-0.26.0.txt](pluginval-0.26.0.txt) |
 | 预览图 | **98 张**全量重生成并替换 `docs/images/`（新增 `MPE.png`）。出图暴露的排版问题：`mpeButton` 一度写进 `paintSynth`（paint 期间增删子组件）。 |
 | 文档 | 新建 [MPE.md](MPE.md)（8 节合同）、[VALIDATION-0.26.0.md](VALIDATION-0.26.0.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／HANDOFF／DEVELOPMENT_PLAN 全链改口径。 |
-| 云端 CI | 待本轮推送后登记；上一版 0.25.5 在 `ec12251370d0` 的 [`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396) 已登记（[GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)） |
+| 云端 CI | head `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`（20 分 55 秒，281 组 + 20／12／7／27 项自检，见 [GITHUB-CI-0.26.0.md](GITHUB-CI-0.26.0.md)）；上一版 0.25.5 在 `ec12251370d0` 的 [`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396) 已登记（[GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)） |
 
 **与计划完成标准的差距，需如实保留：**
 

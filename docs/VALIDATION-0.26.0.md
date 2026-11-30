@@ -88,14 +88,9 @@
 | `AnyvocSpectralTests.exe` | 7,964,160 | `8800c379a8aa4dbfc40692a3c7a4a247400e763f19b9a67a28af0b7628251134` |
 | `AnyvocRealtimeProbe.exe` | 9,545,216 | `db49809fbe8edb6784316fe579554cdb23cdb0a4921930e02000b7239f9978f7` |
 
-发行包（`python scripts/package-source.py` + `powershell -File scripts/package.ps1` + `python scripts/verify-release.py`，报告在包外 `dist/Anyvoc-0.26.0-PackageVerification.json`）：
+发行包由 `powershell -File scripts/package.ps1`（`dist/Anyvoc-0.26.0-Windows` 与 `-Windows-x64.zip`）与 `python scripts/package-source.py`（`-Source.zip`）生成，再由 `python scripts/verify-release.py` 校验。**两份 ZIP 的字节数与 SHA-256 不写在这里**：它们随包内文档改动而变，任何一处文档修订都会让写死的数字立刻失真。权威结果只取包外的 `dist/Anyvoc-0.26.0-PackageVerification.json`（`archives` 两项的 `bytes`／`sha256`／`entries`）。
 
-| 产物 | 文件数 | 字节 | SHA-256 |
-| --- | --- | --- | --- |
-| `dist/Anyvoc-0.26.0-Windows-x64.zip` | 950 | 53,073,963 | `8642e4c7b6eae3b847115367c6784fa1a92eeb3f200ab802f12977adb5f960e0` |
-| `dist/Anyvoc-0.26.0-Source.zip` | 5,371 | 56,155,029 | `3bbe819bfaafdd961032766d363a79fe139d33a6a61990ad4931a33908576c2b` |
-
-两份 ZIP 的 CRC、路径安全与唯一性、逐文件与输入一致、精确文件集合全部 PASS；`windows_folder_exact_file_set`、`windows_folder_every_file_matches_inputs`、`current_docs_match` 均为 `true`；包内 `Anyvoc.exe`／`Anyvoc.vst3` 的文件版本与 `CMakeLists.txt` 同为 `0.26.0` 且与当前构建逐字节相同。本报告**不证明**构建、DSP、宿主或性能测试通过。
+该次校验的结论：两份 ZIP 的 CRC、路径安全与唯一性、逐文件与输入一致、精确文件集合全部 PASS；`windows_folder_exact_file_set`、`windows_folder_every_file_matches_inputs`、`current_docs_match` 均为 `true`；包内 `Anyvoc.exe`／`Anyvoc.vst3` 的文件版本与 `CMakeLists.txt` 同为 `0.26.0` 且与当前构建逐字节相同。本报告**不证明**构建、DSP、宿主或性能测试通过。
 
 ## 四、诚实披露
 
@@ -109,3 +104,7 @@
 8. **MPE 不改变声部数与抢音策略**，voice count 仍是 16，抢音规则与关闭 MPE 时完全一致。
 9. **只有一轮 60 秒／一台设备／一个缓冲的实时数据**（沿用 `0.25.0` 的 `rack-fx` 采集，本版未新增声卡采集）。
 10. **弯音无曲线参数**，每音符弯音是常量斜率，不参与调制平滑。
+
+## 五、云端 CI
+
+head `43175e057d67` 的 [运行 `46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`（20 分 55 秒）：干净 Windows runner 上完成 Release 构建与六套 CTest **281 组**（83／159／12／8／6／13）+ 20／12／7／27 项无设备自检。明细、步骤耗时、附件成员哈希与边界说明见 [GITHUB-CI-0.26.0.md](GITHUB-CI-0.26.0.md)。云端**不跑** pluginval、预览图、演示 WAV 比对与声卡采集，因此本报告第三节的本机产物身份与之无关。

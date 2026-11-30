@@ -81,7 +81,7 @@ MPE Zone：通道 1 与 16 是 Master（zone 归属），2–15 是 Member（一
 2. 外接 MIDI／MPE 控制器、真人听音、ASIO 独占与 FL Studio 等 DAW 工程验收仍未有结论；用户需要 DAW 时先验证 FL Studio。
 3. 原生实机手工验收（独立版里走导入音频与 `.sfz`／拖动效果槽位／弹奏 ARP 与 Clip／弹奏 MPE 控制器／拖放／Undo-Redo／SAVE→退出→重启→LOAD）是 0.22.0 以来各版共同的缺口，0.26.0 也不例外。
 4. 多采样规模实测只覆盖一条路径：`--multisample-scale` 给出 64 键区／58.6 MB 源库的离线数据（见验证表），但**没有** ≥50 MB 存储后音频或 64 个力度层同时覆盖的极端组合；0.25.0 的声卡采集覆盖的是**八槽满载机架**负载，不是多采样负载，也不是两者叠加。
-5. 0.26.0 的门禁全部通过，**云端 CI 等待登记**（本轮推送上云后补记 `docs/GITHUB-CI-0.26.0.md`）；此前是 0.25.5 的 [`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396)（278 组 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)）。云端只证明该 head 能构建并跑通测试，不替代 pluginval、预览图、字节回归与声卡测量。
+5. 0.26.0 的门禁全部通过，**云端 CI 已登记**：head `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`（20 分 55 秒，**281 组** + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.26.0.md](GITHUB-CI-0.26.0.md)）；此前是 0.25.5 的 [`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396)（278 组 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)）。云端只证明该 head 能构建并跑通测试，不替代 pluginval、预览图、字节回归与声卡测量。
 
 目前没有外接 MIDI、真人听音或跨 DAW 的验收结论。逐字节回归只覆盖固定的四份演示与 27 份缓存 fixture，不代表任意音色或任意素材；离线平均性能与静音探针不保证实时无掉音。
 

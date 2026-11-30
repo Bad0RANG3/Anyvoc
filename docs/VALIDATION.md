@@ -4,7 +4,7 @@
 
 原生演奏、真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收。**本版未新增实机探针**：沿用 0.25.0 在 `扬声器 (NICEHCK HiFi Audio)` 上以 48 kHz／256 样本采集 60 秒的八槽满载 + 三总线负载，11,250 次计入回调、`process` 均值 0.5574 ms、p99 0.9077 ms、预算 5.333 ms、**超预算 0 次**、非有限样本 0，见[实机记录](REALTIME-0.25.0.md)。这是一条路径一条设备的数据，不等于其他缓冲、设备或并发 UI 条件下也准时；**Clip／ARP 调度尚无实机采集**。多采样规模沿用 0.23.5 的离线实测（--multisample-scale：64 键区／58.6 MB 源库），不等于真实演奏极限。
 
-- [0.26.0 完整 MPE](VALIDATION-0.26.0.md)、[MPE 合同](MPE.md)、[pluginval 日志](pluginval-0.26.0.txt)。
+- [0.26.0 完整 MPE](VALIDATION-0.26.0.md)、[MPE 合同](MPE.md)、[pluginval 日志](pluginval-0.26.0.txt)、[云端 CI（head `43175e057d67`，281 组）](GITHUB-CI-0.26.0.md)。
 - [0.25.5 宿主锁相琶音器与内置 Clip](VALIDATION-0.25.5.md)
 - [0.25.0 可重排效果机架与效果总线](VALIDATION-0.25.0.md)、[效果机架合同](FX_RACK.md)、[实机回调](REALTIME-0.25.0.md)、[pluginval 日志](pluginval-0.25.0.txt)。
 - [0.25.5 验证报告](VALIDATION-0.25.5.md) 与[云端 CI（head `ec12251370d0`）](GITHUB-CI-0.25.5.md)。
