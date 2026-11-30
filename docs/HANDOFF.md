@@ -5,7 +5,7 @@
 > [!IMPORTANT]
 > 1. 0.23.5 在 `feat/stage3b-multisample-sfz` 分支上完成（从 `9f288ac` 分出）。**Stage 3B 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**；上一版 `main` = `f4ebac1`。
 > 2. 0.23.5 的 8 个 PE 产物、92 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（92 张界面图）、`docs/SFZ_SUBSET.md`（支持范围合同）与 `docs/VALIDATION-0.23.5.md`**，其余只能在本机复现。
-> 3. 0.23.5 **本地门禁全绿**（251 组、pluginval seed `0xeb4782`、四演示与 27 份缓存回归逐字节一致）。若已推送，须按完整 HEAD SHA 另核 Actions；**本轮不以本地结果代替云端结论**。
+> 3. 0.23.5 **本地门禁全绿**（252 组、pluginval seed `0xeb4782`、四演示与 27 份缓存回归逐字节一致）。若已推送，须按完整 HEAD SHA 另核 Actions；**本轮不以本地结果代替云端结论**。
 
 ## 一、仓库与环境
 
@@ -95,24 +95,24 @@
 | 路径安全 | 两步判定（**先拒绝再解析**）：`safeRelativePath` 拒 `..`、以 `/` 或 `\` 开头、第二位 `:`；随后把绝对路径规范化，要求 `startsWith(canonicalRoot)`。两步都在读取任何音频之前完成 |
 | 多采样引擎 | `Source/SampleData.h` 抽出 `SampleData`；`SynthEngine.h` 新增 `SampleZone`／`SampleMap`；`OscSettings::mode == 3` 为 Multisample。`Voice` 新增 `zoneSample/zoneRootNote/zoneGain/zonePan`，`voiceSource()` 统一取源；音频线程每块 `atomic_load` map，变化即重置声部；**音频线程零分配** |
 | 修掉的真缺陷 | ①`sampleOscillator` 原读 `settings.sampleLoop/sampleReverse` 而非 `state.loop/reverse`，导致 zone 自带循环点完全不生效；②`getSamplePreview` 原取 map 里第一个有音频的 zone，若该 zone 增益极小（`volume=-96` 层 ≈1.58e-5）预览恒为 0、波形区整片空白——改为优先返回第一个 `zone.gain > 0.001f` 的区域 |
-| 桥接 | `buildSampleMap()` 按绝对路径去重解码，每个采样走与 WAV 导入相同的守卫链（64 MB／reader／1–2 声道／8–192 kHz／2 帧–20 秒／非有限样本拒绝），重采样到 48 kHz 后 `encodeSample` 成 24-bit WAV；累计音频 > **40 MB** 直接报错。`importSfzWithReport()` 用 `SoundHistory::Scope` + `ExternalPublication`，成功消息 `"Loaded N regions from M samples."` |
+| 桥接 | `buildSampleMap()` 按绝对路径去重解码，每个采样走与 WAV 导入相同的守卫链（64 MB／reader／1–2 声道／8–192 kHz／2 帧–20 秒／非有限样本拒绝），重采样到 48 kHz 后 `encodeSample` 成 24-bit WAV；单乐器编码后超过 **16 MB**、三个振荡器合计超过 **32 MB** 直接报错，导入与恢复用同一个数。`importSfzWithReport()` 用 `SoundHistory::Scope` + `ExternalPublication`，成功消息 `"Loaded N regions from M samples."` |
 | 工程自包含 | `createState()` 新增 `<SAMPLEMAP osc name root embedded warnings>`，子节点 `<SOURCE path name wav>` 与 `<ZONE source lowKey highKey lowVelocity highVelocity keyCenter tune gain pan loop loopStart loopEnd>`；WAV 以 base64 嵌入，**删掉原始采样目录工程仍能还原** |
 | 状态兼容 | `schemaVersion` **16 → 17**；`restoreState` 接受 `1..17`，`version>=17` 才解析 `<SAMPLEMAP>`；坏 map（缺 source／索引越界／键区反向／`loopStart="12abc"`／坏 base64）**原子拒绝**；缺三个新参数时按默认补齐 |
 | 撤销粒度 | `SoundHistory` 资产槽 6 → **9**（3 波表 + 3 采样 + 3 多采样），`AssetState` 增 `map` 字段，`sameAsset` 先比 map 指针；一次 SFZ 导入 = 一步撤销 |
 | 参数与四态 | 尾部追加 3 个 `AudioParameterBool` `osc1..3Multisample`（version hint **17**，默认 false，label `SFZ instrument`），参数 **1,323 → 1,326**。**`oscNMode` 保持三项**——加 choice 项会改变旧工程的归一化映射；第四态由 `setSourceMode(oscillator, mode)` 在一个撤销步骤里同时写 choice 与开关 |
 | 界面 | 新 `class SourceModeChoice`（四态下拉，componentID `oscNSourceMode`）用在 SYNTH 页与 Source Lab；WAV 按钮与 WaveDisplay 拖放同时接受 `.wav` 与 `.sfz`；导入 SFZ 成功后自动切 Multisample；`paintSynth`／`OscillatorDetail::paint` 支持第四态文案 |
-| 新增测试 | Processor 由 139 → **144** 组：SFZ 导入建图、17 条拒绝路径、状态往返（删源目录仍发声）、11 个坏状态、四态与撤销；新增 `Tests/SfzTests.cpp` **8 组**。CTest **246 → 251** |
+| 新增测试 | Processor 由 139 → **145** 组：SFZ 导入建图、17 条拒绝路径、状态往返（删源目录仍发声）、11 个坏状态、四态与撤销、音频预算；新增 `Tests/SfzTests.cpp` **8 组**。CTest **246 → 252** |
 | 逐字节保真 | 四份演示 SHA-256 与冻结 0.20.4 **完全一致**；27 份缓存回归 `audio_bytes_exact: true`（3,250,368 字节） |
 | pluginval | strictness 5 `SUCCESS`，seed **`0xeb4782`**，日志 [pluginval-0.23.5.txt](pluginval-0.23.5.txt) |
 | 预览图 | 92 张全量重生成并替换 `docs/images/`。**首轮出图暴露真缺陷**：`SourceModeChoice` 缺 `resized()`，内嵌 `ComboBox` 一直 0×0、SYNTH 页看不到模式控件——补 `resized()` 后重建 |
 | 文档 | [VALIDATION-0.23.5.md](VALIDATION-0.23.5.md)、[SFZ_SUBSET.md](SFZ_SUBSET.md)、[GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／DEVELOPMENT_PLAN／快速开始 改为 0.23.5 口径 |
 | 发行包 | `dist/Anyvoc-0.23.5-Windows`、`-Windows-x64.zip`、`-Source.zip` 与包外 `-PackageVerification.json`；四项一致性标志全 `true`、两份 ZIP 的 CRC／safe_unique_paths／exact_file_set 全 PASS。**逐字节数与 SHA-256 不写进本文档**——文档本身就是包内文件，写下哈希会随下一次文档改动立刻失效；权威数字只取 `dist/Anyvoc-0.23.5-PackageVerification.json` |
-| 云端 CI | 三次 success：`main` = `85edf363`（运行 `46332312413`，18 分 41 秒）、归档提交 `68cbd723`（运行 `46334896965`，14 分 45 秒）与打包修复提交 `606b7c6`（运行 `46337469804`，19 分 39 秒），各 251 组（81／144／12／8／6）+ 20／12／7／27 项自检，三次用例名集合逐行相同；24 个成员逐字节归档为 `docs/github-ci-0.23.5-*`／`-run2-*`／`-run3-*`，见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md) |
+| 云端 CI | 三次 success：`main` = `85edf363`（运行 `46332312413`，18 分 41 秒）、归档提交 `68cbd723`（运行 `46334896965`，14 分 45 秒）与打包修复提交 `606b7c6`（运行 `46337469804`，19 分 39 秒），各 251 组（81／144／12／8／6，当时规模；本轮修复后为 252 组）+ 20／12／7／27 项自检，三次用例名集合逐行相同；24 个成员逐字节归档为 `docs/github-ci-0.23.5-*`／`-run2-*`／`-run3-*`，见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md) |
 
 **与计划完成标准的差距，需如实保留：**
 
 - **`ampeg_*` 没有逐区域生效**：SFZ 的 `ampeg_attack/decay/sustain/release` 被读取、校验、拒绝越界值，但没有写进区域。Anyvoc 的放大包络是**声部级单例**（`Voice::amp` + 单份 `EnvelopeRates` + `updateEnvelopeModels` 统一 `prepare`），要逐区域包络必须给声部加包络数组并改写速率表——属 Stage 3C 改动量。当前行为是区域沿用振荡器所属声部的放大包络，[SFZ_SUBSET.md](SFZ_SUBSET.md) 已如实写明。
-- **多采样规模实测没做**：开发计划要求 64 区域／≥50 MB 库的内存峰值、加载耗时与 16 复音实时回调耗时。本版只有**上限拒绝**（40 MB 音频／512 区域／16 MB 编码）与功能正确性测试。
+- **多采样规模实测只覆盖一条路径**：--multisample-scale 记录了 64 键区／58.6 MB 源库的导入 1.20 秒／保存 0.10 秒／恢复 0.09 秒、存储 14.6 MB、峰值工作集增量 27.8 MB、16 复音 wall/audio = 0.0718。这是**离线渲染**，没有声卡回调下的 60 秒采集，也没有 ≥50 MB 存储后音频或 64 个力度层同时覆盖的极端组合。
 - **没有真实进程重启**：状态往返用的是同一进程内的新处理器实例 + 删源目录，不是关掉独立版再启动。
 - **`loop_start/loop_end` 不随重采样缩放**：存的是源文件帧号，重采样到 48 kHz 后原样保留（不越界，两侧都校验）。这是为了让同一份 `.sfz` 在不同源采样率下有相同的**时间位置语义**，代价是 >48 kHz 源上循环点会偏后。
 - **没有重跑 60 秒实机探针**：多采样与 Sample 共用 `sampleOscillator` 路径，默认工程不含 `.sfz`，实机数据沿用 0.22.0；开启多采样后的实时开销没有三轮数据。

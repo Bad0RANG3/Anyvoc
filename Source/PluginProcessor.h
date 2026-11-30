@@ -93,6 +93,12 @@ public:
     std::uint64_t getSampleMapRevision(int oscillator) const { return oscillator>=0 && oscillator<3 ? sampleMapRevisions[static_cast<size_t>(oscillator)].load() : 0; }
     static constexpr int maximumSampleMapRegions = 512;
     static constexpr juce::int64 maximumSampleMapEncodedBytes = 16 * 1024 * 1024;
+    // One saved project keeps every embedded copy inside a single state block, so
+    // the per-instrument ceiling cannot on its own keep a project restorable. This
+    // is the budget all three instruments share, chosen so that audio plus the
+    // wavetables, samples and parameters still fit the 40 MB state limit.
+    static constexpr juce::int64 maximumProjectAudioBytes = 32 * 1024 * 1024;
+    juce::int64 getStoredSampleMapBytes(int excludingOscillator = -1) const;
     // The mode choice keeps its three released entries so old projects and host
     // automation maps stay identical. Choosing a mode therefore writes the SFZ
     // switch and the classic choice as one undoable step.

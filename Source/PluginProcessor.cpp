@@ -1795,7 +1795,7 @@ std::shared_ptr<const anyvoc::SampleMap> AnyvocAudioProcessor::buildSampleMap(co
     // Every region is decoded once and cached by resolved path: an SFZ commonly
     // points many regions at one WAV, and the engine wants one immutable copy.
     std::map<juce::String,size_t> byPath;
-    std::uint64_t totalSamples = 0;
+    std::uint64_t encodedTotal = 0;
     const auto root = instrument.source.getParentDirectory().getFullPathName();
 
     for (const auto& region : instrument.regions)
@@ -1842,11 +1842,19 @@ std::shared_ptr<const anyvoc::SampleMap> AnyvocAudioProcessor::buildSampleMap(co
             if (! encoded)
             { error = "The sample could not be stored: " + region.resolvedFile.getFileName(); return {}; }
 
-            totalSamples += static_cast<std::uint64_t>(normalized.getNumSamples());
-            // Two channels at four bytes each is the packed in-memory cost. The
-            // ceiling matches the state-size budget so a saved project still fits.
-            if (totalSamples * 2 * sizeof(float) > static_cast<std::uint64_t>(maxStateBytes))
-            { error = "This instrument holds more than 40 MB of audio. Reduce the sample count or length."; return {}; }
+            // A 24-bit WAV grows by three bytes per frame and base64 by four, so
+            // the stored text is exactly as large as the packed float audio. The
+            // import ceiling therefore counts base64 bytes and uses the same
+            // constant the restore path enforces; otherwise an instrument could
+            // import happily and then refuse to come back with its project.
+            encodedTotal += static_cast<std::uint64_t>(encoded->data.getSize()) / 3 * 4 + 4;
+            if (encodedTotal > static_cast<std::uint64_t>(maximumSampleMapEncodedBytes))
+            {
+                error = "This instrument holds more than "
+                      + juce::String(maximumSampleMapEncodedBytes / (1024 * 1024))
+                      + " MB of audio once stored. Reduce the sample count or length.";
+                return {};
+            }
 
             SampleMapSource source;
             source.relativePath = region.resolvedFile.getRelativePathFrom(juce::File(root));
@@ -1916,6 +1924,20 @@ AnyvocAudioProcessor::ImportReport AnyvocAudioProcessor::importSfzWithReport(int
     asset->map = map;
     asset->sources = std::move (sources);
 
+    // The state has one block for all three instruments, so accepting this one
+    // must not push the project past what a restore will take back.
+    juce::int64 incoming = 0;
+    for (const auto& source : asset->sources)
+        if (source.encoded != nullptr)
+            incoming += static_cast<juce::int64> (source.encoded->data.getSize()) / 3 * 4 + 4;
+    if (getStoredSampleMapBytes (oscillator) + incoming > maximumProjectAudioBytes)
+    {
+        report.message = "This instrument does not fit the project audio budget of "
+                       + juce::String (maximumProjectAudioBytes / (1024 * 1024))
+                       + " MB shared by all three oscillators. Replace another instrument first.";
+        return report;
+    }
+
     if (userEdit && (history->isPublishing() || history->generation() != initialGeneration))
     {report.message="Another sound edit replaced this import.";return report;}
 
@@ -1953,6 +1975,23 @@ int AnyvocAudioProcessor::getSampleMapRegionCount(int oscillator) const
         if (auto asset = std::atomic_load (&sampleMapAssets[static_cast<size_t>(oscillator)]))
             if (asset->map) return static_cast<int>(asset->map->zones.size());
     return 0;
+}
+
+juce::int64 AnyvocAudioProcessor::getStoredSampleMapBytes(int excludingOscillator) const
+{
+    // Counts what the state actually carries: the base64 text of each embedded
+    // copy, which is four bytes per three WAV bytes.
+    juce::int64 total = 0;
+    for (int oscillator = 0; oscillator < 3; ++oscillator)
+    {
+        if (oscillator == excludingOscillator) continue;
+        auto asset = std::atomic_load (&sampleMapAssets[static_cast<size_t>(oscillator)]);
+        if (asset == nullptr || ! asset->embedded) continue;
+        for (const auto& source : asset->sources)
+            if (source.encoded != nullptr)
+                total += static_cast<juce::int64> (source.encoded->data.getSize()) / 3 * 4 + 4;
+    }
+    return total;
 }
 
 void AnyvocAudioProcessor::setSourceMode(int oscillator, int mode)

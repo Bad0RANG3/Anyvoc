@@ -17,6 +17,15 @@
 #include <thread>
 #include <vector>
 
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #include <psapi.h>
+ #pragma comment (lib, "psapi.lib")
+#endif
+
 namespace
 {
 void require (bool condition, const std::string& message)
@@ -10994,11 +11003,310 @@ void testSourceModeEditorAndHistory()
 }
 
 
+juce::int64 peakWorkingSetBytes()
+{
+    PROCESS_MEMORY_COUNTERS_EX counters {};
+    if (GetProcessMemoryInfo (GetCurrentProcess(),
+                              reinterpret_cast<PROCESS_MEMORY_COUNTERS*> (&counters),
+                              sizeof (counters)) == 0)
+        return 0;
+    return static_cast<juce::int64> (counters.PeakWorkingSetSize);
+}
+
+juce::String formatMegabytes (juce::int64 bytes)
+{
+    return juce::String (static_cast<double> (bytes) / (1024.0 * 1024.0), 1) + " MB";
+}
+
+juce::File writeScaleWav (const juce::File& file, double sampleRate, int frames, int channels,
+                          double frequency)
+{
+    juce::AudioBuffer<float> buffer (channels, frames);
+    for (int n = 0; n < frames; ++n)
+    {
+        const double t = static_cast<double> (n) / sampleRate;
+        for (int channel = 0; channel < channels; ++channel)
+            buffer.setSample (channel, n, static_cast<float> (
+                0.40 * std::sin (juce::MathConstants<double>::twoPi * (frequency + 40.0 * channel) * t)));
+    }
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+    require (stream != nullptr, "Could not create the scale WAV file");
+    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}
+        .withSampleRate (sampleRate).withNumChannels (channels).withBitsPerSample (32));
+    require (writer != nullptr && writer->writeFromAudioSampleBuffer (buffer, 0, frames),
+             "Could not write the scale WAV file");
+    return file;
+}
+
+struct ScaleFixture
+{
+    juce::File root, instrument;
+    juce::int64 sourceBytes = 0;
+    int regions = 0, samples = 0;
+};
+
+// A library that is far larger on disk than the audio the engine finally holds:
+// the sources are 32-bit float stereo at 192 kHz, so eight ten-second files come
+// to well over 50 MB, while the engine's 48 kHz 24-bit embedded copy stays under
+// the per-instrument ceiling. Eight key zones split into eight velocity layers
+// give the 64 regions the development plan names.
+ScaleFixture buildScaleFixture (const juce::File& directory)
+{
+    ScaleFixture fixture;
+    fixture.root = directory.getChildFile ("library");
+    const auto samples = fixture.root.getChildFile ("samples");
+    samples.createDirectory();
+
+    constexpr int sampleCount = 8, keyZones = 8, velocityLayers = 8;
+    constexpr double sourceRate = 192000.0, secondsPerSample = 5.0;
+    for (int index = 0; index < sampleCount; ++index)
+    {
+        const auto file = writeScaleWav (samples.getChildFile ("tone" + juce::String (index) + ".wav"),
+                                         sourceRate, static_cast<int> (sourceRate * secondsPerSample),
+                                         2, 110.0 + 25.0 * index);
+        fixture.sourceBytes += file.getSize();
+    }
+
+    juce::String text;
+    text << "<control> default_path=samples\n";
+    for (int zone = 0; zone < keyZones; ++zone)
+    {
+        const int lowKey = 24 + zone * 8, highKey = lowKey + 7;
+        for (int layer = 0; layer < velocityLayers; ++layer)
+        {
+            const int lowVelocity = layer * (127 / velocityLayers) + 1;
+            const int highVelocity = layer == velocityLayers - 1
+                                     ? 127 : (layer + 1) * (127 / velocityLayers);
+            text << "<region> sample=tone" << (zone % sampleCount) << ".wav lokey=" << lowKey
+                 << " hikey=" << highKey << " pitch_keycenter=" << (lowKey + 3)
+                 << " lovel=" << lowVelocity << " hivel=" << highVelocity
+                 << " tune=" << (zone * 2) << " volume=" << (layer - 4) << "\n";
+            ++fixture.regions;
+        }
+    }
+
+    fixture.samples = sampleCount;
+    fixture.instrument = fixture.root.getChildFile ("Scale.sfz");
+    fixture.instrument.replaceWithText (text);
+    return fixture;
+}
+
+struct BudgetFixture
+{
+    juce::File root, instrument;
+};
+
+// Writes one SFZ that gives every sample its own key, so a fixture is exactly as
+// long as the audio it names. Durations are chosen by the caller because the
+// stored size depends on playing time, not on the source sample rate.
+BudgetFixture buildBudgetFixture (const juce::File& directory, const juce::String& name,
+                                  const std::vector<double>& secondsPerSample)
+{
+    BudgetFixture fixture;
+    fixture.root = directory.getChildFile (name);
+    const auto samples = fixture.root.getChildFile ("samples");
+    samples.createDirectory();
+
+    juce::String text;
+    text << "<control> default_path=samples\n";
+    for (size_t index = 0; index < secondsPerSample.size(); ++index)
+    {
+        const auto& file = samples.getChildFile ("s" + juce::String (static_cast<int> (index)) + ".wav");
+        writeScaleWav (file, 48000.0, juce::roundToInt (48000.0 * secondsPerSample[index]), 2,
+                       160.0 + 30.0 * static_cast<double> (index));
+        const int key = 36 + static_cast<int> (index);
+        text << "<region> sample=s" << static_cast<int> (index) << ".wav lokey=" << key
+             << " hikey=" << key << " pitch_keycenter=" << key << "\n";
+    }
+
+    fixture.instrument = fixture.root.getChildFile (name + ".sfz");
+    fixture.instrument.replaceWithText (text);
+    return fixture;
+}
+
+// The import ceiling and the state ceiling have to be the same number, otherwise
+// a sound that imports cleanly cannot be saved. 24-bit WAV gives three bytes per
+// channel and base64 turns every three bytes into four, so a stereo frame costs
+// eight characters: 19.2 MB of stored audio is fifty seconds, which sits above
+// the 16 MB instrument ceiling while every source stays inside the reader's
+// 20 second limit.
+void testMultisampleAudioBudgets()
+{
+    PresetTestDirectory files;
+    AnyvocAudioProcessor processor;
+    audibleSettings (processor);
+    const auto original = save (processor);
+    const auto work = files.directory.getChildFile ("budget");
+    work.createDirectory();
+
+    const auto oversized = buildBudgetFixture (work, "oversized", { 19.0, 19.0, 12.0 });
+    const auto oversizedReport = processor.importSfzWithReport (0, oversized.instrument);
+    require (! oversizedReport.success, "An instrument past the per-instrument budget was accepted");
+    require (oversizedReport.message.contains ("16 MB"),
+             "The per-instrument budget message was unclear: " + oversizedReport.message.toStdString());
+    require (save (processor) == original && processor.getUndoCount() == 0,
+             "A rejected oversized instrument changed the sound");
+
+    const auto fitting = buildBudgetFixture (work, "fitting", { 19.0, 19.0 });
+    const auto fittingReport = processor.importSfzWithReport (0, fitting.instrument);
+    require (fittingReport.success,
+             "An instrument inside the per-instrument budget was rejected: " + fittingReport.message.toStdString());
+    const auto fittingBytes = processor.getStoredSampleMapBytes();
+    require (fittingBytes > 14000000
+                 && fittingBytes <= AnyvocAudioProcessor::maximumSampleMapEncodedBytes,
+             "The stored size of a fitting instrument was unexpected: " + std::to_string (fittingBytes));
+
+    const auto second = buildBudgetFixture (work, "second", { 19.0, 19.0 });
+    require (processor.importSfzWithReport (1, second.instrument).success,
+             "A second instrument inside the project budget was rejected");
+    require (processor.getStoredSampleMapBytes() == fittingBytes * 2,
+             "Two identical instruments did not double the stored audio");
+
+    // Two fitting instruments hold 27.8 of the 32 MiB project budget, so the
+    // third has to be longer than eleven seconds of stereo audio to overflow it.
+    const auto third = buildBudgetFixture (work, "third", { 12.5 });
+    const auto thirdReport = processor.importSfzWithReport (2, third.instrument);
+    require (! thirdReport.success, "An instrument past the project budget was accepted");
+    require (thirdReport.message.contains ("project audio budget"),
+             "The project budget message was unclear: " + thirdReport.message.toStdString());
+    require (processor.getSampleMapRegionCount (2) == 0, "A rejected project instrument left regions behind");
+
+    // Replacing an instrument has to free its share of the project budget,
+    // otherwise the project would lock up as soon as it filled once.
+    const auto replacement = buildBudgetFixture (work, "replacement", { 10.0 });
+    require (processor.importSfzWithReport (0, replacement.instrument).success,
+             "Replacing an instrument did not release the project budget");
+    require (processor.getSampleMapRegionCount (0) == 1, "The replacement instrument did not take");
+
+    const auto replacedBytes = processor.getStoredSampleMapBytes();
+    require (replacedBytes < fittingBytes * 2 && replacedBytes > fittingBytes,
+             "The project audio total after replacing an instrument was unexpected: "
+                 + std::to_string (replacedBytes));
+
+    const auto state = save (processor);
+    AnyvocAudioProcessor restored;
+    restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    require (restored.getSampleMapRegionCount (1) == 2, "The project state lost the second instrument");
+    require (restored.getSampleMapRegionCount (0) == 1, "The project state lost the replacement instrument");
+    require (restored.getSampleMapRegionCount (2) == 0, "The project state invented an instrument");
+    require (restored.getStoredSampleMapBytes() == replacedBytes,
+             "The project state stored a different amount of audio");
+}
+
+int runMultisampleScale()
+{
+    const auto work = juce::File::getCurrentWorkingDirectory().getChildFile ("build")
+                          .getChildFile ("scale-0.23.5");
+    work.deleteRecursively();
+    work.createDirectory();
+
+    const auto fixture = buildScaleFixture (work);
+    require (fixture.instrument.existsAsFile(), "The scale fixture SFZ was not written");
+
+    std::cout << "SCALE fixture: " << fixture.regions << " regions, " << fixture.samples
+              << " samples of 5 s at 192 kHz, source library "
+              << formatMegabytes (fixture.sourceBytes).toStdString() << '\n';
+
+    AnyvocAudioProcessor processor;
+    audibleSettings (processor);
+    processor.setSourceMode (0, 3);
+
+    const auto memoryBefore = peakWorkingSetBytes();
+    const auto importStart = std::chrono::steady_clock::now();
+    const auto report = processor.importSfzWithReport (0, fixture.instrument);
+    const double importSeconds = std::chrono::duration<double> (std::chrono::steady_clock::now() - importStart).count();
+    require (report.success, "The scale library did not import: " + report.message.toStdString());
+    const auto memoryAfterImport = peakWorkingSetBytes();
+
+    require (processor.getSampleMapRegionCount (0) == fixture.regions,
+             "The scale import dropped regions");
+    const auto storedBytes = processor.getStoredSampleMapBytes();
+    std::cout << "SCALE stored audio: " << formatMegabytes (storedBytes).toStdString()
+              << " (ceiling " << formatMegabytes (AnyvocAudioProcessor::maximumSampleMapEncodedBytes).toStdString()
+              << " per instrument, " << formatMegabytes (AnyvocAudioProcessor::maximumProjectAudioBytes).toStdString()
+              << " per project)\n";
+
+    const auto saveStart = std::chrono::steady_clock::now();
+    const auto state = save (processor);
+    const double saveSeconds = std::chrono::duration<double> (std::chrono::steady_clock::now() - saveStart).count();
+    const auto memoryAfterSave = peakWorkingSetBytes();
+    std::cout << "SCALE state block: " << formatMegabytes (static_cast<juce::int64> (state.getSize())).toStdString() << '\n';
+
+    // The ceilings only mean something if a project this large comes back.
+    const auto restoreStart = std::chrono::steady_clock::now();
+    AnyvocAudioProcessor restored;
+    restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    const double restoreSeconds = std::chrono::duration<double> (std::chrono::steady_clock::now() - restoreStart).count();
+    require (restored.getSampleMapRegionCount (0) == fixture.regions,
+             "The scale library did not survive a state roundtrip");
+
+    std::cout << std::fixed << std::setprecision (2)
+              << "SCALE import: " << importSeconds << " s\n"
+              << "SCALE save: " << saveSeconds << " s\n"
+              << "SCALE restore: " << restoreSeconds << " s\n";
+    std::cout << std::setprecision (1)
+              << "SCALE peak working set: before=" << formatMegabytes (memoryBefore).toStdString()
+              << ", after import=" << formatMegabytes (memoryAfterImport).toStdString()
+              << ", after save=" << formatMegabytes (memoryAfterSave).toStdString()
+              << ", import growth=" << formatMegabytes (memoryAfterImport - memoryBefore).toStdString() << '\n';
+
+    // Sixteen voices over the imported library, two audio seconds, 256-sample
+    // blocks. The interpolation benchmark's shape is reused so the number is
+    // comparable with the other reports.
+    constexpr int blockSize = 256, voiceCount = 16;
+    constexpr double audioSeconds = 2.0;
+    constexpr int blocks = static_cast<int> (audioSeconds * 48000.0 / blockSize);
+    processor.prepareToPlay (48000.0, blockSize);
+
+    juce::AudioBuffer<float> block (2, blockSize);
+    juce::MidiBuffer midi;
+    for (int voice = 0; voice < voiceCount; ++voice)
+    {
+        midi.addEvent (juce::MidiMessage::noteOn (1, 36 + voice, 0.30f + 0.04f * voice), 0);
+        processor.processBlock (block, midi);
+        midi.clear();
+    }
+    for (int warmup = 0; warmup < 48; ++warmup) processor.processBlock (block, midi);
+
+    double checksum = 0.0;
+    const auto renderStart = std::chrono::steady_clock::now();
+    for (int index = 0; index < blocks; ++index)
+    {
+        processor.processBlock (block, midi);
+        checksum += block.getSample (0, blockSize - 1);
+    }
+    const double wall = std::chrono::duration<double> (std::chrono::steady_clock::now() - renderStart).count();
+    require (rms (block) > .0002, "The scale fixture is silent at the end of the render");
+
+    std::cout << std::setprecision (6)
+              << "SCALE 16 voices: wall=" << wall << " s for " << audioSeconds
+              << " audio seconds, wall/audio=" << wall / audioSeconds << '\n'
+              << "CHECKSUM " << checksum << '\n'
+              << "SCALE summary: " << fixture.regions << " regions, "
+              << formatMegabytes (storedBytes).toStdString() << " stored, 16 voices, wall/audio "
+              << (wall / audioSeconds) << '\n';
+    return 0;
+}
+
 }
 
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI initialiseJuce;
+    if (argc == 2 && std::string (argv[1]) == "--multisample-scale")
+    {
+        try
+        {
+            return runMultisampleScale();
+        }
+        catch (const std::exception& error)
+        {
+            std::cerr << "FAIL Multisample scale: " << error.what() << '\n';
+            return 1;
+        }
+    }
+
     const bool filtering = argc == 3 && std::string (argv[1]) == "--filter";
     const juce::String filter = filtering ? juce::String (argv[2]) : juce::String();
     if (argc > 1 && ! filtering)
@@ -11174,6 +11482,7 @@ int main (int argc, char* argv[])
         { "Extended modulation destination bank priority, COPY, Remove-all, Undo/Redo and concurrent publication", testExtendedDestinationsPriorityCopyRemoveAndPublication },
         { "Editor dropdowns, drag-and-drop and outer rings across PLAY, SYNTH, FILTER and FX", testExtendedDestinationsEditorKnobsRingsAndDrops },
         { "Interpolation quality switches, schema-16 migration and append-only layout", testHighQualityInterpolationSwitches },
+        { "Multisample audio budgets", testMultisampleAudioBudgets },
         { "SFZ import builds a playable multisample", testSfzImportBuildsPlayableMultisample },
         { "SFZ import rejections are safe", testSfzImportRejectionsAreSafe },
         { "Multisample state roundtrip embeds audio", testSampleMapStateRoundtripEmbedsAudio },

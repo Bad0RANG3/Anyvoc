@@ -27,7 +27,7 @@
 3. 按住底部钢琴键，用 **TONE / NOTE SHAPE / SPACE** 调整明暗、起音和空间感。
 4. 点 **SAVE** 保存为 `.anyvoc`，用 **UNDO / REDO** 撤销或恢复修改。
 
-**当前源码版本为 0.23.5（Stage 3B 多采样与 SFZ 键区）。** 本版给每个振荡器加了第四个声源状态 **Multisample**：导入一份 `.sfz`，Anyvoc 按 `<region>` 的键区、力度层、根音、`tune`／`volume`／`pan` 与循环点播放，采样音频被重采样到 48 kHz 后**嵌入工程**——删掉原始采样目录，音色仍能完整还原。SFZ 支持范围冻结在 [SFZ 子集](docs/SFZ_SUBSET.md)（4 个 header、22 个 opcode、30 个显式忽略项、14 条硬性拒绝）：未知 opcode 只警告不中断，`../`／盘符／绝对路径在读取音频之前就被拒绝，单份乐器音频累计超过 40 MB 直接报错。导入是一步可撤销操作，撤销后区域数与名称一起回退。宿主参数由 1,323 增至 **1,326**，状态 schema 升至 **17**，前 1,323 个参数与全部历史目标保持不变；`oscNMode` 仍是三项，第四态由新增的 `oscNMultisample` 开关承载，避免改变旧工程的归一化映射。本机发行目录位于 **`dist/Anyvoc-0.23.5-Windows/Anyvoc.exe`**，收到 ZIP 请完整解压。详见 [0.23.5 验证报告](docs/VALIDATION-0.23.5.md) 与 [SFZ 子集](docs/SFZ_SUBSET.md)。历史 `dist/Anyvoc-0.23.0-Windows`、`0.22.0`、`0.21.0`、`0.20.4`、`0.20.3` 与 `0.20.2` 保持只读归档。
+**当前源码版本为 0.23.5（Stage 3B 多采样与 SFZ 键区）。** 本版给每个振荡器加了第四个声源状态 **Multisample**：导入一份 `.sfz`，Anyvoc 按 `<region>` 的键区、力度层、根音、`tune`／`volume`／`pan` 与循环点播放，采样音频被重采样到 48 kHz 后**嵌入工程**——删掉原始采样目录，音色仍能完整还原。SFZ 支持范围冻结在 [SFZ 子集](docs/SFZ_SUBSET.md)（4 个 header、22 个 opcode、30 个显式忽略项、14 条硬性拒绝）：未知 opcode 只警告不中断，`../`／盘符／绝对路径在读取音频之前就被拒绝，单份乐器编码后超过 16 MB、三份合计超过 32 MB 直接报错，导入与恢复用的是同一个判据。导入是一步可撤销操作，撤销后区域数与名称一起回退。宿主参数由 1,323 增至 **1,326**，状态 schema 升至 **17**，前 1,323 个参数与全部历史目标保持不变；`oscNMode` 仍是三项，第四态由新增的 `oscNMultisample` 开关承载，避免改变旧工程的归一化映射。本机发行目录位于 **`dist/Anyvoc-0.23.5-Windows/Anyvoc.exe`**，收到 ZIP 请完整解压。详见 [0.23.5 验证报告](docs/VALIDATION-0.23.5.md) 与 [SFZ 子集](docs/SFZ_SUBSET.md)。历史 `dist/Anyvoc-0.23.0-Windows`、`0.22.0`、`0.21.0`、`0.20.4`、`0.20.3` 与 `0.20.2` 保持只读归档。
 
 > **关于下载**：GitHub 仓库目前提供源码、文档与验证记录，尚未上传可直接运行的 Release 附件。“Download ZIP” 下载的是源码。自行构建见[构建指南](docs/BUILDING.md)。
 
@@ -65,12 +65,12 @@ PLAY 集中常用控制，深入时再进入 **SYNTH / FILTER / MOD / FX**。所
 | :--- | :--- |
 | 逐字节音频回归 | 4 份核心 24-bit 演示 WAV 与 27 份同时长 raw float32 缓存回归音频和冻结 `0.20.4` **100% 逐字节相同**（`3,250,368` 字节，`audio_bytes_exact: true`）。多采样走独立路径，默认工程不含 `.sfz`。 |
 | 参数与状态兼容 | **1,326 个宿主参数 · schema 17 · 28 个工厂音色**；前 1,323 个参数下标、36 个历史目标、68 个调制目标与 25 个调制源零重排，`oscNMode` 仍为三项，schema 16 旧预设自动补齐 3 个新参数。 |
-| 正式构建与测试 | 无插桩 Release、**251 组（81／144／12／8／6）全部通过**；pluginval strictness 5（seed `0xeb4782`）及 92 张界面预览图通过。 |
-| 多采样与 SFZ | 22 个 opcode、4 个 header 与 30 个显式忽略项冻结在 [SFZ 子集](docs/SFZ_SUBSET.md)；17 条拒绝路径（含 `../`、盘符、600 region、40 MB 上限）全部安全拒绝且不污染音色；删掉采样目录后工程仍能还原并发声。 |
+| 正式构建与测试 | 无插桩 Release、**252 组（81／145／12／8／6）全部通过**；pluginval strictness 5（seed `0xeb4782`）及 92 张界面预览图通过。 |
+| 多采样与 SFZ | 22 个 opcode、4 个 header 与 30 个显式忽略项冻结在 [SFZ 子集](docs/SFZ_SUBSET.md)；17 条拒绝路径（含 `../`、盘符、600 region、16 MB 单乐器与 32 MB 整工程预算）全部安全拒绝且不污染音色；删掉采样目录后工程仍能还原并发声；64 键区／58.6 MB 源库的离线规模测试为导入 1.20 秒、16 复音 `wall/audio = 0.0718`。 |
 | 发行包 | 包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.23.5-PackageVerification.json` 为准。 |
 | 人工与硬件边界 | **仍未验收**：独立版里手工走导入 `.sfz`／拖放／Undo-Redo／SAVE→退出→重启→LOAD，以及真人听音、外接 MIDI／MPE 硬件、FL Studio 工程操作与 ASIO 独占，均未由自动化、离屏快照或静音探针冒充。 |
 
-**还在路上：**频谱声源、效果总线、锁相 ARP、Clip、MPE 和其他平台，以及多采样规模的实时与内存实测。FL Studio 等 DAW、外接 MIDI、真人听音及高负载下的长期稳定性仍待分别验收。完整缺口和完成条件见[项目现状](docs/STATUS.md)与[路线图](docs/ROADMAP.md)。
+**还在路上：**频谱声源、效果总线、锁相 ARP、Clip、MPE 和其他平台，以及多采样在声卡回调下的长期实时数据。FL Studio 等 DAW、外接 MIDI、真人听音及高负载下的长期稳定性仍待分别验收。完整缺口和完成条件见[项目现状](docs/STATUS.md)与[路线图](docs/ROADMAP.md)。
 
 ## 🛠 构建与参与
 
