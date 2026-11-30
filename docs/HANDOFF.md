@@ -193,7 +193,7 @@
 | 实机回调 | 新采集 `--case rack-fx`：`扬声器 (NICEHCK HiFi Audio)` 48 kHz／256，八槽满载 + 三总线，11,250 次计入回调／2,880,000 帧，`process` 均值 **0.5574 ms**、p99 **0.9077 ms**、预算 5.333 ms、**超预算 0 次**、非有限样本 0。记录 [REALTIME-0.25.0.md](REALTIME-0.25.0.md) |
 | 预览图 | **96 张**全量重生成并替换 `docs/images/`（新增 `FX-Stages.png`） |
 | 文档 | 新建 [FX_RACK.md](FX_RACK.md)、[VALIDATION-0.25.0.md](VALIDATION-0.25.0.md)、[REALTIME-0.25.0.md](REALTIME-0.25.0.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／DEVELOPMENT_PLAN／快速开始 改为 0.25.0 口径 |
-| 云端 CI | **尚未为 0.25.0 登记**；最近一次是 0.24.0 在 `38204c43` 的运行 [`46375884843`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46375884843)（269 组，见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)） |
+| 云端 CI | 已在 `cf3bb4c6` 为 0.25.0 登记：运行 [`46417383741`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46417383741) success（274 组 + 20／12／7／27 项自检，见 [GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）；上一版 0.24.0 的 `38204c43` 运行 `46375884843` 见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md) |
 
 **与计划完成标准的差距，需如实保留：**
 

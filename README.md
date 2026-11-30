@@ -93,7 +93,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1
 | :--- | :--- |
 | [构建指南](docs/BUILDING.md) | 环境、编译、演示渲染与打包。 |
 | [测试与验收](docs/TESTING.md) | 操作步骤、通过标准、自动测试与人工验收边界。 |
-| [0.25.0 验证报告](docs/VALIDATION-0.25.0.md) | 本版八槽可重排机架、5 ms 交叉淡化、三条效果总线、按槽位计算的尾巴与零延迟上报的合同、门禁结果与十二条诚实披露；[效果机架](docs/FX_RACK.md) 说明槽位语义、逐级算法与九条已知限制；[声卡回调记录](docs/REALTIME-0.25.0.md) 保留满载机架 60 秒采集原始分位。 |
+| [0.25.0 验证报告](docs/VALIDATION-0.25.0.md) | 本版八槽可重排机架、5 ms 交叉淡化、三条效果总线、按槽位计算的尾巴与零延迟上报的合同、门禁结果与十二条诚实披露；[效果机架](docs/FX_RACK.md) 说明槽位语义、逐级算法与九条已知限制；[声卡回调记录](docs/REALTIME-0.25.0.md) 保留满载机架 60 秒采集原始分位；[云端 CI](docs/GITHUB-CI-0.25.0.md) 登记 `cf3bb4c6` 的运行 `46417383741`。 |
 | [0.24.0 验证报告](docs/VALIDATION-0.24.0.md) | 0.24.0 的频谱分析缓存、相位声码器重合成、零延迟设计、`ampeg_*` 逐区域包络；[频谱声源](docs/SPECTRAL.md)；[云端 CI](docs/GITHUB-CI-0.24.0.md) 对应 `38204c43` 的运行 `46375884843`（269 组）。 |
 | [0.23.5 验证报告](docs/VALIDATION-0.23.5.md) | 0.23.5 的 SFZ 读取器、键区多采样、工程自包含与撤销的合同、门禁结果与证据边界；[SFZ 子集](docs/SFZ_SUBSET.md) 冻结支持范围。 |
 | [历史记录](docs/VALIDATION.md) | 各版本本机验证、指定提交 CI 与原生操作证据。 |

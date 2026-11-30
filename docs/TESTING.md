@@ -15,7 +15,7 @@
 | 正式 pluginval／界面 | **PASS**：strictness 5，seed `0x1cb5a5`；**96 张** PNG 预览生成并替换 `docs/images/`（新增 `FX-Stages.png`），`1120×760` 与 `1008×684` 下 FX 页 8 个槽位下拉、四张 legacy 卡的 `SLOT n` 摘要、`STAGES & BUSES` 覆盖层的 EQ／压缩／Phaser／总线分区均无裁切重叠。 |
 | 多采样规模 | **PASS（离线）**。`--multisample-scale` 用 8 个 192 kHz／5 秒／立体声源文件（58.6 MB）铺成 64 个键区／力度层的乐器：导入 1.20 秒、保存 0.10 秒、恢复 0.09 秒，存储后音频 14.6 MB、状态块 14.7 MB，进程峰值工作集增量 27.8 MB；16 复音渲染 2 个音频秒耗时 0.1436 秒（`wall/audio = 0.0718`）。这是离线渲染，不是声卡回调；≥50 MB 存储后音频与 64 个力度层同时覆盖仍未实测。上限分两级且判据一致：单乐器编码后 16 MB、整工程 32 MB（`Multisample audio budgets` 用例守护）。 |
 | 实机回调 | **本版重跑**：`--case rack-fx` 八槽满载（Drive／Chorus／Delay／Reverb／EQ／压缩器／Phaser／EQ）加三条总线，在 `扬声器 (NICEHCK HiFi Audio)` 上 48 kHz／256 样本采集 60 秒，11,250 次计入回调／2,880,000 帧，`process` 均值 0.5574 ms、p99 0.9077 ms、max 1.5895 ms，预算 5.333 ms，超预算 0 次，非有限样本 0 个；原始分位见 [REALTIME-0.25.0.md](REALTIME-0.25.0.md)。开启多采样并叠加满载机架仍无实机数据。 |
-| 云端 CI | **待登记**。0.24.0 的 `main` = `38204c43` 运行 [`46375884843`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46375884843) success（269 组 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)）仍是最近一次登记；0.25.0 的提交推送后须重新登记，未登记前本地 274 组结果是本版唯一自动化证据。云端不跑 pluginval、不生成预览、不比较演示 WAV、不接触声卡。 |
+| 云端 CI | **已登记**：0.25.0 的 `main` = `cf3bb4c6` 运行 [`46417383741`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46417383741) success（274 组 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）；上一版 0.24.0 的 `38204c43` 运行 `46375884843` 保留为历史。云端不跑 pluginval、不生成预览、不比较演示 WAV、不接触声卡。 |
 
 初次 C 强制包含失败、二次 Defs.txt 配置失败、辅助身份核验器错误和工具启动器环境失败均保留，见版本报告。后续结论需分别绑定正式输入及 EXE；离线分配计数不替代实时测量。
 
