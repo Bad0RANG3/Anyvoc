@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "SynthEngine.h"
 #include "SfzInstrument.h"
+#include "ClipTimeline.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -112,6 +113,23 @@ public:
     double getSpectralDurationSeconds(int) const;
     std::uint64_t getSpectralRevision(int oscillator) const { return oscillator>=0 && oscillator<3 ? spectralRevisions[static_cast<size_t>(oscillator)].load() : 0; }
     std::shared_ptr<const anyvoc::SpectralFrameCache> getSpectralCache(int) const;
+    // Clip sequencer (Stage 4B). A clip is an immutable snapshot of notes on a
+    // quarter-note timeline, so playing it needs only the host PPQ position and
+    // whatever tempo the host is running at. Editing publishes a new snapshot
+    // and puts the old one on the undo stack, which is why the audio thread can
+    // read a clip without a lock.
+    bool setClip(std::vector<anyvoc::ClipNote> notes, double lengthPpq, const juce::String& name = {});
+    bool clearClip();
+    std::shared_ptr<const anyvoc::ClipTimeline> getClip() const;
+    int getClipNoteCount() const;
+    double getClipLengthPpq() const;
+    juce::String getClipName() const;
+    std::uint64_t getClipRevision(int) const { return clipRevision.load(); }
+    // The generated gates for the block that just ran, for the same reason the
+    // arp exposes its output: the validation suite compares them sample by
+    // sample against a reference table.
+    const juce::MidiBuffer& getClipOutput() const noexcept { return clipMidi; }
+    int getSoundingOwnedNotes() const noexcept { return ownership.soundingCount(); }
     // The mode choice keeps its three released entries so old projects and host
     // automation maps stay identical. Choosing a mode therefore writes the SFZ
     // switch, the spectral switch and the classic choice as one undoable step.
@@ -167,6 +185,8 @@ private:
                              const std::vector<float>* requiredBefore = nullptr);
     void applyProgram(int index, bool userEdit);
     class SoundHistory;
+    void installClip(std::shared_ptr<const anyvoc::ClipTimeline>);
+    void renderClip(int samples, double bpm, double ppq, bool hasPpq, bool playing);
     std::unique_ptr<SoundHistory> history;
     struct PresetIdentity { juce::String name, id; };
     std::shared_ptr<const PresetIdentity> presetIdentity;
@@ -260,14 +280,39 @@ private:
     std::array<std::atomic<float>*,5> busRouteParams;
     std::array<std::atomic<float>*,3> busLevelParams,busRackSendParams;
     std::atomic<float> *arpEnabled,*arpRate,*arpOctaves,*arpGate;
+    std::atomic<float> *arpMode,*arpSync,*arpSwing;
+    std::atomic<float> *clipEnabled;
     anyvoc::SynthEngine engine;
     juce::AudioFormatManager formats;
     juce::MidiBuffer arpMidi;
+    // Generated gates only. Host events keep their original buffer, so a claim
+    // table can never swallow a key the player is holding in the DAW.
+    juce::MidiBuffer arpGenerated;
+    juce::MidiBuffer clipMidi;
+    juce::MidiBuffer ownedMidi;
+    std::shared_ptr<const anyvoc::ClipTimeline> clip;
+    std::atomic<std::uint64_t> clipRevision{0};
+    anyvoc::ClipScheduler clipScheduler;
+    anyvoc::NoteOwnership ownership;
+    const anyvoc::ClipTimeline* clipRendered=nullptr;
+    bool clipWasEnabled=false;
+    double clipLastPpq=0.0;
+    int clipLastBlock=0;
+public:
+    // The arp's own output for the block that just ran. processArp replaces the
+    // host buffer, so this is the only way to observe the generated gates; the
+    // validation suite compares it sample by sample against a reference table.
+    const juce::MidiBuffer& getArpOutput() const noexcept { return arpMidi; }
+private:
     struct ArpKey
     {
         std::uint32_t pressCount=0;
         float velocity=0;
         bool latched=false;
+        // Order mode replays the keys in the order they were pressed, so every
+        // first press takes the next stamp. A release keeps the stamp, which is
+        // what makes a re-press move the key to the end of the order.
+        std::uint32_t stamp=0;
         bool eligible() const noexcept { return pressCount!=0 || latched; }
     };
     // One candidate per (channel, pitch); repeated presses retain one candidate.
@@ -275,10 +320,25 @@ private:
     std::array<int,16*128> arpCandidates{};
     std::array<bool,16> arpSustain{};
     int arpCandidateCount=0;
+    // Order mode replays the keys in the order they were first pressed. The list
+    // holds exactly the eligible keys, so it never needs a capacity guard: it is
+    // appended on the press that makes a key eligible and compacted on the same
+    // edge that makes one ineligible.
+    std::array<int,16*128> arpStampOrder{};
+    int arpStampOrderCount=0;
     bool arpWasEnabled=false,wasPlaying=false;
     int arpNote=-1,arpChannel=1;
     std::uint64_t arpIndex=0;
+    int arpLastSlot=-1;
+    std::uint32_t arpPressStamp=0;
     double stepRemaining=0,gateRemaining=0,sampleRate=44100;
+    // Host timeline snapshot for the current block. processBlock fills these from
+    // the playhead before the arp runs; with no playhead they keep the arp on the
+    // free-running sample clock it used before host locking existed.
+    double arpHostPpq=0;
+    bool arpHostPlaying=false,arpHostHasPpq=false;
+    int arpHostStep=std::numeric_limits<int>::min();
+    double arpHostGateEnd=0;
     std::atomic<int> currentProgram{0};
     std::atomic<float> outputLevel{0};
     std::atomic<float> actualTempo{120};

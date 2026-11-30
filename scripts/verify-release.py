@@ -193,6 +193,27 @@ FEATURE_POLICIES = {
                     "docs/MODULATION_TARGETS_V2.md",
                     "docs/AUDIO_QUALITY.md", "docs/VALIDATION-0.25.0.md"),
     },
+    "0.25.5": {
+        "demos": (MOTION_DEMO, CHAOS_DEMO, MACRO_DEMO),
+        "headers": ("Source/ClipTimeline.h",
+                    "Source/SpectralAnalysis.h", "Source/SpectralAnalysis.cpp",
+                    "Source/SampleData.h", "Source/SfzInstrument.h",
+                    "Source/SfzInstrument.cpp", "Source/SynthEngine.h",
+                    "Source/ModulationRoute.h", "Source/ModulationView.h",
+                    "Source/WavetableFormula.h", "Source/WavetableFormula.cpp",
+                    "Source/WavetableDocument.h", "Source/WavetableDocument.cpp",
+                    "Source/EnvelopeModel.h", "Source/LfoModel.h",
+                    "Source/ChaosLfoModel.h", "Source/LfoCurveDocument.h",
+                    "Source/LfoCurveDocument.cpp", "Source/PluginProcessor.h",
+                    "Source/PluginProcessor.cpp", "Source/PluginEditor.cpp",
+                    "Source/SynthEngine.cpp", "Tests/EngineTests.cpp",
+                    "Tests/ProcessorTests.cpp", "Tests/SfzTests.cpp",
+                    "Tests/SpectralTests.cpp",
+                    "docs/SPECTRAL.md", "docs/FX_RACK.md", "docs/CLIP.md",
+                    "docs/ARPEGGIATOR.md", "docs/SFZ_SUBSET.md",
+                    "docs/MODULATION_TARGETS_V2.md",
+                    "docs/AUDIO_QUALITY.md", "docs/VALIDATION-0.25.5.md"),
+    },
 }
 CHUNK_SIZE = 1024 * 1024
 

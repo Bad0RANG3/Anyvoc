@@ -1,13 +1,13 @@
-﻿Anyvoc 0.25.0 · 新手开始
+﻿Anyvoc 0.25.5 · 新手开始
 
 从 PLAY 页面开始：选一个音色，弹奏，再试着调出自己的声音。
 
-本版是 Stage 4A：原来写死的 Drive→Chorus→Delay→Reverb 顺序变成了**八个可重排效果槽位**（FX 页顶部 EFFECT RACK，每槽可选 Off／Drive／Chorus／Delay／Reverb／EQ／Compressor／Phaser），并加入 **Main／Bus 1／Bus 2 三条效果总线**：Osc A／B／C、Sub、Noise 各自可以选路由，Bus 1／Bus 2 各有自己的 LEVEL 与 SEND（有多少串行过机架、剩下多少并行绕过）。槽位改序时插件把新旧两条链各跑一份并在 5 ms 内交叉淡化，所以改顺序不爆音，也仍然是零额外延迟。同时补了三段参数 EQ（0 dB 时逐位直通）、单段压缩器与近似 Phaser。宿主参数 1,338→1,371（尾部三十三个 VersionHint 19 的参数）、状态 schema 18→19；前 1,338 个参数、全部路由字段与 28 个工厂音色零重排，**默认槽位恰好就是旧的串联顺序**，所以旧工程听起来完全不变。
-正式无插桩 0.25.0 Release、完整 274 组（82／153／12／8／6／13，221.68 秒）、pluginval strictness 5（seed 0x1cb5a5）已通过。
-四份核心演示与冻结 0.20.4 逐字节相同，27 份缓存回归 audio_bytes_exact 为真；96 张界面预览已全量重出（新增 FX-Stages.png）。机架算法、八条已知限制与延迟上限见 docs/FX_RACK.md，本版还做了一次真实声卡 60 秒满载机架回调采集（八槽满 + 三总线，11,250 次回调，p99 0.9077 ms，预算 5.333 ms，超预算 0 次），记录在 docs/REALTIME-0.25.0.md；频谱声源合同仍是 docs/SPECTRAL.md，SFZ 支持范围仍冻结在 docs/SFZ_SUBSET.md（4 header、22 opcode、30 显式忽略、14 条硬性拒绝）。
-本机发行版入口：dist/Anyvoc-0.25.0-Windows/Anyvoc.exe。Windows ZIP 请完整解压，再运行根目录 Anyvoc.exe；不要把隔离诊断 EXE 当作独立版。
+本版是 Stage 4B：琶音器不再是自由样本计数器，而是跟着**宿主 PPQ 网格**走（SYNTH 页 ARPEGGIATOR 按钮打开新面板：MODE 五种取音顺序、HOST SYNC 在 Free／Host 之间切换、SWING 推迟奇数步、GATE 决定每一步响多久），并新增**内置 Clip**：一串按拍计时的音符，上限 64 小节／512 音符，能看、能清、进撤销历史，随 .anyvoc 与宿主工程保存。ARP 与 Clip 共用一张音符所有权表，两者同时按住一个键时不会被任何一方提前切断。宿主参数 1,375、状态 schema 20；旧工程与 28 个工厂音色开箱仍是原来的自由琶音时钟（arpSync 默认关闭）、arpMode 默认 Up、没有 Clip。
+正式无插桩 0.25.5 Release、完整 277 组（82／157／12／8／6／13，236.68 秒）、pluginval strictness 5（seed 0x1cb5a5）已通过。
+四份核心演示与冻结 0.20.4 逐字节相同，27 份缓存回归 audio_bytes_exact 为真；97 张界面预览已全量重出（新增 Arp-Clip.png）。Clip 数据模型、网格调度、引用计数与七条已知限制见 docs/CLIP.md，琶音器行为见 docs/ARPEGGIATOR.md。本版未新增声卡采集，沿用 0.25.0 的八槽满载记录（p99 0.9077 ms，预算 5.333 ms，超预算 0 次）。
+本机发行版入口：dist/Anyvoc-0.25.5-Windows/Anyvoc.exe。Windows ZIP 请完整解压，再运行根目录 Anyvoc.exe；不要把隔离诊断 EXE 当作独立版。
 0.24.0、0.23.5、0.23.0、0.22.0、0.21.0、0.20.4、0.20.3、0.20.2 的旧包保持冻结，不覆盖；旧目录存在不表示当前声卡已恢复。
-0.25.0 的云端 CI 已在 cf3bb4c6 重新登记（运行 46417383741，274 组 + 20/12/7/27 项自检，见 docs/GITHUB-CI-0.25.0.md）；它只证明那个 head 能构建并跑通测试，不代替本机门禁。
+0.25.5 的云端 CI 待推送后登记；已登记的历史是 0.25.0 在 cf3bb4c6 的运行 46417383741（274 组 + 20/12/7/27 项自检，见 docs/GITHUB-CI-0.25.0.md），它只证明那个 head 能构建并跑通测试，不代替本机门禁。
 真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收；静音探针不证明实时无掉音。本版的 60 秒实机采集覆盖的是「八槽满载 + 三总线」这一条路径，满载机架与多采样叠加、持续发声中反复重排的长期行为仍无数据。
 
 1. 先让它发出声音
@@ -70,10 +70,10 @@ CC120/CC123 只停止本通道，保留其踏板值：CC120 立即停止，CC123
 
 版本与更多说明
 包内 PLAY 说明见 docs/UI_WORKFLOW.md；完整功能说明见 docs/USER_GUIDE.md。
-本版分项测试与待验范围见 docs/VALIDATION-0.25.0.md，效果机架的技术合同见 docs/FX_RACK.md，实机采集见 docs/REALTIME-0.25.0.md，频谱声源见 docs/SPECTRAL.md，SFZ 支持范围见 docs/SFZ_SUBSET.md，调制目标规则见 docs/MODULATION_TARGETS_V2.md。
-0.25.0 的 FX 页最上面是 EFFECT RACK：八个下拉决定链的顺序，槽位 1 先跑、空槽跳过；点 FX 页的 STAGES & BUSES 打开覆盖层，左边是 EQ／压缩器／Phaser 的旋钮（槽位里没有对应效果时是灰的），右边是五个声源的路由与 Bus 1／Bus 2 的 LEVEL／SEND。0.24.0 的模式下拉在 SYNTH 页每个振荡器标题下，五项：Wavetable、Sample、Granular、Multisample、Spectral。SFZ 里 ampeg_* 自 0.24.0 起逐区域生效；单份乐器编码后上限 16 MB、三个振荡器合计 32 MB，区域上限 512；频谱录音上限 20 秒且会被平均成单声道。0.22.0 新增的矩阵目标在矩阵页的下拉里，68 个选项按 Off、历史 36 项、新增 32 项的顺序排列。
+本版分项测试与待验范围见 docs/VALIDATION-0.25.5.md，Clip 与所有权合同见 docs/CLIP.md，琶音器约定见 docs/ARPEGGIATOR.md，效果机架见 docs/FX_RACK.md，频谱声源见 docs/SPECTRAL.md，SFZ 支持范围见 docs/SFZ_SUBSET.md。
+0.25.5 的 SYNTH 页点 ARPEGGIATOR 打开 ARPEGGIATOR & CLIP 面板：左边是 MODE（Up／Down／Up-Down／Random／Order）与 HOST SYNC（Free／Host），下面 SWING／GATE／OCTAVES 三个旋钮；右边显示当前 Clip 的音符预览，CLIP 开关决定是否随宿主播放，CLEAR 清空。Host 模式下每一步落在 DAW 的小节网格上，所以变速、Seek 与 Loop 折返都不需要重算。
 已交付且冻结的旧版本机入口包括 dist/Anyvoc-0.24.0-Windows/Anyvoc.exe、dist/Anyvoc-0.23.5-Windows/Anyvoc.exe、dist/Anyvoc-0.23.0-Windows/Anyvoc.exe、dist/Anyvoc-0.22.0-Windows/Anyvoc.exe 与 dist/Anyvoc-0.20.2-Windows/Anyvoc.exe；使用 ZIP 时先完整解压，再运行 Anyvoc.exe。
-0.25.0 包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.25.0-PackageVerification.json 为准。0.25.0 的云端 CI 已在 cf3bb4c6 重新登记（运行 46417383741，274 组 + 20/12/7/27 项自检，见 docs/GITHUB-CI-0.25.0.md），它不替代 pluginval、预览图与字节回归。
+0.25.5 包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.25.5-PackageVerification.json 为准。云端 CI 待登记，它不替代 pluginval、预览图与逐字节回归。
 真人听音、外接 MIDI、多通道设备和 DAW 仍需另外实测。
 需要自行构建时再看 docs/BUILDING.md。
 如果从源码的 docs 目录打开本文件，上述说明就在同一目录。

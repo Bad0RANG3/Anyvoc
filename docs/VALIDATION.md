@@ -1,9 +1,10 @@
 # Anyvoc 验证记录入口
 
-当前源码为 **0.25.0（Stage 4A 可重排效果机架与效果总线）**。[本版验证](VALIDATION-0.25.0.md)记录八槽可重排机架（Drive／Chorus／Delay／Reverb／三段参数 EQ／压缩器／Phaser）、空槽真旁通、5 ms 交叉淡化、Main／Bus 1／Bus 2 三条效果总线、按槽位计算的尾巴与零延迟上报，参数 1,338→1,371、schema 18→19：正式无插桩 Release、**274 组（82／153／12／8／6／13，221.68 秒）**、pluginval strictness 5（seed `0x1cb5a5`）、四份核心演示对冻结 0.20.4 的逐字节回归、27 份 raw float32 缓存回归（`3,250,368` 字节、`audio_bytes_exact: true`）、96 张界面预览、真实声卡 60 秒满载机架回调与包完整性校验全部通过。`oscNMode` 仍是三项，新参数全部在尾部且默认槽位就是旧串联顺序；延迟上限 **0 额外块延迟**写入 [效果机架合同](FX_RACK.md) 并与 `setLatencySamples(0)` 双向吻合，已知限制（下拉而非拖拽、无 OTT／膝／侧链、Phaser 是近似、总线固定三条、重排峰值未测）逐条写在报告第四节。
+当前源码为 **0.25.5（Stage 4B 宿主锁相琶音器与内置 Clip）**。[本版验证](VALIDATION-0.25.5.md)记录宿主 PPQ 网格判置位（Swing 推迟奇数置位、暂停／Seek／Loop 折返先收再排）、Up／Down／Up-Down／Random／Order 五种取音模式、按拍计时的内置 Clip（`<CLIP>` 持久化 + 撤销历史）、ARP／Clip 音符所有权引用计数表，参数 1,371→1,375、schema 19→20：正式无插桩 Release、**277 组（82／157／12／8／6／13，236.68 秒）**、pluginval strictness 5（seed `0x1cb5a5`）、四份核心演示对冻结 0.20.4 的逐字节回归、27 份 raw float32 缓存回归（`audio_bytes_exact: true`）、97 张界面预览均已通过。云端 CI 待推送后登记。
 
-原生演奏、真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收。**本版新做了一次实机探针**：`--case rack-fx` 在 `扬声器 (NICEHCK HiFi Audio)` 上以 48 kHz／256 样本采集 60 秒八槽满载（Drive／Chorus／Delay／Reverb／EQ／压缩器／Phaser／EQ）+ 三总线负载，11,250 次计入回调、`process` 均值 0.5574 ms、p99 0.9077 ms、预算 5.333 ms、**超预算 0 次**、非有限样本 0，见[实机记录](REALTIME-0.25.0.md)。这是一条路径一条设备的数据，不等于其他缓冲、设备或并发 UI 条件下也准时。多采样规模沿用 0.23.5 的离线实测（--multisample-scale：64 键区／58.6 MB 源库、导入 1.20 秒、峰值工作集增量 27.8 MB、16 复音 wall/audio = 0.0718），声卡回调下的多采样 60 秒采集仍没有，多采样与满载机架叠加也没有。离线平均性能与静音探针不保证实时无掉音。
+原生演奏、真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收。**本版未新增实机探针**：沿用 0.25.0 在 `扬声器 (NICEHCK HiFi Audio)` 上以 48 kHz／256 样本采集 60 秒的八槽满载 + 三总线负载，11,250 次计入回调、`process` 均值 0.5574 ms、p99 0.9077 ms、预算 5.333 ms、**超预算 0 次**、非有限样本 0，见[实机记录](REALTIME-0.25.0.md)。这是一条路径一条设备的数据，不等于其他缓冲、设备或并发 UI 条件下也准时；**Clip／ARP 调度尚无实机采集**。多采样规模沿用 0.23.5 的离线实测（--multisample-scale：64 键区／58.6 MB 源库），不等于真实演奏极限。
 
+- [0.25.5 宿主锁相琶音器与内置 Clip](VALIDATION-0.25.5.md)、[Clip 与所有权合同](CLIP.md)、[琶音器约定](ARPEGGIATOR.md)、[pluginval 日志](pluginval-0.25.5.txt)。
 - [0.25.0 可重排效果机架与效果总线](VALIDATION-0.25.0.md)、[效果机架合同](FX_RACK.md)、[实机回调](REALTIME-0.25.0.md)、[pluginval 日志](pluginval-0.25.0.txt)。
 - [0.24.0 频谱声源](VALIDATION-0.24.0.md)、[频谱声源说明](SPECTRAL.md)、[实机回调](REALTIME-0.24.0.md)、[pluginval 日志](pluginval-0.24.0.txt)、[云端 CI](GITHUB-CI-0.24.0.md)。
 - [0.23.5 多采样与 SFZ 键区](VALIDATION-0.23.5.md)、[SFZ 子集](SFZ_SUBSET.md)、[pluginval 日志](pluginval-0.23.5.txt)、[云端 CI](GITHUB-CI-0.23.5.md)。

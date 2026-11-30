@@ -1,18 +1,18 @@
 # 开发交接（2026-11-30）
 
-日期：**2026-11-30 20:10（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.24.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）、Stage 3B（`0.23.5` / schema 17）、Stage 3C（`0.24.0` / schema 18）、Stage 4A（`0.25.0` / schema 19）均已完成、通过全部门禁并已打包。** 上一份交接（0.24.0）保存在 Git 历史 `e8eaa42`；Stage 3C 的完成版交接保存在 `38204c4`。
+日期：**2026-11-30 23:00（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.25.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）、Stage 3B（`0.23.5` / schema 17）、Stage 3C（`0.24.0` / schema 18）、Stage 4A（`0.25.0` / schema 19）、Stage 4B（`0.25.5` / schema 20）均已完成、通过全部门禁并已打包。** 上一份交接（0.24.0）保存在 Git 历史 `e8eaa42`；Stage 3C 的完成版交接保存在 `38204c4`。
 
 > [!IMPORTANT]
-> 1. 0.25.0 在 `feat/stage4a-fx-rack` 分支上完成（从 `e8eaa42` 分出，`e8eaa42` 即 0.24.0 收口后的 `main`）。**Stage 4A 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
-> 2. 0.25.0 的 9 个 PE 产物、96 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（96 张界面图）、`docs/FX_RACK.md`（效果机架合同）、`docs/REALTIME-0.25.0.md`（实机回调）与 `docs/VALIDATION-0.25.0.md`**，其余只能在本机复现。
-> 3. 0.25.0 **本地门禁全绿**（274 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、96 张预览、声卡 60 秒满载机架采集 0 次超预算），**云端 CI 待为 0.25.0 登记**（最近一次仍是 0.24.0 在 `38204c43` 的运行 `46375884843`）；云端结论不覆盖 pluginval、预览图与声卡测量。
+> 1. 0.25.5 在 `feat/stage4b-clip` 分支上完成（从 `main`=`cf3bb4c6` 分出，`cf3bb4c6` 即 0.25.0 合入后的 `main`）。**Stage 4B 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
+> 2. 0.25.5 的 9 个 PE 产物、97 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（97 张界面图）、`docs/CLIP.md`（Clip 与所有权合同）、`docs/ARPEGGIATOR.md`（琶音器约定）与 `docs/VALIDATION-0.25.5.md`**，其余只能在本机复现。
+> 3. 0.25.5 **本地门禁全绿**（277 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、97 张预览），**云端 CI 待为 0.25.5 登记**（最近一次是 0.25.0 在 `cf3bb4c6` 的运行 `46417383741`）；云端结论不覆盖 pluginval、预览图与声卡测量。**本版未新增声卡采集**，沿用 0.25.0 的 `rack-fx` 记录。
 
 ## 一、仓库与环境
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 分支 | `feat/stage4a-fx-rack`（从 `e8eaa42` 分出）；`main` = `e8eaa42`（0.24.0 收口） |
-| 版本 | `0.25.0` · schema **19** · 宿主参数 **1,371** · 调制目标 **68** · 每行路由 **21** 字段 · 效果槽位 **8** · 效果总线 **3** |
+| 分支 | `feat/stage4b-clip`（从 `cf3bb4c6` 分出）；`main` = `cf3bb4c6`（0.25.0 合入） |
+| 版本 | `0.25.5` · schema **20** · 宿主参数 **1,375** · 调制目标 **68** · 每行路由 **21** 字段 · 效果槽位 **8** · 效果总线 **3** · 时间线参数 **4** |
 | Git 作者 | 已在仓库本地配置 `Bad0RANG3 <110911829+Bad0RANG3@users.noreply.github.com>` |
 | JUCE | 子模块固定 `29396c22c93392d6738e021b83196283d6e4d850`（8.0.12），未改动 |
 | CMake | 不在默认 PATH。每条构建命令前先执行：`$env:PATH = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;$env:PATH"` |
@@ -175,7 +175,37 @@
 23. **JUCE 8 资源依赖补丁的循环目标清单要手工维护**：`CMakeLists.txt` 里 `foreach(resourceTarget IN ITEMS ...)` 漏掉某个测试 target 时，增量构建不会重跑 `Info.txt` 资源生成，该 EXE 的 PE 版本会永远停在上一个版本号。新增 target 必须同时加进这个循环。
 24. **`docs/快速开始.txt` 是 UTF-8 BOM + LF，其余 docs 是 UTF-8 无 BOM**：`[System.IO.File]::WriteAllText` 一定会丢掉 BOM，改完必须手工把 `EF BB BF` 拼回去（`$blob` 前插三字节再 `WriteAllBytes`），否则 `git diff` 会把整份文件算成改写；用 Latin-1 读 UTF-8 文档会让所有 `Contains` 判断 MISS。
 
-### Stage 4A：0.25.0 可重排效果机架与效果总线（本轮完成）
+### Stage 4B：0.25.5 宿主锁相琶音器与内置 Clip（本轮完成）
+
+| 项目 | 结果 |
+| --- | --- |
+| 琶音时钟 | `processArp` 从自由样本计数器换成宿主 PPQ 网格：`hostLocked = arpSync>0.5 && arpHostHasPpq`、`hostSync = hostLocked && arpHostPlaying`、`hostPaused = hostLocked && !arpHostPlaying`；判拍 `floor(ppq / 步长)`，步长由 `arpStepPpq(rateChoice)` 给出（`1/4`、`1/8`、`1/16`、`1/32` = 1、½、¼、⅛ 拍）。**暂停即发掉当前音符并停止出新音符**，恢复后从当前网格继续；位置向回跳超过一个缓冲的 PPQ 时同样先收再排（容差 = 一个缓冲的 PPQ + `1e-9`）。 |
+| 模式与 Swing | 新增 `arpSequenceIndex (mode, step, total, seed)`：`Down` 为 `total-1-(step%total)`；`Up-Down` 用 `span = total>1 ? 2*total-2 : 1` 折返（端点不重复）；`Random` 用 splitmix 式确定性散列（**同一工程可复现**）；`Up`／`Order` 直接 `step%total`。`arpSwing` 把**奇数**置位整体推迟 `swing × 步长`，同一置位号在一个缓冲内只触发一次。 |
+| Clip 数据模型 | 新文件 `Source/ClipTimeline.h`（纯头文件）：`struct ClipNote { startPpq, lengthPpq, channel, pitch, velocity }`、`clipMaximumNotes = 512`、`clipMaximumLengthPpq = 256.0`（64 小节）、`clipMinimumLengthPpq = 0.25`。`ClipTimeline::create()` 校验有限性／长度／音符数／`startPpq ∈ [0, length)`，夹取并稳定排序 `start→pitch→channel`；`sameContent()` 供撤销历史判断「同一个 clip」。**不可变快照**，所以音频线程无锁读、Undo 按指针换回。 |
+| 网格调度 | `ClipScheduler`：8 个 `uint64` 发声位图（512/64）、**先发 note-off 再发 note-on**、`sampleOffset()` 把拍换成样本并夹进窗口、`releaseAll()` 供 Seek／Loop／停播／panic。**不需要相信任何累计样本数**。坑：`maximumSample` 是窗口**最后一个样本编号**而非样本数，传错会让所有偏移被夹到同一处（测试真踩过：`Clip gate 1 landed at 9600 instead of 18000`）。 |
+| 音符所有权 | `NoteOwnership`：`enum Owner { arpeggiator, clip, ownerCount }`、`std::array<Entry,16*128>`；`claim()` **只在首位**返回 true（发 note-on）、`release()` **只在最后一位离开**返回 true（发 note-off），中间加入或离开静默；`releaseOwner()` 是整体退出。因此 ARP 与 Clip 同时按住的键不会被任何一方提前切断。 |
+| 处理器接线 | `processArp` 生成事件先进 `arpGenerated` → 过 `Owner::arpeggiator` → `arpMidi`；`clipEnabled` 时 `renderClip()` 生成 `clipMidi` → 过 `Owner::clip` → `arpMidi`。**真实缺陷（已修）**：`arpEnabled==0` 时原实现 `return midi` 提前退出把 Clip 一起静音；改为逐事件转发宿主 MIDI 再跑 Clip 与所有权表。第一版漏了转发，**43 个测试同时失败**（`157 cases, 43 failure(s)`，全部报 silent／discarded）。 |
+| 撤销与持久化 | `SoundHistory` 的 `Snapshot`／`Entry` 各加 clip 字段 + `sameClip()`，`replay()` 发现编辑外的 clip 已被换掉就清空历史并返回失败；`measure()` 计入 `storedBytes()`。`createState()` 写 `<CLIP name length>` + 每音符 `<NOTE start length channel pitch velocity>`；`restoreState` 在 `version >= 20` 接受，校验单例／音符数／`isfinite`／`channel ∈ 1..16`／`pitch ∈ 0..127`／`velocity ∈ (0,1]`；只有 `<CLIP>` 头没有音符即拒绝，没有 `<CLIP>` 是合法旧工程。 |
+| 参数与状态 | `makeParameters()` **尾部**追加 4 个 version hint **20** 参数：`arpMode`（Choice `{Up,Down,Up-Down,Random,Order}`）、`arpSync`（Bool）、`arpSwing`（0…0.75）、`clipEnabled`（Bool）。**教训**：第一版插进 `arpGate` 之后的 legacy 前缀，10 个冻结宿主前缀测试立刻失败，必须追加在尾部。schema 19 → **20**，未来 schema 拒绝测试用 21。 |
+| 界面 | SYNTH 页 `ARPEGGIATOR` 按钮改为打开 `class ClipPanel`（`setComponentID("clipPanel")`，覆盖层 `{24,117,1076,461}`）：`arpMode`／`arpSync` 下拉、`arpSwing`／`arpGate`／`arpOctaves` 三旋钮、`clipEnabled` 开关、`CLEAR` 按钮、**八行逐音符预览**（`beat 0.00   C3   for 0.50`）。`arp` 按钮的旧语义（直接开关 `arpEnabled`）已移除，参数本身保留。 |
+| 新增测试 | Processor 153 → **157**：`Arp follows the host grid, tempo changes, seeks and stops`、`Clip scheduler fires on the grid and releases what it started`、`Clip ownership keeps externally held keys alive`、`Clip plays, survives undo, redo and save`。另有 `The FX page exposes the new stages and the bus map` 等 0.25.0 起的既有用例。 |
+| 逐字节保真 | 四份演示 SHA-256 与冻结 0.20.4 **完全一致**（`3140A289`／`29A826A0`／`4885D2A3`／`1D5E9AA5`）；27 份缓存回归 `audio_bytes_exact: true` |
+| pluginval | strictness 5 `SUCCESS`，seed **`0x1cb5a5`**，日志 [pluginval-0.25.5.txt](pluginval-0.25.5.txt) |
+| 预览图 | **97 张**全量重生成并替换 `docs/images/`（新增 `Arp-Clip.png`）。出图暴露 **四处** 布局缺陷（卡高被压后空白、`summary` 与提示行重叠、音符行只有 4 行、底部说明被截断），已改坐标与文案。 |
+| 文档 | 新建 [CLIP.md](CLIP.md)、[VALIDATION-0.25.5.md](VALIDATION-0.25.5.md)；[ARPEGGIATOR.md](ARPEGGIATOR.md) 销账「宿主小节定位、seek 和循环边界锁相仍未实现」并新增两节；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／DEVELOPMENT_PLAN 全链改口径。 |
+| 云端 CI | 待推送后登记（[GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)）；已登记的历史为 0.25.0 在 `cf3bb4c6` 的运行 [`46417383741`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46417383741) |
+
+**与计划完成标准的差距，需如实保留：**
+
+- **外部 MIDI 与屏幕键盘尚未纳入引用计数**。计划要求「ARP、Clip、外部 MIDI、屏幕键盘共享引用计数」，本版只完成 ARP 与 Clip 两者；外部输入靠「先转发再生成」的次序保证不误伤，因此永远不会被静音，但也没有被记账。这是 4B 判据的未完全达成项，需在 4C 前补。
+- **没有图形化音符编辑**。界面能看、能清、能撤销，写入走 `setClip()` API；钢琴卷帘未实现。
+- **只有一条 Clip**，`<CLIP>` 单例，没有多片段库。
+- **ARP 侧的 Loop 折返是间接验证**（「反向 Seek 后同时发声 ≤ 1」），没有逐样本 oracle 表；Clip 侧是逐样本验证的。
+- **`arpSwing` 只推迟奇数置位**（标准做法），没有第二种解释。
+- **没有量化吸附、力度曲线、和弦识别**——Clip 是数据结构与调度，不是编曲工具。
+- **本版未新增声卡采集**；Clip／ARP 调度尚无实机实时数据。
+
+### Stage 4A：0.25.0 可重排效果机架与效果总线（上一轮完成）
 
 | 项目 | 结果 |
 | --- | --- |
@@ -210,7 +240,7 @@
 
 ## 四、后续阶段（未开始）
 
-`ampeg_*` 逐区域包络、频谱声源与可重排效果机架／效果总线都已在 0.24.0 与 0.25.0 交付。Stage 4B 起是演奏工作流（宿主锁相 ARP、内置 Clip 与统一音符所有权状态机），其后是 MPE、滤波过采样、完整元数据管理、DAW 集成、本地化与 1.0。范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
+`ampeg_*` 逐区域包络、频谱声源、可重排效果机架／效果总线与宿主锁相 ARP／内置 Clip 都已在 0.24.0、0.25.0 与 0.25.5 交付。Stage 4C 起是完整 MPE 支持（Lower／Upper Zone、每音符弯音范围、Master Channel 分配），其后是演奏工作流剩余项（外部输入纳入所有权表、图形化 Clip 编辑）、滤波过采样、完整元数据管理、DAW 集成、本地化与 1.0。**开工前先补**：外部 MIDI 与屏幕键盘的引用计数（4B 未完全达成项）。范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
 
 以下几类验证都需要人工参与，不能用自动化替代：真人听音、外接 MIDI/MPE 硬件、FL Studio 中的交互验收、独立版退出重启流程（含导入 `.sfz` 与拖放）。
 
@@ -218,9 +248,9 @@
 
 - `AnyvocRealtimeProbe --output` 必须使用**绝对路径**，且每次使用新的目录名，不会覆盖已有输出。
 - `run_realtime_probe.py` 会在每次采集前后校验探针 EXE 的哈希。采集期间不要重新构建，也不要运行高 CPU 负载任务；也不要改 `Tests/RealtimeProbe.cpp`。
-- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。0.25.0 的条目紧跟 0.24.0 条目之后，`headers` 里必须出现 `docs/FX_RACK.md`、`docs/VALIDATION-0.25.0.md`、`docs/REALTIME-0.25.0.md`。
-- 每次新增尾部参数，都要同步 `Tests/ProcessorTests.cpp` 的尾部计数常量（现为 `highQualityParameterCount = 3` + `multisampleParameterCount = 3` + `spectralParameterCount = 12` + `rackParameterCount = 22` + `busParameterCount = 11`）、总数断言与 `"must append N parameters"` 文案、所有 `schemaVersion` 断言、以及 `scripts/analyze_realtime_probe.py:29` 的 `PARAMETER_COUNT`（现为 **1371**）与 `scripts/verify-preset-roundtrip.py` 的 `SCHEMA_PARAMETER_COUNTS`（现 `{14:1256,15:1320,16:1323,17:1326,18:1338,19:1371}`）。**链式公式里 `(rackParameterCount + busParameterCount)` 的括号不能省**——无括号时减号链会算成「减 rack 加 bus」，曾一次打挂 6 个测试。
-- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`dist/Anyvoc-0.23.0-*`、`dist/Anyvoc-0.23.5-*`、`dist/Anyvoc-0.24.0-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`、`build/g3-0.22.0*`、`build/cache-regression-0.2[234]*`、`build/g3-0.24.0`、`build/preview-0.24.0`、`build/realtime-0.24.0`、`build/g3-4a-final2`、`build/cache-4a-final`、`build/realtime-0.25.0`。
+- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。0.25.5 的条目紧跟 0.25.0 条目之后，`headers` 里必须出现 `Source/ClipTimeline.h`、`docs/CLIP.md`、`docs/ARPEGGIATOR.md`、`docs/VALIDATION-0.25.5.md`。
+- 每次新增尾部参数，都要同步 `Tests/ProcessorTests.cpp` 的尾部计数常量（现为 `highQualityParameterCount = 3` + `multisampleParameterCount = 3` + `spectralParameterCount = 12` + `rackParameterCount = 22` + `busParameterCount = 11` + `arpTimelineParameterCount = 4`，链式公式写作 `(rackParameterCount + busParameterCount + arpTimelineParameterCount)`，**括号不能省**，否则减号链会算错）、总数断言（现为 **1375**）与 `"must append N parameters"` 文案、所有 `schemaVersion` 断言、以及 `scripts/analyze_realtime_probe.py:29` 的 `PARAMETER_COUNT`（现为 **1371**）与 `scripts/verify-preset-roundtrip.py` 的 `SCHEMA_PARAMETER_COUNTS`（现 `{14:1256,15:1320,16:1323,17:1326,18:1338,19:1371}`）。**链式公式里 `(rackParameterCount + busParameterCount)` 的括号不能省**——无括号时减号链会算成「减 rack 加 bus」，曾一次打挂 6 个测试。
+- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`dist/Anyvoc-0.23.0-*`、`dist/Anyvoc-0.23.5-*`、`dist/Anyvoc-0.24.0-*`、`dist/Anyvoc-0.25.0-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`、`build/g3-0.22.0*`、`build/cache-regression-0.2[234]*`、`build/g3-0.24.0`、`build/preview-0.24.0`、`build/realtime-0.24.0`、`build/g3-4a-final2`、`build/cache-4a-final`、`build/realtime-0.25.0`。
 - 正常构建必须保持 `ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`，不要分发带插桩的诊断二进制。
 - PowerShell 5 中，Python 子进程把内容写到 stderr 时，`Tee-Object` 会被当作错误；用 `> file 2>&1` 重定向即可。
 - 需要推送和查看云端 CI 时，先征得用户同意再 `git push`，然后按完整 HEAD SHA 核对 Actions 运行。
