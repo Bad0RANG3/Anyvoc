@@ -93,7 +93,7 @@ Options parseOptions (int argc, char** argv)
         else if (key == "--output") options.output = juce::String (value);
         else throw std::runtime_error ("Unknown argument: " + key);
     }
-    const std::set<std::string> cases { "baseline", "unison", "matrix", "matrix-extended", "matrix-fx", "rack-fx", "chaos", "chaos-rossler", "granular", "spectral" };
+    const std::set<std::string> cases { "baseline", "unison", "matrix", "matrix-extended", "matrix-fx", "rack-fx", "chaos", "chaos-rossler", "granular", "spectral", "quality-draft", "quality-normal", "quality-high" };
     require (cases.count (options.scenario) != 0, "Unknown case");
     require (options.seconds >= .1 && options.seconds <= 3600, "Seconds must be in 0.1..3600");
     require (options.warmup >= 0 && options.warmup <= 60, "Warmup must be in 0..60");
@@ -177,6 +177,27 @@ juce::var configure (AnyvocAudioProcessor& processor, const Options& options)
         set (processor, "filterSlope", 1); set (processor, "filter2Slope", 1);
         set (processor, "cutoff", 1200); set (processor, "filter2Cutoff", 3500);
         field (workload, "description", "16 voices; three audible wavetable oscillators, unison 7 each; serial dual 24 dB filters");
+    }
+    else if (options.scenario == "quality-high" || options.scenario == "quality-normal"
+             || options.scenario == "quality-draft")
+    {
+        for (int o = 1; o <= 3; ++o)
+        {
+            const auto prefix = "osc" + juce::String (o);
+            set (processor, prefix + "Level", .08f); set (processor, prefix + "Unison", 7);
+        }
+        set (processor, "filterEnabled", 1); set (processor, "filter2Enabled", 1);
+        set (processor, "filterSlope", 1); set (processor, "filter2Slope", 1);
+        set (processor, "cutoff", 1200); set (processor, "filter2Cutoff", 3500);
+        set (processor, "drive", .9f);
+        const auto tier = options.scenario == "quality-high" ? 2.0f
+                        : (options.scenario == "quality-normal" ? 1.0f : 0.0f);
+        set (processor, "qualityTier", tier);
+        field (workload, "quality_tier", options.scenario == "quality-high" ? "High"
+                                           : (options.scenario == "quality-normal" ? "Normal" : "Draft"));
+        field (workload, "description", "16 voices; three wavetable oscillators, unison 7 each; serial dual 24 dB "
+                                         "filters; drive 90%; the selected quality tier decides the drive stage's "
+                                         "oversampling and the control grid");
     }
     else if (options.scenario == "matrix")
     {

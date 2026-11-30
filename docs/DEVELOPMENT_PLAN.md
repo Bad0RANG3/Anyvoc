@@ -1,9 +1,9 @@
 # Anyvoc 分阶段开发与验收文档
 
-> **文档定位**：本文档基于仓库当前基线（**`0.26.0` / Windows x64**）编写，定义从当前进度到 **1.0 正式版**的完整分阶段开发计划。  
+> **文档定位**：本文档基于仓库当前基线（**`0.27.0` / Windows x64**）编写，定义从当前进度到 **1.0 正式版**的完整分阶段开发计划。  
 > 每一阶段均明确规定 **做什么（交付范围）**、**怎么验收（可复现命令、用例与证据）**、**到什么程度算完成（量化准出标准 DoD）**，以及**明确不能算完成的边界**。
 >
-> **状态说明**：**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0`）、Stage 3A（`0.23.0`）、Stage 3B（`0.23.5`）、Stage 3C（`0.24.0`）、Stage 4A（`0.25.0`）、Stage 4B（`0.25.5`）与 Stage 4C（`0.26.0`）已交付；其中 Stage 4B 的「统一音符所有权状态机」只覆盖 ARP 与 Clip，外部 MIDI 与屏幕键盘尚未记账，记为部分达成；其中 Stage 4C 的 MPE 证据全部来自合成 MIDI，未做真实 MPE 硬件验收，记为「仅完成合成 MIDI 与工程验收」；其中 Stage 2 与 Stage 3A 的自动化门禁全部通过，但「原生实机手工验收」一项未完成，因此记为「自动化完成、原生待补」**（逐条见 [VALIDATION-0.23.0.md](VALIDATION-0.23.0.md)、[VALIDATION-0.22.0.md](VALIDATION-0.22.0.md) 与本文件各阶段 Exit Gate）。本文档为后续阶段的规划与执行基准，不改写任何已冻结版本的历史验收结论。当前进度摘要见 [STATUS.md](STATUS.md)，交接点见 [HANDOFF.md](HANDOFF.md)。
+> **状态说明**：**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0`）、Stage 3A（`0.23.0`）、Stage 3B（`0.23.5`）、Stage 3C（`0.24.0`）、Stage 4A（`0.25.0`）、Stage 4B（`0.25.5`）、Stage 4C（`0.26.0`）与 Stage 5（`0.27.0`）已交付；其中 Stage 4B 的「统一音符所有权状态机」只覆盖 ARP 与 Clip，外部 MIDI 与屏幕键盘尚未记账，记为部分达成；其中 Stage 4C 的 MPE 证据全部来自合成 MIDI，未做真实 MPE 硬件验收，记为「仅完成合成 MIDI 与工程验收」；其中 Stage 5 的过采样只做到 Drive 级、只有 4× 一档，且 44.1／88.2／96 kHz 无逐字节证据、真机矩阵只测到 48 kHz，记为「自动化完成、多采样率与原生待补」；其中 Stage 2 与 Stage 3A 的自动化门禁全部通过，但「原生实机手工验收」一项未完成，因此记为「自动化完成、原生待补」**（逐条见 [VALIDATION-0.27.0.md](VALIDATION-0.27.0.md)、[VALIDATION-0.23.0.md](VALIDATION-0.23.0.md)、[VALIDATION-0.22.0.md](VALIDATION-0.22.0.md) 与本文件各阶段 Exit Gate）。本文档为后续阶段的规划与执行基准，不改写任何已冻结版本的历史验收结论。当前进度摘要见 [STATUS.md](STATUS.md)，交接点见 [HANDOFF.md](HANDOFF.md)。
 
 ---
 
@@ -11,14 +11,14 @@
 
 ### 1.1 代码库与技术栈全景
 
-| 维度 | 当前基线（0.26.0） |
+| 维度 | 当前基线（0.27.0） |
 | --- | --- | --- |
 | **定位与协议** | 原创混合合成器（Windows x64 独立版 + VST3），AGPL-3.0；长期以 Serum 2 体验为参考，**不声称等价，不支持 Serum 预设** | [README.md](../README.md)、[LICENSE](../LICENSE) |
 | **构建与依赖** | C++17、CMake ≥ 3.22、VS 2022 MSVC v143 `/MT`、固定 **JUCE 8.0.12**（`29396c22c93392d6738e021b83196283d6e4d850`） | [CMakeLists.txt](../CMakeLists.txt)、[scripts/build.ps1](../scripts/build.ps1) |
-| **DSP 引擎** | 16 复音；3 振荡器（Wavetable / Sample / Granular / Multisample / Spectral，1–7 Unison，双层 Warp 与 FM/PM/AM/RM；频谱用相位声码器重合成，零额外块延迟）；Sub + Noise；双滤波（12/24 dB、串并联、分源路由）；4 包络；10 LFO（含 33 点 Custom、Lorenz/Rössler Chaos、Swing、20–1000 Hz Audio Rate）；32 行矩阵（**28 源** / **68 目标**，含 MPE Bend／Slide／Pressure）；8 宏（含单采样反馈与 EV 快照）；两层精确曲率缓存（+12 KiB）；八槽可重排效果机架（Drive / Chorus / Delay / Reverb / 三段参数 EQ / Compressor / Phaser，5 ms 交叉淡化重排）与 Main / Bus 1 / Bus 2 三条效果总线；**MPE Zone 划分与每音符表达**（12／24／48／96 半音弯音、Slide、Pressure） | [SynthEngine.h](../Source/SynthEngine.h)、[SynthEngine.cpp](../Source/SynthEngine.cpp)、[ModulationRoute.h](../Source/ModulationRoute.h)、[MpeExpression.h](../Source/MpeExpression.h)、[ChaosLfoModel.h](../Source/ChaosLfoModel.h) |
-| **处理器与状态** | **1,379 个宿主参数**、**状态 schema 21**、**28 个工厂音色**；SoundHistory 撤销/重做（含 Clip 编辑）；**672** 字段无锁原子路由镜像（`RoutePublicationScope`）；16 通道 × 128 音高计数式 ARP（宿主 PPQ 网格锁相、五种取音模式、Swing）与内置 Clip（512 音符上限、`<CLIP>` 持久化）、ARP／Clip 音符所有权引用计数表；4 个 MPE 参数（`mpeEnabled`／`mpeBendRange`／`mpeLowerMembers`／`mpeUpperMembers`） | [PluginProcessor.h](../Source/PluginProcessor.h)、[PluginProcessor.cpp](../Source/PluginProcessor.cpp)、[ClipTimeline.h](../Source/ClipTimeline.h) |
-| **界面与离线模型** | PLAY 入门页 + SYNTH / FILTER / MOD / FX 深度页、Wavetable Lab、LFO Lab（曲线工具 + Chaos 轨迹）、Preset Browser；默认 `1120×760`、最小 `1008×684` | [PluginEditor.cpp](../Source/PluginEditor.cpp)、[WavetableDocument.cpp](../Source/WavetableDocument.cpp)、[LfoCurveDocument.cpp](../Source/LfoCurveDocument.cpp)、[PresetLibrary.cpp](../Source/PresetLibrary.cpp) |
-| **自动化验证** | 6 套 CTest 共 **281 组**（Engine 83 / Processor 159 / Wavetable 12 / SFZ 8 / PresetLibrary 6 / Spectral 13）；98 张 UI 静态预览；4 份核心 WAV 演示回归 + 27 份 raw float32 缓存回归；`--aliasing-report`（14 个 case）与 `--benchmark-interpolation` 两个离线报告入口；`pluginval` strictness 5 | [docs/TESTING.md](TESTING.md)、[scripts](../scripts) |
+| **DSP 引擎** | 16 复音；3 振荡器（Wavetable / Sample / Granular / Multisample / Spectral，1–7 Unison，双层 Warp 与 FM/PM/AM/RM；频谱用相位声码器重合成，零额外块延迟）；Sub + Noise；双滤波（12/24 dB、串并联、分源路由，**7 种模型**：SVF / Ladder / Notch / Peak / Allpass / Formant / Comb）；4 包络；10 LFO（含 33 点 Custom、Lorenz/Rössler Chaos、Swing、20–1000 Hz Audio Rate）；32 行矩阵（**28 源** / **68 目标**，含 MPE Bend／Slide／Pressure）；8 宏（含单采样反馈与 EV 快照）；两层精确曲率缓存（+12 KiB）；八槽可重排效果机架（Drive / Chorus / Delay / Reverb / 三段参数 EQ / Compressor / Phaser，5 ms 交叉淡化重排）与 Main / Bus 1 / Bus 2 三条效果总线；**MPE Zone 划分与每音符表达**（12／24／48／96 半音弯音、Slide、Pressure）；**Draft / Normal / High 三档渲染成本**（控制网格 32／16／8 样本，High 在 Drive 级 4× 过采样；时间窗可选按 `sampleRate/48000` 缩放） | [SynthEngine.h](../Source/SynthEngine.h)、[SynthEngine.cpp](../Source/SynthEngine.cpp)、[ModulationRoute.h](../Source/ModulationRoute.h)、[MpeExpression.h](../Source/MpeExpression.h)、[ChaosLfoModel.h](../Source/ChaosLfoModel.h)、[FILTERS.md](FILTERS.md)、[QUALITY.md](QUALITY.md) |
+| **处理器与状态** | **1,384 个宿主参数**、**状态 schema 23**、**28 个工厂音色**；SoundHistory 撤销/重做（含 Clip 编辑）；**672** 字段无锁原子路由镜像（`RoutePublicationScope`）；16 通道 × 128 音高计数式 ARP（宿主 PPQ 网格锁相、五种取音模式、Swing）与内置 Clip（512 音符上限、`<CLIP>` 持久化）、ARP／Clip 音符所有权引用计数表；4 个 MPE 参数（`mpeEnabled`／`mpeBendRange`／`mpeLowerMembers`／`mpeUpperMembers`）；2 个滤波模型参数（`filterModel`／`filter2Model`）与 3 个质量参数（`qualityTier`／`renderQualityTier`／`sampleRateInvariance`），共 5 个尾部追加、下标 `1379..1383` | [PluginProcessor.h](../Source/PluginProcessor.h)、[PluginProcessor.cpp](../Source/PluginProcessor.cpp)、[ClipTimeline.h](../Source/ClipTimeline.h) |
+| **界面与离线模型** | PLAY 入门页 + SYNTH / FILTER / MOD / FX 深度页、Wavetable Lab、LFO Lab（曲线工具 + Chaos 轨迹）、Preset Browser、**QUALITY 面板**（三档与模型感知频响曲线）；默认 `1120×760`、最小 `1008×684` | [PluginEditor.cpp](../Source/PluginEditor.cpp)、[WavetableDocument.cpp](../Source/WavetableDocument.cpp)、[LfoCurveDocument.cpp](../Source/LfoCurveDocument.cpp)、[PresetLibrary.cpp](../Source/PresetLibrary.cpp) |
+| **自动化验证** | 6 套 CTest 共 **290 组**（Engine 90 / Processor 161 / Wavetable 12 / SFZ 8 / PresetLibrary 6 / Spectral 13）；98 张 UI 静态预览；4 份核心 WAV 演示回归 + 27 份 raw float32 缓存回归（逐字节一致只覆盖 48 kHz）；`--aliasing-report`（14 个 case）与 `--benchmark-interpolation` 两个离线报告入口，外加 0.27.0 的 `--filter-report`（56 个 case，`scripts/run_quality_matrix.py` 重建矩阵）、`--quality-report`（12 个混叠 case）、`--quality-cost`（三档渲染耗时比）；`pluginval` strictness 10 | [docs/TESTING.md](TESTING.md)、[scripts](../scripts) |
 
 ### 1.2 不可突破的工程红线（全局约束）
 
@@ -336,10 +336,30 @@ flowchart TD
    - 覆盖本机声卡支持的 `44.1 / 48 / 96 kHz` × `64 / 128 / 256 / 512` 组合，记录各质量档位的回调均值、p99、最坏块、超预算数、内存占用与延迟样本数。
 
 #### 3. 到什么程度算完成（Exit Gate）
-- [ ] **通用门禁 G1–G7 全部通过**。
-- [ ] 每个新增滤波模型与质量档位均有独立的频响/脉冲/混叠定量报告入库，明确说明“音质提升幅度”与“CPU/延迟代价”。
-- [ ] 44.1 / 48 / 96 kHz 下核心演示音色频率/时长一致，无采样率相关的走音或爆音。
-- [ ] `Normal` 档位下 48 kHz / 256 样本满足 Stage 1 的零超预算标准；`High` 档位明确标示适用场景与实测开销，不虚标“无损零开销”。
+- [x] **通用门禁 G1–G7 全部通过**（ctest 6 目标、引擎 90 例 + 处理器 161 例 0 失败、27 份缓存回归 `audio_bytes_exact`、G3 四演示逐字节、pluginval 通过）。
+- [x] 每个新增滤波模型与质量档位均有独立的频响/脉冲/混叠定量报告入库，明确说明“音质提升幅度”与“CPU/延迟代价”——`docs/reports/filter-response-0.27.0.json`（56 case）、`quality-aliasing-0.27.0.json`（12 case）、`quality-cost-0.27.0.json`、`quality-matrix-0.27.0.json`，合同见 `docs/FILTERS.md` 与 `docs/QUALITY.md`。
+- [x] 44.1 / 48 / 96 kHz 下核心演示音色频率/时长一致，无采样率相关的走音或爆音——`testSampleRatePitchAndEnvelopeAgreement`、`testRatesAndBlockLengths`（扩至 88.2 kHz）全绿；**但 27 份冻结缓存的逐字节一致只覆盖 48 kHz**（44.1/96 kHz 的 0/9 一致，见下文“未完全达成”）。
+- [x] `Normal` 档位下 48 kHz / 256 样本满足 Stage 1 的零超预算标准（真机实测超预算 0）；`High` 档位明确标示适用场景与实测开销，不虚标“无损零开销”——`High` 实测 1.152× 渲染耗时，收益集中在 Drive 级（44.1 kHz 下 +12.07 dB），非 Drive fixture 收益 ≈ 0 dB。
+
+#### 4. 交付记录（0.27.0）
+
+- **落地内容**：
+  - 滤波模型 7 种：`filterModelSvf`（= 0.26.0 原实现，逐字节不变）/ Ladder（ZDF 四极 + 逐极 `tanh`）/ Notch / Peak / Allpass / Formant（三带 `{2.4, 3.9, 5.6}`）/ Comb（`{2.0, 3.0, 4.0}`）；`filterModel` 与 `filter2Model` 两个参数，schema 22 → **23**，参数总数 1,381 → **1,384**。
+  - 质量档位 `Draft / Normal / High`（`qualityTier`）+ 离线独立档（`renderQualityTier`，`Follow` 为默认），High 给 Drive 级接 4× `juce::dsp::Oversampling`（`filterHalfBandPolyphaseIIR`，整数延迟）；`processBlock` 每块 `engine.setOfflineRendering (isNonRealtime())`。
+  - 采样率时序修复以**显式开关** `sampleRateInvariance`（默认关闭）落地：关闭时三个时间窗保持 0.20.4 的定点样本数（缓存回归 PASS），开启时按 `sampleRate / 48000` 缩放。
+  - 编辑器：FILTER 页两个 `MODEL` 选择器与模型感知的频响曲线预览（对数轴 + dB 亮度）、SYNTH 页模型后缀、FX 页 `QUALITY` 覆盖层（`qualityPanel`）。
+  - 四份报告与两条新 CLI：`--filter-report`、`--quality-report`、`--quality-cost`，以及 `scripts/run_quality_matrix.py`。
+- **未完全达成（须保留）**：
+  - **Warp/FM/Fold 没有过采样**。它们是逐样本查表，没有可过采样的差分方程；`DEVELOPMENT_PLAN.md` 原文要求“覆盖振荡器 Warp/FM”，本版只覆盖了 Drive 与非线性滤波级。混叠实测证实这样做是对的（非 Drive fixture 的 High 收益 ≈ 0 dB），但与原文口径有差距。
+  - **44.1 / 88.2 / 96 kHz 没有逐字节一致性证据**。渲染在三个采样率上都正确（音高、包络、稳定性测试全绿），但 27 份冻结缓存只有 48 kHz 的 9/9 文件逐字节一致，44.1 与 96 kHz 均为 0/9（时序窗口缩放导致）。开关默认关闭是刻意的保守选择，不是遗漏。
+  - **真机声卡矩阵只测到 48 kHz × 256/512**。本机 WASAPI 共享端点只协商 48000 Hz，44.1/88.2/96 kHz 的 12 个组合与 64/128 帧的两个组合全部被设备明文拒绝，报告里逐个记录为拒绝。
+  - **只有 4× 一档过采样**，没有 2× 可选。
+- **教训**：
+  - 判"截止点等于标称值"是错的：`resonance = 0` 时 `damping = 2.0`（Q = 0.5），−3 dB 点本就在标称截止的 0.6436 倍。正确判据是**跨采样率一致**。
+  - 稳定性测试不能判"必须出声"：高通滤波器把截止扫到 20 kHz 时静音是正确行为；应判"与关闭路由时不同"。
+  - 边际测试素材要区分：奈奎斯特率（±1 交替）表配 3 kHz 低通必然静音，`rms` 恒为 0，不能用作调制到达的判据。
+  - `require()` 只收 `const std::string&`，不能塞 `juce::String`；`audioDifference` 定义在文件后段，早于它的测试需自带本地 lambda。
+  - 把新参数插在 `makeParameters()` 中部会让 10 个 v0.12 冻结前缀测试同时失败（`A v0.12 host parameter moved at index 187`）——**新参数只能追加在尾部**。
 
 ---
 

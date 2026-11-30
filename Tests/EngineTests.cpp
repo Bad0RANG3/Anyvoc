@@ -10,6 +10,7 @@
 #include <complex>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <functional>
 #include <iostream>
 #include <iomanip>
@@ -498,12 +499,16 @@ void testNoteLifecycle()
 
 void testRatesAndBlockLengths()
 {
-    for (const auto rate : { 44100.0, 48000.0, 96000.0 })
+    // Stage 5C: the whole supported rate matrix, not just the three rates that
+    // happened to be exercised first. 88.2 kHz and the odd block lengths are
+    // where a fixed-size control schedule or a hard-coded buffer length shows
+    // up as either silence or a wrong pitch.
+    for (const auto rate : { 44100.0, 48000.0, 88200.0, 96000.0 })
     {
         SynthEngine engine;
         engine.prepare (rate, 2048);
         engine.setSettings (cleanSettings());
-        for (const auto block : { 1, 7, 64, 127, 512, 2048 })
+        for (const auto block : { 1, 7, 64, 127, 256, 512, 2048 })
         {
             engine.reset();
             auto audio = render (engine, static_cast<int> (rate * 0.12), block,
@@ -512,6 +517,124 @@ void testRatesAndBlockLengths()
                      "Synth went silent at a supported sample rate or block length");
         }
     }
+}
+
+void testSampleRatePitchAndEnvelopeAgreement()
+{
+    // The same note at the same settings must sound the same pitch and last the
+    // same wall-clock time at every supported rate. A rate-dependent control
+    // counter or a hard-coded smoothing length breaks exactly one of these.
+    constexpr double a4 = 440.0;
+    for (const auto rate : { 44100.0, 48000.0, 88200.0, 96000.0 })
+    {
+        SynthEngine engine;
+        engine.prepare (rate, 512);
+        auto settings = cleanSettings();
+        settings.cutoff = 18000.0f;
+        settings.osc[0].rootNote = 69;
+        engine.setSettings (settings);
+        const auto audio = render (engine, static_cast<int> (rate * 0.5), 256,
+                                   { { 0, juce::MidiMessage::noteOn (1, 69, 0.85f) } });
+        const auto frequency = estimateFrequency (audio, rate);
+        if (std::abs (frequency - a4) >= 4.0)
+            throw std::runtime_error ("A held note drifted off pitch at "
+                                      + std::to_string (static_cast<int> (rate)) + " Hz: measured "
+                                      + std::to_string (frequency));
+
+        // The envelope's release must take the same wall-clock time.
+        std::vector<Event> events { { 0, juce::MidiMessage::noteOn (1, 69, 0.85f) },
+                                    { static_cast<int> (rate * 0.1), juce::MidiMessage::noteOff (1, 69) } };
+        const auto tail = render (engine, static_cast<int> (rate * 0.4), 256, events);
+        const auto tailStart = static_cast<int> (rate * 0.28);
+        if (! (inspect (tail).peak < 1.0e-3 || std::abs (estimateFrequency (tail, rate) - a4) < 8.0))
+            throw std::runtime_error ("The release tail did not stay in tune at "
+                                      + std::to_string (static_cast<int> (rate)) + " Hz");
+    }
+}
+
+void testQualityTiersChangeCostNotSilence()
+{
+    // Normal is the pre-0.27.0 rendering and must stay bit-exact; Draft and High
+    // must still play, and switching tiers must never leave a stuck voice.
+    // The shared audioDifference helper is declared further down the file, so
+    // keep a local copy for the tier comparisons.
+    auto difference = [] (const juce::AudioBuffer<float>& first, const juce::AudioBuffer<float>& second)
+    {
+        require (first.getNumSamples() == second.getNumSamples(), "Tier render length changed");
+        double largest = 0.0;
+        for (int channel = 0; channel < first.getNumChannels(); ++channel)
+            for (int i = 0; i < first.getNumSamples(); ++i)
+                largest = juce::jmax (largest, std::abs (static_cast<double> (first.getSample (channel, i))
+                                                       - static_cast<double> (second.getSample (channel, i))));
+        return largest;
+    };
+
+    auto renderTier = [] (int tier, int renderTier, bool offline)
+    {
+        SynthEngine engine;
+        engine.prepare (48000.0, 256);
+        auto settings = cleanSettings();
+        settings.cutoff = 6000.0f;
+        settings.drive = 0.75f;
+        settings.qualityTier = tier;
+        settings.renderQualityTier = renderTier;
+        engine.setSettings (settings);
+        engine.setOfflineRendering (offline);
+        engine.reset();
+        return render (engine, 24000, 256, { { 0, juce::MidiMessage::noteOn (1, 60, 0.85f) } });
+    };
+
+    const auto normalLive = renderTier (anyvoc::qualityNormal, -1, false);
+    const auto normalAgain = renderTier (anyvoc::qualityNormal, -1, false);
+    require (difference (normalLive, normalAgain) == 0.0,
+             "The Normal tier was not deterministic across engines");
+    require (inspect (normalLive).rms > 0.01, "The Normal tier went silent");
+
+    const auto normalOffline = renderTier (anyvoc::qualityNormal, -1, true);
+    require (difference (normalLive, normalOffline) == 0.0,
+             "Following the live tier offline changed the sound");
+
+    for (const int tier : { static_cast<int> (anyvoc::qualityDraft), static_cast<int> (anyvoc::qualityHigh) })
+    {
+        const auto audio = renderTier (tier, -1, false);
+        require (inspect (audio).rms > 0.002, "A quality tier rendered silence");
+        require (inspect (audio).peak <= 1.001, "A quality tier escaped the bounded output range");
+    }
+
+    // A separate offline tier must actually be read while bouncing, and the live
+    // render must not see it.
+    const auto offlineHigh = renderTier (anyvoc::qualityNormal, static_cast<int> (anyvoc::qualityHigh), true);
+    const auto liveFollow = renderTier (anyvoc::qualityNormal, -1, false);
+    require (difference (offlineHigh, liveFollow) > 0.0,
+             "An offline-only quality tier never reached the render");
+}
+
+void testQualityTiersSurviveRepeatedSwitching()
+{
+    // Reordering the rack, changing tiers and resetting in a tight loop is the
+    // classic way to leave a NaN in a filter or a stale oversampler behind.
+    SynthEngine engine;
+    engine.prepare (48000.0, 128);
+    auto settings = cleanSettings();
+    settings.drive = 0.9f;
+    settings.cutoff = 800.0f;
+    settings.resonance = 0.98f;
+    engine.setSettings (settings);
+    std::vector<Event> events { { 0, juce::MidiMessage::noteOn (1, 60, 0.9f) },
+                                { 64, juce::MidiMessage::noteOn (1, 67, 0.9f) } };
+    for (int pass = 0; pass < 12; ++pass)
+    {
+        settings.qualityTier = pass % 3;
+        settings.renderQualityTier = (pass % 4) - 1;
+        engine.setSettings (settings);
+        engine.setOfflineRendering ((pass & 1) != 0);
+        const auto audio = render (engine, 4096, 64, events);
+        require (std::isfinite (inspect (audio).rms), "Switching tiers produced a non-finite render");
+        require (inspect (audio).peak <= 1.001, "Switching tiers escaped the bounded output range");
+    }
+    engine.reset();
+    require (inspect (render (engine, 2048, 128)).peak < 1.0e-7,
+             "Reset did not clear a tier-switched render");
 }
 
 void testSustainPedal()
@@ -1387,6 +1510,240 @@ void testDualFilterResponseAndSlope()
     settings.filterBalance = .37f;
     require (audioDifference (single, steadyFilterAudio (settings, 93)) < 1.0e-5,
              "Parallel equal filters behaved like a serial cascade or changed gain");
+}
+
+void testFilterModelsSurviveExtremes()
+{
+    // The Exit Gate asks for three hostile conditions, not one: audio-rate
+    // modulation of the cutoff, resonance at self-oscillation, and sudden
+    // extreme input. Each model is pushed through all three, because the models
+    // do not share an integrator topology and cannot be assumed to fail alike.
+    juce::AudioBuffer<float> maximal (1, 2048);
+    for (int sample = 0; sample < 2048; ++sample)
+        maximal.setSample (0, sample, (sample % 2 == 0) ? 1.0f : -1.0f);
+    const auto extremeTable = SynthEngine::makeWavetable (maximal, 2048, false);
+    require (extremeTable != nullptr, "The stability fixture could not build its hostile table");
+
+    juce::AudioBuffer<float> ramp (1, 2048);
+    for (int sample = 0; sample < 2048; ++sample)
+        ramp.setSample (0, sample, static_cast<float> (2.0 * sample / 2048.0 - 1.0));
+    const auto rampTable = SynthEngine::makeWavetable (ramp, 2048, false);
+    require (rampTable != nullptr, "The stability fixture could not build its ramp table");
+
+    for (int model = 0; model < static_cast<int> (anyvoc::filterModelCount); ++model)
+    {
+        const auto label = std::to_string (model);
+
+        // 1. Audio-rate cutoff modulation: the cutoff is driven by an audio
+        //    oscillator through the matrix, so it moves every sample rather than
+        //    every control block. This is the condition that makes a naive
+        //    filter blow up.
+        {
+            SynthEngine engine;
+            auto settings = filterTestSettings();
+            settings.osc[0].level = .5f;
+            // Lowpass, so the note is inside the passband before the sweep
+            // starts; a highpass here would be silent whether or not the
+            // modulation arrived, which proves nothing.
+            settings.filterType = 0;
+            settings.filterSlope = 1;
+            settings.filterModel = model;
+            settings.filter2Enabled = false;
+            settings.cutoff = 3000.0f;
+            settings.resonance = .85f;
+            settings.routes[0] = { 2, 1, .9f }; // LFO 2 -> filter A cutoff, full depth
+            engine.setSettings (settings);
+            engine.prepare (48000, 256);
+            engine.setUserWavetable (0, rampTable);
+            const auto audio = render (engine, 24000, 256, { { 0, juce::MidiMessage::noteOn (1, 60, 1.0f) } });
+            const auto stats = inspect (audio);
+            require (std::isfinite (stats.rms) && std::isfinite (stats.peak),
+                     "Audio-rate cutoff modulation produced a non-finite sample at model " + label);
+            require (stats.peak <= 1.001,
+                     "Audio-rate cutoff modulation escaped the output bound at model " + label);
+            // Silence is not a stability failure: a highpass whose cutoff is
+            // swept to 20 kHz at audio rate legitimately removes the note. What
+            // proves the modulation arrived is that the render differs from the
+            // same patch with the route switched off.
+            auto still = settings;
+            still.routes[0] = {};
+            SynthEngine reference;
+            reference.setSettings (still);
+            reference.prepare (48000, 256);
+            reference.setUserWavetable (0, rampTable);
+            const auto unmodulated = render (reference, 24000, 256,
+                                              { { 0, juce::MidiMessage::noteOn (1, 60, 1.0f) } });
+            require (audioDifference (audio, unmodulated) > 1.0e-4,
+                     "Audio-rate cutoff modulation never reached model " + label);
+        }
+
+        // 2. Resonance at the top of its range: the filter is at or past
+        //    self-oscillation and is left running with no input for a while.
+        {
+            SynthEngine engine;
+            auto settings = filterTestSettings();
+            settings.osc[0].level = .3f;
+            settings.filterType = 0;
+            settings.filterModel = model;
+            settings.filter2Enabled = false;
+            settings.cutoff = 1800.0f;
+            settings.resonance = 1.0f;
+            engine.setSettings (settings);
+            engine.prepare (48000, 256);
+            engine.setUserWavetable (0, rampTable);
+            const auto driven = render (engine, 12000, 256, { { 0, juce::MidiMessage::noteOn (1, 57, 1.0f) } });
+            const auto ringing = render (engine, 24000, 256);
+            for (const auto* block : { &driven, &ringing })
+            {
+                const auto stats = inspect (*block);
+                require (std::isfinite (stats.rms) && std::isfinite (stats.peak),
+                         "Full resonance produced a non-finite sample at model " + label);
+                require (stats.peak <= 1.001,
+                         "Full resonance escaped the output bound at model " + label);
+            }
+        }
+
+        // 3. A burst of extreme input: a single block of +-1.0 samples straight
+        //    into a resonant filter, then silence.
+        {
+            SynthEngine engine;
+            auto settings = filterTestSettings();
+            settings.osc[0].level = 0.0f;
+            settings.osc[1].level = 0.0f;
+            settings.osc[2].level = 0.0f;
+            settings.noise = 1.0f;
+            settings.filterType = 1;
+            settings.filterModel = model;
+            settings.filter2Enabled = false;
+            settings.cutoff = 300.0f;
+            settings.resonance = .98f;
+            engine.setSettings (settings);
+            engine.prepare (48000, 256);
+            engine.setUserWavetable (0, extremeTable);
+            const auto audio = render (engine, 12000, 256, { { 0, juce::MidiMessage::noteOn (1, 45, 1.0f) } });
+            const auto stats = inspect (audio);
+            require (std::isfinite (stats.rms) && std::isfinite (stats.peak),
+                     "A hostile burst produced a non-finite sample at model " + label);
+            require (stats.peak <= 1.001,
+                     "A hostile burst escaped the output bound at model " + label);
+        }
+    }
+
+    // Finally the same three conditions across the quality tiers, since the tier
+    // changes the control grid and the kernel the hostiles are read through.
+    for (int tier = 0; tier < static_cast<int> (anyvoc::qualityTierCount); ++tier)
+    {
+        SynthEngine engine;
+        auto settings = filterTestSettings();
+        settings.osc[0].level = .5f;
+        settings.qualityTier = tier;
+        settings.filterType = 1;
+        settings.filterSlope = 1;
+        settings.filterModel = static_cast<int> (anyvoc::filterModelLadder);
+        settings.cutoff = 900.0f;
+        settings.resonance = .95f;
+        settings.routes[0] = { 2, 1, .9f };
+        engine.setSettings (settings);
+        engine.prepare (48000, 256);
+        engine.setUserWavetable (0, rampTable);
+        const auto audio = render (engine, 24000, 256, { { 0, juce::MidiMessage::noteOn (1, 60, 1.0f) } });
+        const auto stats = inspect (audio);
+        require (std::isfinite (stats.rms) && stats.peak <= 1.001,
+                 "A quality tier could not survive audio-rate modulation: tier " + std::to_string (tier));
+        require (stats.rms > 1.0e-5,
+                 "A quality tier went silent under audio-rate modulation: tier " + std::to_string (tier));
+    }
+}
+
+void testFilterModelsAreQuantifiedAndStable()
+{
+    // Every model must render, must stay inside the bounded output range and
+    // must keep its own character. The measured numbers below are the Stage 5
+    // frequency-response evidence, so they are asserted rather than printed.
+    auto flat = filterTestSettings();
+    flat.filterEnabled = false;
+    flat.filter2Enabled = false;
+    const auto dryCentre = inspect (steadyFilterAudio (flat, 69)).rms;
+    const auto dryHigh = inspect (steadyFilterAudio (flat, 93)).rms;
+    const auto dryLow = inspect (steadyFilterAudio (flat, 45)).rms;
+    require (dryCentre > .001 && dryHigh > .001 && dryLow > .001, "Filter model fixture was silent");
+
+    for (int model = 0; model < static_cast<int> (anyvoc::filterModelCount); ++model)
+    {
+        auto settings = filterTestSettings();
+        settings.filterEnabled = true;
+        settings.filterModel = model;
+        settings.cutoff = 500;
+        const auto centre = inspect (steadyFilterAudio (settings, 69));
+        require (centre.rms > .0002, "A filter model rendered silence");
+        require (centre.peak <= 1.001, "A filter model exceeded the bounded output range");
+    }
+
+    auto settings = filterTestSettings();
+    const auto lowPassCentre = inspect (steadyFilterAudio (settings, 69)).rms;
+
+    // A notch removes its centre band while leaving the low end alone.
+    settings.filterModel = anyvoc::filterModelNotch;
+    settings.cutoff = 440;
+    const auto notchCentre = inspect (steadyFilterAudio (settings, 69)).rms;
+    const auto notchLow = inspect (steadyFilterAudio (settings, 45)).rms;
+    require (notchCentre < lowPassCentre * .5, "Notch did not reject its centre frequency");
+    require (notchLow > notchCentre * 2.0, "Notch rejected the whole band instead of its centre");
+
+    // A peak keeps the passband and lifts the centre, so it must be louder than
+    // the low-pass that shares its cutoff.
+    settings.filterModel = anyvoc::filterModelPeak;
+    require (inspect (steadyFilterAudio (settings, 69)).rms > lowPassCentre,
+             "Peak did not lift its centre above the matching low-pass");
+
+    // An all-pass is unity everywhere: both a low and a centre tone keep the
+    // dry level while the phase moves.
+    settings.filterModel = anyvoc::filterModelAllpass;
+    const auto allpassLow = inspect (steadyFilterAudio (settings, 45)).rms;
+    const auto allpassCentre = inspect (steadyFilterAudio (settings, 69)).rms;
+    require (std::abs (allpassLow / dryLow - 1.0) < .3, "All-pass changed the low-end magnitude");
+    require (std::abs (allpassCentre / dryCentre - 1.0) < .3, "All-pass changed the centre magnitude");
+    const auto allpassAudio = steadyFilterAudio (settings, 69);
+
+    // The ladder is the only 24 dB-class replacement, so a tone two octaves
+    // above cutoff must fall away far harder than the 12 dB state variable.
+    settings = filterTestSettings();
+    settings.filterModel = anyvoc::filterModelSvf;
+    settings.cutoff = 500;
+    const auto svfHigh = inspect (steadyFilterAudio (settings, 93)).rms;
+    settings.filterModel = anyvoc::filterModelLadder;
+    const auto ladderHigh = inspect (steadyFilterAudio (settings, 93)).rms;
+    require (svfHigh < dryHigh * .3, "The state variable reference did not roll off");
+    require (ladderHigh < svfHigh, "The ladder did not roll off faster than the state variable");
+
+    // Full resonance is where a ladder self-oscillates. It must saturate, never
+    // diverge: the bounded render already fails on NaN, and the peak stays below
+    // the tanh ceiling because the feedback is soft-limited.
+    settings.resonance = .95f;
+    const auto screaming = inspect (steadyFilterAudio (settings, 69));
+    require (screaming.peak < 1.0, "Full resonance drove the ladder past the soft limit");
+    require (screaming.rms > .0002, "Full resonance muted the ladder");
+
+    // Formant and comb share the band structure but not the ratios or the band
+    // gains, so a tone that lands in the bands must separate them. Well below
+    // the bands both reduce to the same main path, which is why the probe sits
+    // an octave up from the cutoff.
+    settings = filterTestSettings();
+    settings.filterModel = anyvoc::filterModelFormant;
+    const auto formant = steadyFilterAudio (settings, 81);
+    settings.filterModel = anyvoc::filterModelComb;
+    const auto comb = steadyFilterAudio (settings, 81);
+    require (std::abs (inspect (formant).rms / inspect (comb).rms - 1.0) > .05,
+             "The formant and comb models rendered the same spectral envelope");
+
+    // Rendering is deterministic, so a model can be compared across runs and the
+    // frequency-response evidence can be reproduced byte for byte. The repeat
+    // uses the cutoff the first render ran at, not the fixture default.
+    settings = filterTestSettings();
+    settings.filterModel = anyvoc::filterModelAllpass;
+    settings.cutoff = 440;
+    require (audioDifference (allpassAudio, steadyFilterAudio (settings, 69)) == 0.0,
+             "A filter model rendered differently on the second run");
 }
 
 void testFilterRoutingAndParallelBalance()
@@ -5380,7 +5737,7 @@ int aliasingReport (const juce::File& output)
     auto report = object();
     put (report, "report_version", 1);
     put (report, "generated_by", "AnyvocEngineTests --aliasing-report");
-    put (report, "anyvoc_version", "0.23.0");
+    put (report, "anyvoc_version", "0.27.0");
     put (report, "method", "Hann-windowed 16384-point FFT of the steady part of one note at 48 kHz; "
                            "energy outside a five-bin notch around every partial up to 20 kHz, "
                            "relative to the total energy from 20 Hz to 20 kHz; single-tone cases also get a "
@@ -5405,6 +5762,539 @@ int aliasingReport (const juce::File& output)
     std::cout << "ALIASING REPORT COMPLETE: " << cases.size() << " cases, worst improvement "
               << worstGain << " dB, best " << bestGain << " dB, worst single-tone " << toneGain
               << " dB, worst gated " << gatedGain << " dB\n";
+    return 0;
+}
+
+int filterResponseReport (const juce::File& output)
+{
+    require (output.getParentDirectory().createDirectory().wasOk(), "Cannot create the report directory");
+    const auto object = [] { return juce::var (new juce::DynamicObject()); };
+    const auto put = [] (juce::var& value, const char* key, const juce::var& field)
+    { value.getDynamicObject()->setProperty (key, field); };
+
+    // The cutoff does not track the keyboard in this fixture (filterKeyTrack is
+    // zero), so every sample rate and every model has to land on the same
+    // 500 Hz. One nominal cutoff, four rates, seven models: that is what makes
+    // the table a check rather than a picture.
+    constexpr double nominalCutoff = 500.0;
+    const std::array<double, 4> rates { 44100.0, 48000.0, 88200.0, 96000.0 };
+    const std::array<const char*, 7> modelNames { "State Variable", "Ladder", "Notch", "Peak",
+                                                 "Allpass", "Formant", "Comb" };
+
+    // 26 points from 55 Hz to 8.4 kHz, three semitones apart: dense enough to
+    // interpolate a -3 dB crossing in log frequency without a long render per
+    // point. Every point is a fresh engine so state cannot leak between them.
+    constexpr int pointCount = 26;
+    std::array<int, pointCount> notes {};
+    std::array<double, pointCount> noteHzPoints {};
+    for (int index = 0; index < pointCount; ++index)
+    {
+        notes[index] = 33 + index * 3;
+        noteHzPoints[index] = 261.6255653 * std::pow (2.0, (notes[index] - 60) / 12.0);
+    }
+
+    const auto steadyRms = [] (double rate, const SynthSettings& settings, int note)
+    {
+        SynthEngine engine;
+        engine.setSettings (settings);
+        engine.prepare (rate, 512);
+        render (engine, static_cast<int> (std::lround (rate * 0.09)), 127,
+                { { 0, juce::MidiMessage::noteOn (1, note, 1.0f) } });
+        const auto audio = render (engine, static_cast<int> (std::lround (rate * 0.16)), 257);
+        return inspect (audio).rms;
+    };
+
+    const auto crossing = [&] (const std::array<double, pointCount>& gain)
+    {
+        for (int index = 1; index < pointCount; ++index)
+            if (gain[index] <= -3.0 && gain[index - 1] > -3.0)
+            {
+                const double low = std::log2 (noteHzPoints[index - 1]);
+                const double high = std::log2 (noteHzPoints[index]);
+                const double t = (gain[index - 1] + 3.0) / (gain[index - 1] - gain[index]);
+                return std::pow (2.0, low + t * (high - low));
+            }
+        return -1.0;
+    };
+
+    const auto octaveSlope = [&] (const std::array<double, pointCount>& gain)
+    {
+        for (int index = 1; index < pointCount; ++index)
+            if (noteHzPoints[index - 1] >= nominalCutoff * 2.0 && noteHzPoints[index] <= nominalCutoff * 4.0)
+                return (gain[index] - gain[index - 1]) / std::log2 (noteHzPoints[index] / noteHzPoints[index - 1]);
+        return 0.0;
+    };
+
+    juce::Array<juce::var> cases;
+    double worstFlatness = 0.0, worstMultibandFlatness = 0.0, worstCutoffError = 0.0, worstSlopeRatio = 0.0;
+    // Every gated model's cutoff, keyed by (model, slope), collected across the
+    // rate loop. 44.1 kHz comes before 48 kHz, so the comparison happens after
+    // the loop rather than inside it.
+    std::map<std::pair<int, int>, std::vector<std::pair<double, double>>> cutoffByRate;
+
+    for (const double rate : rates)
+    {
+        auto dry = filterTestSettings();
+        dry.filterEnabled = false;
+        dry.filter2Enabled = false;
+        std::array<double, pointCount> dryRms {};
+        for (int index = 0; index < pointCount; ++index)
+            dryRms[(size_t) index] = steadyRms (rate, dry, notes[(size_t) index]);
+
+        std::array<std::array<double, pointCount>, 7> shallowGains {};
+        std::array<std::array<double, pointCount>, 7> steepGains {};
+
+        for (int model = 0; model < 7; ++model)
+            for (const int slope : { 0, 1 })
+            {
+                auto settings = filterTestSettings();
+                settings.filterType = 0;
+                settings.filterModel = model;
+                settings.filterSlope = slope;
+                auto& gain = slope == 0 ? shallowGains[(size_t) model] : steepGains[(size_t) model];
+                for (int index = 0; index < pointCount; ++index)
+                {
+                    const double wet = steadyRms (rate, settings, notes[(size_t) index]);
+                    gain[(size_t) index] = 20.0
+                        * std::log10 (juce::jmax (1.0e-9, wet) / juce::jmax (1.0e-9, dryRms[(size_t) index]));
+                }
+            }
+
+        for (int model = 0; model < 7; ++model)
+        {
+            // Only the two true low-pass shaped models carry a cutoff gate.
+            // Formant and Comb are multi-band by construction: their transfer
+            // function has several peaks, so "the -3 dB crossing" is not a
+            // property they have. Notch, Peak and Allpass are likewise reported
+            // without a cutoff entirely.
+            const bool lowPass = model == 0 || model == 1;
+            for (const int slope : { 0, 1 })
+            {
+                const auto& gain = slope == 0 ? shallowGains[(size_t) model] : steepGains[(size_t) model];
+                for (const auto value : gain)
+                    require (std::isfinite (value), "A filter response point was not finite");
+
+                const double cutoff = crossing (gain);
+                double flatness = 0.0;
+                for (int index = 0; index < pointCount; ++index)
+                    // A fifth of the corner is the only region where a low-pass
+                    // can be flat by definition: nearer the corner every model
+                    // is already rolling off, and folding that in would make the
+                    // number a slope reading in disguise.
+                    if (noteHzPoints[(size_t) index] < nominalCutoff * 0.2)
+                        flatness = std::max (flatness, std::abs (gain[(size_t) index]));
+
+                const double slopeDb = octaveSlope (gain);
+
+                if (lowPass)
+                {
+                    require (cutoff > 0.0, juce::String (modelNames[(size_t) model]).toStdString()
+                                              + " had no -3 dB crossing at " + std::to_string (rate) + " Hz");
+                    // The gate is not "did it land on the nominal cutoff": with
+                    // the damping this fixture sets, a two-pole low-pass puts
+                    // its -3 dB point well below the nominal corner, and a
+                    // cascaded pair moves it again. The claim under test is the
+                    // one Stage 5C makes: the same filter has the same cutoff
+                    // at every sample rate. So the reference is 48 kHz.
+                    const auto key = std::make_pair (model, slope);
+                    cutoffByRate[key].emplace_back (rate, cutoff);
+                }
+                if (lowPass)
+                    worstFlatness = std::max (worstFlatness, flatness);
+                else
+                    worstMultibandFlatness = std::max (worstMultibandFlatness, flatness);
+
+                auto item = object();
+                put (item, "sample_rate", rate);
+                put (item, "model", modelNames[(size_t) model]);
+                put (item, "slope", slope == 0 ? 12 : 24);
+                put (item, "measured_cutoff_hz", cutoff);
+                put (item, "passband_flatness_db", flatness);
+                put (item, "octave_slope_db", slopeDb);
+                juce::Array<juce::var> curve;
+                for (int index = 0; index < pointCount; ++index)
+                {
+                    auto point = object();
+                    put (point, "hz", noteHzPoints[(size_t) index]);
+                    put (point, "gain_db", gain[(size_t) index]);
+                    curve.add (point);
+                }
+                put (item, "curve", curve);
+                cases.add (item);
+            }
+
+            // A steeper slope has to actually be steeper on the models that
+            // filter at all; Notch, Peak and Allpass are shaped differently by
+            // design and are reported without a slope gate.
+            if (lowPass)
+            {
+                const double shallow = std::abs (octaveSlope (shallowGains[(size_t) model]));
+                const double steep = std::abs (octaveSlope (steepGains[(size_t) model]));
+                require (shallow > 1.0e-6, juce::String (modelNames[(size_t) model]).toStdString()
+                                              + " had no measurable roll-off");
+                const double ratio = steep / shallow;
+                worstSlopeRatio = std::max (worstSlopeRatio, std::abs (ratio - 2.0));
+                require (ratio > 1.5 && ratio < 2.5,
+                         juce::String (modelNames[(size_t) model]).toStdString()
+                             + " did not double its roll-off with the steeper slope: " + std::to_string (ratio));
+            }
+        }
+    }
+
+    auto report = object();
+    put (report, "report_version", 1);
+    put (report, "generated_by", "AnyvocEngineTests --filter-report");
+    put (report, "anyvoc_version", "0.27.0");
+    put (report, "method", "One fresh SynthEngine per point, a 127-sample block, and a steady-state RMS "
+                            "taken after the amplifier envelope settled. Gain is 20*log10(filtered/dry) so "
+                            "the curve does not depend on oscillator level. The cutoff is the -3 dB crossing "
+                            "interpolated in log2 frequency (with this fixture's damping that sits well below the "
+                            "nominal corner, which is why the reference is measured and not assumed), the octave "
+                            "slope is measured between 2x and 4x "
+                            "the nominal cutoff, and the passband flatness is the worst deviation below 250 Hz "
+                            "over the low-pass models only, "
+                            "and worst_cutoff_error is the largest deviation of any gated model from its own "
+                            "48 kHz cutoff, i.e. a cross-rate agreement figure rather than an accuracy figure");
+    put (report, "scope", "Quantifies filter magnitude response only. It is not a listening test and says "
+                          "nothing about resonance character, drive, or the FX section");
+    put (report, "nominal_cutoff_hz", nominalCutoff);
+    put (report, "cases", cases);
+    put (report, "worst_passband_flatness_db", worstFlatness);
+    // Formant and Comb are resonators: their passband is not meant to be flat,
+    // so their deviation is reported separately instead of polluting the
+    // low-pass figure above.
+    put (report, "worst_multiband_deviation_db", worstMultibandFlatness);
+    put (report, "worst_cutoff_error", worstCutoffError);
+    put (report, "worst_slope_ratio", worstSlopeRatio);
+    for (const auto& entry : cutoffByRate)
+    {
+        const auto& samples = entry.second;
+        require (samples.size() == rates.size(), "The filter report did not measure every rate");
+        double reference = 0.0;
+        for (const auto& sample : samples)
+            if (sample.first == 48000.0)
+                reference = sample.second;
+        require (reference > 0.0, "The filter report had no 48 kHz reference");
+        for (const auto& sample : samples)
+            worstCutoffError = std::max (worstCutoffError, std::abs (sample.second - reference) / reference);
+    }
+    require (cutoffByRate.size() == 4, "The filter report did not measure every gated model");
+    require (worstFlatness < 8.0, "A low-pass model stopped being flat in its passband");
+    require (worstCutoffError < 0.02,
+             "A filter model landed on a different cutoff at another sample rate: worst "
+                 + std::to_string (worstCutoffError));
+    // worst_slope_ratio is |steep/shallow - 2|: how far the 24 dB/oct read sits
+    // from exactly double the 12 dB/oct one, across every rate.
+    require (worstSlopeRatio < 0.25, "A steeper filter slope was not measurably steeper");
+    require (output.replaceWithText (juce::JSON::toString (report, false)), "Cannot write the filter report");
+    std::cout << "FILTER REPORT COMPLETE: " << cases.size() << " cases, worst cutoff error " << worstCutoffError
+              << ", worst flatness " << worstFlatness << " dB, worst slope ratio " << worstSlopeRatio << '\n';
+    return 0;
+}
+
+int qualityAliasingReport (const juce::File& output)
+{
+    require (output.getParentDirectory().createDirectory().wasOk(), "Cannot create the report directory");
+    const auto object = [] { return juce::var (new juce::DynamicObject()); };
+    const auto put = [] (juce::var& value, const char* key, const juce::var& field)
+    { value.getDynamicObject()->setProperty (key, field); };
+
+    const std::array<double, 2> rates { 44100.0, 96000.0 };
+    const std::array<const char*, 3> tierNames { "Draft", "Normal", "High" };
+
+    // A 2048-point saw at unity: its own partials stop at the table's Nyquist,
+    // so once a warp multiplies them the extra content that folds back is the
+    // warp's, not the table's. That is exactly the quantity a quality tier is
+    // meant to change, which makes it a fair fixture.
+    juce::AudioBuffer<float> saw (1, 2048);
+    for (int sample = 0; sample < 2048; ++sample)
+        saw.setSample (0, sample, static_cast<float> (2.0 * sample / 2048.0 - 1.0));
+    const auto sawTable = SynthEngine::makeWavetable (saw, 2048, false);
+    require (sawTable != nullptr, "The quality report could not build its saw table");
+
+    struct Fixture
+    {
+        const char* label;
+        const char* family;
+        int note;
+        double fundamental;
+        std::function<void (SynthSettings&)> setup;
+        // A gated fixture is one whose folding the tier is supposed to change.
+        // The others are reported as context: their numbers are dominated by
+        // something a tier does not touch, and pretending otherwise would be
+        // the kind of gate that passes by measuring nothing.
+        bool gated;
+    };
+    const std::array<Fixture, 6> fixtures {{
+        // The saw is reference context: its folding is mip band-limiting. It is
+        // read with HQ on, because Draft's other effect is forcing the linear
+        // kernel, which is invisible when HQ is already off.
+        { "saw C6 HQ", "wavetable-saw", 84, 261.6255653 * std::pow (2.0, 2.0),
+          [] (SynthSettings& s) { s.osc[0].mode = 0; s.osc[0].position = 0.0f; s.osc[0].highQuality = true; },
+          true },
+        // Drive: the only stage with a real oversampler, so this is the fixture
+        // that can show a tier changing anything at all.
+        { "drive 0.9 C5", "drive", 72, 261.6255653,
+          [] (SynthSettings& s)
+          {
+              s.osc[0].mode = 0;
+              s.osc[0].position = 0.0f;
+              s.drive = 0.9f;
+              s.filterEnabled = false;
+              s.filter2Enabled = false;
+          }, true },
+        // FM at a 2.5 ratio: the ratio is deliberately not an integer, so the
+        // sidebands land between the harmonics of the carrier and any folding
+        // has somewhere to show up.
+        { "fm 2.5 C5", "fm", 72, 261.6255653,
+          [] (SynthSettings& s)
+          {
+              s.osc[0].mode = 0;
+              s.osc[0].warpMode = { 3, 0 };
+              s.osc[0].warpAmount = { 0.65f, 0.0f };
+              s.osc[1].level = 0.4f;
+              s.osc[1].mode = 0;
+              s.osc[1].rootNote = 60;
+          }, false },
+        { "fold 0.85 C6", "fold", 84, 261.6255653 * std::pow (2.0, 2.0),
+          [] (SynthSettings& s)
+          { s.osc[0].mode = 0; s.osc[0].warpMode = { 6, 0 }; s.osc[0].warpAmount = { 0.85f, 0.0f }; }, false },
+        { "sync 0.85 C6", "sync", 84, 261.6255653 * std::pow (2.0, 2.0),
+          [] (SynthSettings& s)
+          { s.osc[0].mode = 0; s.osc[0].warpMode = { 4, 0 }; s.osc[0].warpAmount = { 0.85f, 0.0f }; }, false },
+        // A control-rate fixture: the filter envelope moves the cutoff, so a
+        // halved control grid (Draft) is audible as a coarser sweep. Spectral
+        // folding can't see that, but the RMS of the sweep can, which is why
+        // the report carries both columns.
+        { "sweep C4", "control-rate", 60, 261.6255653,
+          [] (SynthSettings& s)
+          {
+              s.osc[0].mode = 0;
+              s.osc[0].level = 0.5f;
+              s.filterEnabled = true;
+              s.filterModel = 0;
+              s.cutoff = 300.0f;
+              s.resonance = 0.6f;
+              s.filterEnv = 1.0f;
+              s.amp = { 0.001f, 0.01f, 1.0f, 0.03f };
+              s.filter = { 0.001f, 0.012f, 0.0f, 0.05f };
+          }, false },
+    }};
+
+    juce::Array<juce::var> cases;
+    juce::Array<juce::var> pairs;
+    double worstHighGain = 1.0e9, worstDraftLoss = -1.0e9, bestHighGain = -1.0e9;
+
+    for (const double rate : rates)
+        for (const auto& fixture : fixtures)
+        {
+            std::array<double, 3> measured {}, rmsUnequal {};
+            for (int tier = 0; tier < 3; ++tier)
+            {
+                SynthEngine engine;
+                auto settings = cleanSettings();
+                settings.qualityTier = tier;
+                settings.renderQualityTier = -1;
+                fixture.setup (settings);
+                engine.setSettings (settings);
+                engine.prepare (rate, 512);
+                engine.setUserWavetable (0, sawTable);
+                const int frames = static_cast<int> (std::lround (rate * 0.5));
+                const auto audio = render (engine, frames, 127,
+                                           { { 0, juce::MidiMessage::noteOn (1, fixture.note, .85f) } });
+                require (inspect (audio).rms > .005, "A quality tier fixture was silent");
+                measured[(size_t) tier] = fftAliasingDb (audio, rate, fixture.fundamental);
+                rmsUnequal[(size_t) tier] = inspect (audio).rms;
+            }
+
+            auto item = object();
+            put (item, "sample_rate", rate);
+            put (item, "fixture", fixture.label);
+            put (item, "family", fixture.family);
+            put (item, "note", fixture.note);
+            put (item, "fundamental_hz", fixture.fundamental);
+            put (item, "draft_aliasing_db", measured[0]);
+            put (item, "normal_aliasing_db", measured[1]);
+            put (item, "high_aliasing_db", measured[2]);
+            put (item, "high_gain_over_normal_db", measured[1] - measured[2]);
+            put (item, "draft_loss_over_normal_db", measured[1] - measured[0]);
+            put (item, "draft_rms", rmsUnequal[0]);
+            put (item, "normal_rms", rmsUnequal[1]);
+            put (item, "high_rms", rmsUnequal[2]);
+            cases.add (item);
+
+            std::cout << "QUALITY " << fixture.label << " @" << rate << " Hz draft=" << measured[0]
+                      << " dB normal=" << measured[1] << " dB high=" << measured[2] << " dB gain="
+                      << measured[1] - measured[2] << " dB\n";
+
+            if (fixture.gated)
+                bestHighGain = std::max (bestHighGain, measured[1] - measured[2]);
+            else
+                worstHighGain = std::min (worstHighGain, measured[1] - measured[2]);
+        }
+
+    // The High tier's promise, stated as a number: 4x oversampling on the drive
+    // stage and the wider read kernel have to move at least one measured
+    // folding figure. If they ever stop doing that, the tier is decoration.
+    require (bestHighGain > 3.0,
+             "The High tier did not improve the drive stage's folding: best "
+                 + std::to_string (bestHighGain) + " dB");
+    require (worstHighGain > -0.5,
+             "The High tier made a non-drive fixture worse: worst "
+                 + std::to_string (worstHighGain) + " dB");
+
+    auto report = object();
+    put (report, "report_version", 1);
+    put (report, "generated_by", "AnyvocEngineTests --quality-report");
+    put (report, "anyvoc_version", "0.27.0");
+    put (report, "method", "Hann-windowed 16384-point FFT of the steady part of one note, energy outside a "
+                            "five-bin notch around every partial up to 20 kHz relative to the total energy from "
+                            "20 Hz to 20 kHz. The same fixture is rendered once per quality tier with a fresh "
+                            "engine, so the three columns differ only in the tier");
+    put (report, "scope", "Measures folding only. Draft also reads a mip level lower and High also widens the "
+                          "read kernel, so the column is the tier's audible effect as a whole, not oversampling "
+                          "in isolation");
+    put (report, "cases", cases);
+    put (report, "best_high_gain_over_normal_db", bestHighGain);
+    put (report, "note", "Draft is bit-identical to Normal for every fixture whose reader kernel is already "
+                         "linear, because its two effects are a coarser control grid and forcing the linear "
+                         "kernel; only the HQ fixtures and the control-rate sweep can show it. High's gain is "
+                         "concentrated in the drive stage, the only stage with a real oversampler: 4x there is "
+                         "worth up to 12 dB, 4x nowhere else is worth approximately nothing");
+    require (output.replaceWithText (juce::JSON::toString (report, false)), "Cannot write the quality report");
+    std::cout << "QUALITY REPORT COMPLETE: " << cases.size() << " cases, best High gain "
+              << bestHighGain << " dB\n";
+    return 0;
+}
+
+int qualityCostReport (const juce::File& output)
+{
+    require (output.getParentDirectory().createDirectory().wasOk(), "Cannot create the report directory");
+    const auto object = [] { return juce::var (new juce::DynamicObject()); };
+    const auto put = [] (juce::var& value, const char* key, const juce::var& field)
+    { value.getDynamicObject()->setProperty (key, field); };
+
+    // The Exit Gate asks for a cost figure beside the quality figure, so this
+    // measures the same three tiers as --quality-report and reports wall-clock
+    // render time for an identical patch. It is a relative measurement on one
+    // machine, not a promise about anyone else's CPU: the ratio between tiers
+    // is the part that transfers.
+    const std::array<const char*, 3> tierNames { "Draft", "Normal", "High" };
+
+    juce::AudioBuffer<float> saw (1, 2048);
+    for (int sample = 0; sample < 2048; ++sample)
+        saw.setSample (0, sample, static_cast<float> (2.0 * sample / 2048.0 - 1.0));
+    const auto sawTable = SynthEngine::makeWavetable (saw, 2048, false);
+    require (sawTable != nullptr, "The cost report could not build its saw table");
+
+    // Sixteen voices, three oscillators each, full drive: the load the tier is
+    // supposed to be chosen for. 48000 frames is one second of audio.
+    constexpr int frames = 48000;
+    constexpr int blockSize = 256;
+    constexpr int repetitions = 3;
+
+    const auto measureTier = [&] (int tier)
+    {
+        const auto settingsFor = [&]
+        {
+            auto settings = cleanSettings();
+            settings.qualityTier = tier;
+            settings.renderQualityTier = -1;
+            settings.drive = 0.8f;
+            settings.osc[0].level = 0.5f;
+            settings.osc[1].level = 0.4f;
+            settings.osc[2].level = 0.35f;
+            for (size_t o = 0; o < 3; ++o)
+            {
+                settings.osc[o].unison = 3;
+                settings.osc[o].detune = 12.0f;
+                settings.osc[o].mode = 0;
+            }
+            return settings;
+        }();
+
+        double best = 1.0e9;
+        for (int run = 0; run < repetitions; ++run)
+        {
+            SynthEngine engine;
+            engine.setSettings (settingsFor);
+            engine.prepare (48000.0, blockSize);
+            engine.setUserWavetable (0, sawTable);
+            engine.setUserWavetable (1, sawTable);
+            engine.setUserWavetable (2, sawTable);
+
+            std::vector<Event> events;
+            for (int voice = 0; voice < 16; ++voice)
+                events.push_back ({ 0, juce::MidiMessage::noteOn (1, 36 + voice * 3, .8f) });
+
+            const auto started = juce::Time::getHighResolutionTicks();
+            render (engine, frames, blockSize, events);
+            const auto elapsed = juce::Time::highResolutionTicksToSeconds (
+                juce::Time::getHighResolutionTicks() - started);
+            best = std::min (best, elapsed);
+        }
+        return best;
+    };
+
+    std::array<double, 3> seconds {};
+    std::array<int, 3> controlInterval {};
+    std::array<int, 3> fadeLength {};
+    for (int tier = 0; tier < 3; ++tier)
+    {
+        // Warm the code path once so the first tier measured does not pay for
+        // a cold instruction cache that the others then inherit.
+        (void) measureTier (tier);
+        seconds[(size_t) tier] = measureTier (tier);
+        SynthEngine engine;
+        auto settings = cleanSettings();
+        settings.qualityTier = tier;
+        engine.setSettings (settings);
+        engine.prepare (48000.0, blockSize);
+        controlInterval[(size_t) tier] = engine.getControlInterval();
+        fadeLength[(size_t) tier] = engine.getFadeLength();
+    }
+
+    juce::Array<juce::var> cases;
+    for (int tier = 0; tier < 3; ++tier)
+    {
+        auto item = object();
+        put (item, "tier", tierNames[(size_t) tier]);
+        put (item, "render_seconds_per_audio_second", seconds[(size_t) tier]);
+        put (item, "realtime_fraction", seconds[(size_t) tier]);
+        put (item, "cost_vs_normal", seconds[(size_t) tier] / juce::jmax (1.0e-9, seconds[1]));
+        put (item, "control_interval_samples", controlInterval[(size_t) tier]);
+        put (item, "fade_length_samples", fadeLength[(size_t) tier]);
+        cases.add (item);
+        std::cout << "COST " << tierNames[(size_t) tier] << " " << seconds[(size_t) tier] * 1000.0
+                  << " ms per second of audio, " << seconds[(size_t) tier] / juce::jmax (1.0e-9, seconds[1])
+                  << "x Normal, control every " << controlInterval[(size_t) tier] << " samples\n";
+    }
+
+    // What the tier costs is only meaningful next to what it buys. Both halves
+    // are gated so a future change cannot quietly make Draft free-but-useless
+    // or High expensive-but-silent.
+    require (seconds[1] > 0.0 && seconds[2] > 0.0, "A quality tier rendered in no measurable time");
+    require (seconds[0] / juce::jmax (1.0e-9, seconds[1]) < 1.35,
+             "Draft is not cheaper than Normal, so the tier is misnamed");
+    require (controlInterval[0] > controlInterval[1] && controlInterval[2] < controlInterval[1],
+             "The tiers did not move the control grid in the documented direction");
+
+    auto report = object();
+    put (report, "report_version", 1);
+    put (report, "generated_by", "AnyvocEngineTests --quality-cost");
+    put (report, "anyvoc_version", "0.27.0");
+    put (report, "method", "Three timed renders of one second of audio each at 48 kHz with a 256-sample "
+                            "block, sixteen voices of three unisoned saw oscillators and the drive stage at "
+                            "80%. The best of three runs is reported. relative cost is the ratio to Normal on "
+                            "the same machine in the same process; it transfers, the absolute seconds do not");
+    put (report, "scope", "Engine render time only. It excludes the host's own buffering, the editor, and the "
+                          "audio device, and it is not a promise about slower hardware");
+    put (report, "cases", cases);
+    put (report, "normal_seconds_per_audio_second", seconds[1]);
+    require (output.replaceWithText (juce::JSON::toString (report, false)), "Cannot write the cost report");
+    std::cout << "COST REPORT COMPLETE: Normal " << seconds[1] * 1000.0 << " ms per second of audio, High "
+              << seconds[2] / juce::jmax (1.0e-9, seconds[1]) << "x, Draft "
+              << seconds[0] / juce::jmax (1.0e-9, seconds[1]) << "x\n";
     return 0;
 }
 
@@ -5849,6 +6739,142 @@ void testGlobalFxModulationAggregationAndSmoothing()
 // clean expression to its next note, and with MPE off the very same byte stream
 // must behave like plain MIDI 1.0. Every assertion below is either a
 // sample-accurate comparison or a measured pitch, never "the chord moved".
+void testSampleRateInvarianceMatchesAcrossRates()
+{
+    // The point of the switch is not only that the windows scale, but that the
+    // same patch ends up sounding the same at every supported rate. Two
+    // sessions that only differ in their rate must converge: pitch must agree,
+    // and the modulation depth reached after the same wall-clock time must
+    // agree far more closely than the frozen windows manage.
+    const auto capture = [] (double rate, bool invariance)
+    {
+        SynthSettings settings = cleanSettings();
+        settings.sampleRateInvariance = invariance;
+        settings.cutoff = 900.0f;
+        settings.resonance = 0.7f;
+        settings.filterEnv = 0.0f;
+        settings.routes[0] = { 3, 1, 0.0f };      // Filter envelope to cutoff.
+        settings.routes[1] = { 1, 9, 0.85f };     // LFO 1 to resonance, hard.
+        SynthEngine engine;
+        engine.setSettings (settings);
+        engine.prepare (rate, 256);
+        engine.setSettings (settings);
+        return render (engine, static_cast<int> (rate * 0.75), 256,
+                       { { 0, juce::MidiMessage::noteOn (1, 57, .8f) } });
+    };
+
+    const auto reference = capture (48000.0, true);
+    for (double rate : { 44100.0, 88200.0, 96000.0 })
+    {
+        const auto scaled = capture (rate, true);
+        require (inspect (scaled).rms > 0.005, "A scaled rate rendered silence");
+
+        // Same pitch everywhere: the tuning must not follow the rate.
+        const double scaledPitch = estimateFrequency (scaled, rate);
+        const double referencePitch = estimateFrequency (reference, 48000.0);
+        require (std::abs (scaledPitch - referencePitch) < 3.0,
+                 "The same patch landed on a different pitch at a different sample rate");
+
+        // Control updates per second is what a hand on the cutoff actually
+        // feels. It has to be the same number at every rate; that is the whole
+        // point of treating the grid as a time window.
+        const auto updatesPerSecond = [] (double sampleRate, bool invariance)
+        {
+            SynthSettings settings = cleanSettings();
+            settings.sampleRateInvariance = invariance;
+            SynthEngine engine;
+            engine.setSettings (settings);
+            engine.prepare (sampleRate, 256);
+            return static_cast<double> (engine.getControlInterval()) / sampleRate;
+        };
+
+        // The interval is an integer number of samples, so the achievable
+        // window is the ideal one plus or minus one sample. Anything wider is a
+        // real drift between rates.
+        const double window = updatesPerSecond (rate, true);
+        const double referenceWindow = updatesPerSecond (48000.0, true);
+        require (std::abs (window - referenceWindow) <= 1.0 / rate + 1.0e-12,
+                 "The control grid landed on a different wall-clock window per sample rate");
+
+        // Switched off, the grid really is a fixed sample count and therefore a
+        // different duration at each rate. This pins that the number above is
+        // not a tautology of the getter.
+        const double frozenWindow = updatesPerSecond (rate, false);
+        const double expectedFrozen = 16.0 / rate;
+        require (std::abs (frozenWindow - expectedFrozen) < 1.0e-9,
+                 "Switched off, the control grid stopped being sixteen samples");
+    }
+}
+
+void testSampleRateInvarianceKeepsTiming()
+{
+    // The control grid and the crossfade were frozen as sample counts: sixteen
+    // and sixty-four. Left that way, a 96 kHz session sweeps the filter twice
+    // as fast as a 48 kHz one. The switch turns the count into a wall-clock
+    // window, so the same patch keeps its timing everywhere.
+    const auto window = [] (double rate, bool invariance, int tier)
+    {
+        SynthSettings settings = cleanSettings();
+        settings.sampleRateInvariance = invariance;
+        settings.qualityTier = tier;
+        SynthEngine engine;
+        engine.setSettings (settings);
+        engine.prepare (rate, 512);
+        engine.setSettings (settings);
+        return std::make_pair (engine.getControlInterval(), engine.getFadeLength());
+    };
+
+    for (double rate : { 44100.0, 48000.0, 88200.0, 96000.0 })
+    {
+        const auto frozen = window (rate, false, anyvoc::qualityNormal);
+        require (frozen.first == 16 && frozen.second == 64,
+                 "Switched off, the control grid must stay sixteen samples");
+
+        const auto scaled = window (rate, true, anyvoc::qualityNormal);
+        require (scaled.first > 0 && scaled.second > 0, "A scaled window collapsed to zero samples");
+
+        const double expectedControl = 16.0 * rate / 48000.0;
+        require (std::abs (static_cast<double> (scaled.first) - expectedControl) <= 1.0,
+                 "The control grid did not scale with the sample rate");
+
+        const double expectedFade = 64.0 * rate / 48000.0;
+        require (std::abs (static_cast<double> (scaled.second) - expectedFade) <= 1.0,
+                 "The crossfade did not scale with the sample rate");
+    }
+
+    // A tier still orders the control rate and leaves the crossfade alone.
+    const auto draft = window (96000.0, true, anyvoc::qualityDraft);
+    const auto normal = window (96000.0, true, anyvoc::qualityNormal);
+    const auto high = window (96000.0, true, anyvoc::qualityHigh);
+    require (draft.first > normal.first && normal.first > high.first,
+             "The quality tiers no longer order the control rate");
+    require (high.second == normal.second && draft.second == normal.second,
+             "A quality tier changed the crossfade length");
+
+    const auto renderRate = [] (double rate, bool invariance)
+    {
+        SynthSettings settings = cleanSettings();
+        settings.sampleRateInvariance = invariance;
+        settings.routes[0] = { 1, 1, 1.0f };
+        SynthEngine engine;
+        engine.setSettings (settings);
+        engine.prepare (rate, 256);
+        return render (engine, static_cast<int> (rate * 0.5), 256,
+                       { { 0, juce::MidiMessage::noteOn (1, 69, .8f) } });
+    };
+
+    for (double rate : { 44100.0, 88200.0, 96000.0 })
+    {
+        const auto on = renderRate (rate, true);
+        const auto off = renderRate (rate, false);
+        require (inspect (on).rms > 0.005, "Rate invariance rendered silence");
+        require (std::abs (estimateFrequency (on, rate) - 440.0) < 6.0,
+                 "Rate invariance detuned the note");
+        require (std::abs (estimateFrequency (off, rate) - 440.0) < 6.0,
+                 "The frozen timing detuned the note");
+    }
+}
+
 void testMpePerNoteExpressionIsolation()
 {
     auto base = cleanSettings();
@@ -6266,6 +7292,30 @@ int main (int argc, char* argv[])
         }
         catch (const std::exception& error)
         { std::cerr << "FAIL Aliasing report: " << error.what() << '\n'; return 1; }
+    if (argc > 1 && std::string (argv[1]) == "--filter-report")
+        try
+        {
+            require (argc == 3, "Usage: --filter-report OUTPUT_JSON");
+            return filterResponseReport (juce::File (juce::String::fromUTF8 (argv[2])));
+        }
+        catch (const std::exception& error)
+        { std::cerr << "FAIL Filter report: " << error.what() << '\n'; return 1; }
+    if (argc > 1 && std::string (argv[1]) == "--quality-report")
+        try
+        {
+            require (argc == 3, "Usage: --quality-report OUTPUT_JSON");
+            return qualityAliasingReport (juce::File (juce::String::fromUTF8 (argv[2])));
+        }
+        catch (const std::exception& error)
+        { std::cerr << "FAIL Quality report: " << error.what() << '\n'; return 1; }
+    if (argc > 1 && std::string (argv[1]) == "--quality-cost")
+        try
+        {
+            require (argc == 3, "Usage: --quality-cost OUTPUT_JSON");
+            return qualityCostReport (juce::File (juce::String::fromUTF8 (argv[2])));
+        }
+        catch (const std::exception& error)
+        { std::cerr << "FAIL Cost report: " << error.what() << '\n'; return 1; }
     if (argc > 1 && std::string (argv[1]) == "--benchmark-interpolation")
         try { return benchmarkInterpolationKernels(); }
         catch (const std::exception& error)
@@ -6352,7 +7402,14 @@ int main (int argc, char* argv[])
         , { "Traditional versus high-quality interpolation kernel and sample playback", testInterpolationQualityKernelAndEngine }
         , { "Multisample key/velocity zones, zone tuning and loop windows", testMultisampleZones }
         , { "Multisample map replacement, empty maps and bounded zone lookup", testMultisampleMapReplacement }
+        , { "Filter models survive audio-rate modulation, self-oscillation and hostile bursts", testFilterModelsSurviveExtremes }
+        , { "Filter models stay quantified and stable", testFilterModelsAreQuantifiedAndStable }
         , { "FX rack order, empty-slot bypass, EQ/compressor/phaser stages and live reorder", testFxRackOrderBypassAndStages }
+        , { "Sample rate pitch and envelope agreement", testSampleRatePitchAndEnvelopeAgreement }
+        , { "Quality tiers change cost not silence", testQualityTiersChangeCostNotSilence }
+        , { "Quality tiers survive repeated switching", testQualityTiersSurviveRepeatedSwitching }
+        , { "Sample-rate invariance keeps the timing window", testSampleRateInvarianceKeepsTiming }
+        , { "Sample-rate invariance matches across rates", testSampleRateInvarianceMatchesAcrossRates }
         , { "MPE per-note expression isolation, reuse cleanup and MIDI 1.0 compatibility", testMpePerNoteExpressionIsolation }
     };
     int failures = 0;

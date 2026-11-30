@@ -1,18 +1,18 @@
 # 开发交接（2026-12-01）
 
-日期：**2026-12-01 02:10（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.25.5 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）、Stage 3B（`0.23.5` / schema 17）、Stage 3C（`0.24.0` / schema 18）、Stage 4A（`0.25.0` / schema 19）、Stage 4B（`0.25.5` / schema 20）、Stage 4C（`0.26.0` / schema 21）均已完成、通过全部门禁并已打包。** 上一份交接（0.25.5）保存在 Git 历史 `ec12251`；Stage 4B 的完成版交接保存在 `bf03e19`。
+日期：**2026-12-01 07:00（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.26.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）、Stage 3B（`0.23.5` / schema 17）、Stage 3C（`0.24.0` / schema 18）、Stage 4A（`0.25.0` / schema 19）、Stage 4B（`0.25.5` / schema 20）、Stage 4C（`0.26.0` / schema 21）、Stage 5（`0.27.0` / schema 23）均已完成、通过全部门禁并已打包。** 上一份交接（0.26.0）保存在 Git 历史 `c2a9dc3`；Stage 4C 的完成版交接保存在 `43175e0`。
 
 > [!IMPORTANT]
-> 1. 0.26.0 在 `main` 上直接完成（自 `aba1cf2` 起改 9 个文件 + 新增 `Source/MpeExpression.h`）。**Stage 4C 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
-> 2. 0.26.0 的 9 个 PE 产物、98 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（98 张界面图）、`docs/MPE.md`（MPE 合同）、`docs/VALIDATION-0.26.0.md` 与 `Source/MpeExpression.h`（纯头文件）**，其余只能在本机复现。
-> 3. 0.26.0 **本地门禁全绿**（281 组、pluginval `--random-seed 0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、98 张预览），**云端 CI 已登记**：head `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`（281 组 + 20／12／7／27 项自检），见 [GITHUB-CI-0.26.0.md](GITHUB-CI-0.26.0.md)；上一版是 0.25.5 在 `ec12251370d0` 的运行 `46445754396`；云端结论不覆盖 pluginval、预览图与声卡测量。**本版未新增声卡采集**，沿用 0.25.0 的 `rack-fx` 记录。
+> 1. 0.27.0 在 `main` 上直接完成（自 `c2a9dc3` 起改 `Source/StateVariableFilter.h`、`Source/SynthEngine.h/.cpp`、`Source/PluginProcessor.cpp`、`Source/PluginEditor.cpp`、`CMakeLists.txt`、`Tests/EngineTests.cpp`、`Tests/ProcessorTests.cpp` 并新增 `docs/FILTERS.md`、`docs/QUALITY.md`、`docs/reports/`、`scripts/run_quality_matrix.py`）。**Stage 5 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
+> 2. 0.27.0 的 9 个 PE 产物、98 张预览、发行包、四份定量报告全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（98 张界面图）、`docs/FILTERS.md`、`docs/QUALITY.md`、`docs/VALIDATION-0.27.0.md`、`docs/reports/*.json` 与 `scripts/run_quality_matrix.py`**，其余只能在本机复现。
+> 3. 0.27.0 **本地门禁全绿**（290 组、pluginval **strictness 10** `--random-seed 0x1cb5a5 --validate-in-process`、四演示与 27 份缓存回归逐字节一致、98 张预览、56+12 个定量 case），**云端 CI 尚未登记**：head 未推送，运行号待补；对照是 0.26.0 在 `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905)。云端结论不覆盖 pluginval、预览图与声卡测量。**本版未新增声卡采集**，沿用 0.25.0 的 `rack-fx` 记录。
 
 ## 一、仓库与环境
 
 | 项目 | 当前状态 |
 | --- | --- |
 | 分支 | `main`（自 `aba1cf2` 分出工作树改动，未另开分支） |
-| 版本 | `0.26.0` · schema **21** · 宿主参数 **1,379** · 调制源 **28** · 调制目标 **68** · 每行路由 **21** 字段 · 效果槽位 **8** · 效果总线 **3** · 时间线参数 **4** · MPE 参数 **4** |
+| 版本 | `0.27.0` · schema **23** · 宿主参数 **1,384** · 调制源 **28** · 调制目标 **68** · 每行路由 **21** 字段 · 效果槽位 **8** · 效果总线 **3** · 时间线参数 **4** · MPE 参数 **4** · 滤波模型参数 **2** · 质量参数 **3** |
 | Git 作者 | 已在仓库本地配置 `Bad0RANG3 <110911829+Bad0RANG3@users.noreply.github.com>` |
 | JUCE | 子模块固定 `29396c22c93392d6738e021b83196283d6e4d850`（8.0.12），未改动 |
 | CMake | 不在默认 PATH。每条构建命令前先执行：`$env:PATH = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;$env:PATH"` |
@@ -175,7 +175,44 @@
 23. **JUCE 8 资源依赖补丁的循环目标清单要手工维护**：`CMakeLists.txt` 里 `foreach(resourceTarget IN ITEMS ...)` 漏掉某个测试 target 时，增量构建不会重跑 `Info.txt` 资源生成，该 EXE 的 PE 版本会永远停在上一个版本号。新增 target 必须同时加进这个循环。
 24. **`docs/快速开始.txt` 是 UTF-8 BOM + LF，其余 docs 是 UTF-8 无 BOM**：`[System.IO.File]::WriteAllText` 一定会丢掉 BOM，改完必须手工把 `EF BB BF` 拼回去（`$blob` 前插三字节再 `WriteAllBytes`），否则 `git diff` 会把整份文件算成改写；用 Latin-1 读 UTF-8 文档会让所有 `Contains` 判断 MISS。
 
-### Stage 4C：0.26.0 完整 MPE（本轮完成）
+25. **`--demo` 之外的四个演示参数只是文件名**：`AnyvocProcessorTests.exe --demo <wav>` 等的第二个参数是**目标文件**，不是目录；`--preview <dir>` 才是目录。同一个 flag 写错类型不会报错，只会静默写入奇怪的位置。
+26. **测试 EXE 的时间戳早于 `Anyvoc_SharedCode.lib` 就是过期二进制**：`cmake --build build --config Release --target Anyvoc` 只重编共享库，不重链接插件与测试；报告里出现的 SHA-256 必须来自同一次**全量**构建（`cmake --build build --config Release` 不带 target）。首次比对时 `Anyvoc.exe` 的 SHA-256 与 0.26.0 报告完全相同（`d809468d…`）就是这个坑。
+27. **中文里「琶」= U+7436、「琴」= U+7434**：批量替换时写了 `\u7434` 会把「琶音器」变成「琴音器」，`Select-String` 不会报错。改完中文文档要回读关键行。
+
+### Stage 5：0.27.0 音质精炼与多采样率稳定性（本轮完成）
+
+| 项目 | 结果 |
+| --- | --- |
+| 滤波模型枚举 | `Source/SynthEngine.h:91` 新增 `enum FilterModel { filterModelSvf = 0, filterModelLadder, filterModelNotch, filterModelPeak, filterModelAllpass, filterModelFormant, filterModelComb, filterModelCount };`。**`filterModelSvf = 0` 是 0.26.0 的状态变量滤波原体，逐字符保留**，所以未改动的工程渲染出的样本一个不差；新模型只能追加，数值是保存与自动化的形式。`SynthSettings` 尾部加 `int filterModel = 0, filter2Model = 0;`（`SynthEngine.h:121`）。 |
+| 滤波器内核 | `Source/SynthEngine.cpp:528` 的 `StateVariableFilter` 加 `float ladderGain, ladderFeedback;`、`std::array<float,4> ladder {};`、`std::array<float,3> bandIc1 {}, bandIc2 {}, bandA1 {}, bandA2 {}, bandA3 {};`、`std::array<float,4> bandGain {};`、`std::array<float,3> bandRatio {};`，并把 `process()` 拆成 `processLegacy(x,type)`（`:585`，0.26.0 原体逐字）、`processLadder(x,type)`（`:595`，四极零延迟反馈，`ladderFeedback = jlimit(0,4.2,4×resonance)`，反馈经 `tanh` 软限幅并把四极状态夹在 ±12，`type==1` 用 4/−6/4/−1 的二阶差分抽头）、`processBands(x)`（`:617`，三段并联带通 + 一路直通权重，Formant 的 `bandRatio={2.4,3.9,5.6}`/`bandGain={.52,.38,.26,.17}`，Comb 是另一组系数）。`sf.set()`（`:550`）按 model 分别算系数，`operator==` 扩到含 `ladder*`/`band*`。`FilterTopology` 加 `std::array<int,2> model`，`filterTopology()` 传 `{ settings.filterModel, settings.filter2Model }`。 |
+| 三档质量 | `SynthEngine.h:102` 新增 `enum QualityTier { qualityDraft = 0, qualityNormal, qualityHigh, qualityTierCount };`。`SynthSettings` 尾部加 `int qualityTier = qualityNormal; int renderQualityTier = -1; bool sampleRateInvariance = false;`（`:190-199`）。`Impl::effectiveQualityTier()`（`SynthEngine.cpp:3850`）在 `offlineRendering && renderQualityTier >= 0` 时用渲染档，否则用实时档，两者都 `jlimit(0, qualityTierCount-1, …)`。 |
+| 控制网格与时间窗 | `Impl::controlInterval()`（`:3864`）：`base = 16`，Draft → **32**、High → **8**，Normal 保持 **16**（正是 0.27.0 之前的参考值，所以 Normal @ 48 kHz 逐样本不变）。`sampleRateInvariance` 打开时按 `lround(base × sampleRate / 48000)` 缩放，`jmax(1, …)` 夹底。`Impl::fadeLength()`（`:3889`）同理：关 → **64**，开 → `lround(64 × rate/48000)`。`SynthEngine::getControlInterval()`/`getFadeLength()`（`:3991-3992`）暴露给测试。 |
+| Draft 表读 | `Impl::draftTables()`（`:3881`）返回 `effectiveQualityTier() == qualityDraft`；`SynthEngine.cpp:2824` 与 `:2896` 的 `auto read = settings.highQuality && ! draftTables() ? readTableHigh : readTable;` 让 Draft **强制退回两点线性核**，即使振荡器开了 HQ。 |
+| Drive 级过采样 | `Impl::driveOversamplingFactor()`（`:3899`）：High → **4**，其余 → 1。`FxChain::configureDriveOversampling(int maxBlock, int factor = 1)`（`:1268`）：`factor <= 1` 直接 `driveOversampler.reset()`、`driveOverFactor = 1`（回到逐样本 `tanh`）；同 factor 只 `initProcessing`；否则重建 `juce::dsp::Oversampling<float>(2, factor==2 ? 1 : 2, filterHalfBandPolyphaseIIR, true, true)` 并开 `maxBlock*4` 的 `driveInput`/`driveOutput`。`Impl::applyQualityToChains()`（`:3904`）遍历两条链下发。 |
+| 离线渲染接线 | `SynthEngine::setOfflineRendering(bool offline)`（`:3994`）：值未变直接返回，变了设 `impl->offlineRendering` 再 `applyQualityToChains()`。`PluginProcessor.cpp` 的 `processBlock` 首行加 `engine.setOfflineRendering (isNonRealtime());`，宿主 bounce 才走渲染档。`prepare()`（`:1322`）在 `chain.prepare` 之后调 `configureDriveOversampling(maxBlock, driveOversamplingFactor())`；`reset`/`readSettings` 路径（`:1391`）调 `applyQualityToChains()`。 |
+| 参数与状态 | `PluginProcessor.cpp:1142-1151` **尾部**追加 5 个参数：hint **22** 的 `filterModel`／`filter2Model`（Choice 7 项）与 hint **23** 的 `qualityTier`（Choice 3 项，默认 `qualityNormal`）／`renderQualityTier`（Choice 4 项 `{Follow live, Draft, Normal, High}`，默认索引 0 → 存 −1）／`sampleRateInvariance`（Bool，false）。`:1308-1311` 读入时 `renderQualityTier = index <= 0 ? -1 : index - 1`。`isFilterModelParameter`（`:128` 附近的 `id=="qualityTier" || …`）参与 backfill。参数 **1,379 → 1,384**，schema **21 → 22 → 23**，`Source/PluginProcessor.cpp:1913` 写 `state.setProperty("schemaVersion",23,nullptr)`。 |
+| 界面 | FX 页新增 `QUALITY` 入口（`setComponentID("openQuality")`）与覆盖层 `class QualityPanel`（`setComponentID("qualityPanel")`）：`qualityTierChoice`（3 项）、`renderQualityTierChoice`（4 项 `{Follow live, Draft, Normal, High}`）、`sampleRateInvarianceButton` 开关、三档代价说明与 `filterModel` 语义提示；`PluginEditor.cpp:5713-5751` 读值刷新。FILTER 页的 Filter A／Filter B 各多一个 `MODEL` 下拉。`FilterResponse` 曲线按 model 变形状。 |
+| 新增测试 | Engine 84 → **90**（+6：`Filter models survive audio-rate modulation, self-oscillation and hostile bursts`、`Filter models stay quantified and stable`、`Quality tiers change cost not silence`、`Quality tiers survive repeated switching`、`Sample-rate invariance keeps the timing window`、`Sample-rate invariance matches across rates`；`Sample rate pitch and envelope agreement` 为既有用例改名后的同一条）。Processor 159 → **161**（+2：`Filter models round trip, default and reach the audio`、`Render quality tiers state, migration and audio`）。CTest **290 组**（90／161／12／8／6／13），本轮实测 `Engine validation: 90 cases, 0 failure(s)` 与 `Processor validation: 161 cases, 0 failure(s)`。 |
+| 三条测试教训 | ①**斜率比看的是两点 −3 dB 带宽**：`resonance=0` 时 `damping=2.0`（Q=0.5），二极点低通的实际 −3 dB 在标称截止的 **0.6436 倍**，不是 1.0 倍。②Formant／Comb 是**多带并联**，没有单一 −3 dB 穿越点，报告里必须写 `"has_cutoff": false` 而不是硬判截止误差。③`require` 只收 `std::string&`，传 `juce::String` 要 `.toStdString()`；`audioDifference` 定义在 `Tests/EngineTests.cpp:1334`，更早的用例要自带 `difference` lambda。 |
+| 逐字节保真 | 四份演示 SHA-256 与冻结 0.20.4 **完全一致**（`3140A289`／`29A826A0`／`4885D2A3`／`1D5E9AA5`）；27 份缓存回归 `audio_bytes_exact: true`、`manifest_fields_exact: true`。**关键决策**：27 份回归按 44100／48000／96000 分成 9 组时显示 `44100 identical 0/9`、`48000 9/9`、`96000 0/9`——**没有**为此重设冻结参考，而是把三个时间窗挂到 `sampleRateInvariance` 开关（默认 false = 定点样本数 = 逐字节 PASS；打开后才按 `sampleRate/48000` 缩放）。 |
+| 四份定量报告 | `docs/reports/filter-response-0.27.0.json`（56 case，worst cutoff error **0.000355054**、worst flatness **1.09262 dB**、worst slope ratio **0.002563**）、`quality-aliasing-0.27.0.json`（12 case：**Draft 与 Normal 逐位相同**；High 的收益几乎全在 44.1 kHz 的 Drive 级 **+12.07 dB**，其余 ±0.035 dB）、`quality-cost-0.27.0.json`（Draft **0.945×**、High **1.152×**；实测 `Draft 0.938774x`／`High 1.14974x`，报告值与实测一致到 3 位）、`quality-matrix-0.27.0.json`（16 组合 → **2 measured / 14 refused**，本机 WASAPI 只协商 48 kHz）。入口分别是 `AnyvocEngineTests.exe --filter-report`／`--quality-report`／`--quality-cost`（各接一个 JSON 路径）与 `scripts/run_quality_matrix.py`。另有 `chaos-analysis-0.27.0.json`、`macro-analysis-0.27.0.json`、`cache-audio-comparison-0.27.0.json`。 |
+| pluginval | **`--strictness-level 10 --random-seed 0x1cb5a5 --validate-in-process` `SUCCESS`**（151 行 0 `FAILED`），日志 [pluginval-0.27.0.txt](pluginval-0.27.0.txt)（16066 B）。 |
+| 预览图 | **98 张**全量重生成并替换 `docs/images/`（新增 `Quality.png`；Chaos 与 LFO-Motion-Chaos 的 6 张每次渲染外观不同——`evolveChaosPreview` 有实时时钟驱动——但**与归档图逐像素对比 `pixels>4 == 0 / 851,200`**，差异是抗锯齿亚像素抖动）。 |
+| 文档 | 新建 [FILTERS.md](FILTERS.md)（七模型合同）、[QUALITY.md](QUALITY.md)（三档合同）、[VALIDATION-0.27.0.md](VALIDATION-0.27.0.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／快速开始／DEVELOPMENT_PLAN／AUDIO_QUALITY 全链改口径。`scripts/verify-release.py` 加 `"0.27.0"` 条目（`headers` 含 `Source/*`、`docs/FILTERS.md`、`docs/QUALITY.md`、四份 `docs/reports/*-0.27.0.json`、`docs/VALIDATION-0.27.0.md`），`CMakeLists.txt:2` → `0.27.0`。 |
+| 云端 CI | **尚未登记**：head 未推送，运行号待补。对照是 0.26.0 在 `43175e057d67` 的运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905)（`success`，281 组 + 20／12／7／27 项自检）。 |
+
+**与计划完成标准的差距，需如实保留：**
+
+- **过采样只做到 Drive 级**：Warp、FM、Fold 自身生成的谐波没有过采样保护，High 档对它们同样无效。计划允许的「Dry/Wet 双路径 + 专门混叠测试」也没做。
+- **只有 4×，没有 2× 与 8×**：`configureDriveOversampling` 里 `factor == 2 ? 1 : 2` 已经预留了 2× 的分支，但没有暴露成档位。
+- **44.1／88.2／96 kHz 没有逐字节证据**：`sampleRateInvariance` 打开后只有「跨采样率一致」的量化窗口测试，不是与独立参考渲染的逐字节比对；关闭时的逐字节证据**只覆盖 48 kHz**。
+- **真机多采样率矩阵未达成**：`quality-matrix-0.27.0.json` 是 **2 measured / 14 refused**——本机 WASAPI 只协商 48 kHz，其余 14 个组合被设备拒绝，逐个记为拒绝而不是静默跳过。
+- **High 档没有 60 秒回调采集**：`1.152×` 是稳态渲染比，**不是**音频回调预算的实测；唯一一份 60 秒实时记录仍是 0.25.0 的 `rack-fx`。
+- **Draft 与 Normal 逐位相同的实测结论**说明三档当前只在控制率与表读上分档，**听觉差异要靠 Drive 级**；`quality-aliasing` 报告已写明这一点，不能宣传成「全面降混叠」。
+- **`--case` 组合未补**：`scripts/analyze_realtime_probe.py:29` 的 `PARAMETER_COUNT` 仍是 **1371**（只覆盖 0.25.0 的采集口径），`verify-preset-roundtrip.py` 的 `SCHEMA_PARAMETER_COUNTS` 已补到 `{…, 20: 1375, 21: 1379, 22: 1381, 23: 1384}`。
+- 真人听音、真实多采样率声卡、DAW 工程验收仍未做。
+
+### Stage 4C：0.26.0 完整 MPE（上一轮完成）
 
 | 项目 | 结果 |
 | --- | --- |
@@ -271,7 +308,7 @@
 
 ## 四、后续阶段（未开始）
 
-`ampeg_*` 逐区域包络、频谱声源、可重排效果机架／效果总线、宿主锁相 ARP／内置 Clip 与完整 MPE 都已在 0.24.0、0.25.0、0.25.5 与 0.26.0 交付。**Stage 5 起是音质精炼与多采样率稳定性**，其后是演奏工作流剩余项（外部输入纳入所有权表、图形化 Clip 编辑）、滤波过采样、完整元数据管理、DAW 集成、本地化与 1.0。**开工前先补**：外部 MIDI 与屏幕键盘的引用计数（4B 未完全达成项）与真实 MPE 控制器验收（4C 未完全达成项）。范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
+`ampeg_*` 逐区域包络、频谱声源、可重排效果机架／效果总线、宿主锁相 ARP／内置 Clip、完整 MPE 与 Stage 5 的第一轮音质精炼都已在 0.24.0、0.25.0、0.25.5、0.26.0 与 0.27.0 交付。**Stage 6 起**仍是演奏工作流剩余项（外部输入纳入所有权表、图形化 Clip 编辑）、Warp／FM／Fold 级过采样与 2×／8× 档位、完整元数据管理、DAW 集成、本地化与 1.0。**开工前先补**：外部 MIDI 与屏幕键盘的引用计数（4B 未完全达成项）、真实 MPE 控制器验收（4C 未完全达成项）、多采样率声卡与 44.1／88.2／96 kHz 逐字节证据、High 档 60 秒回调采集（5 未完全达成项）。范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
 
 以下几类验证都需要人工参与，不能用自动化替代：真人听音、外接 MIDI/MPE 硬件、FL Studio 中的交互验收、独立版退出重启流程（含导入 `.sfz` 与拖放）。
 
@@ -279,9 +316,9 @@
 
 - `AnyvocRealtimeProbe --output` 必须使用**绝对路径**，且每次使用新的目录名，不会覆盖已有输出。
 - `run_realtime_probe.py` 会在每次采集前后校验探针 EXE 的哈希。采集期间不要重新构建，也不要运行高 CPU 负载任务；也不要改 `Tests/RealtimeProbe.cpp`。
-- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。0.26.0 的条目紧跟 0.25.5 条目之后，`headers` 里必须出现 `Source/MpeExpression.h`、`docs/MPE.md`、`docs/VALIDATION-0.26.0.md`。
-- 每次新增尾部参数，都要同步 `Tests/ProcessorTests.cpp` 的尾部计数常量（现为 `highQualityParameterCount = 3` + `multisampleParameterCount = 3` + `spectralParameterCount = 12` + `rackParameterCount = 22` + `busParameterCount = 11` + `arpTimelineParameterCount = 4` + `mpeParameterCount = 4`，链式公式写作 `(rackParameterCount + busParameterCount + arpTimelineParameterCount + mpeParameterCount)`，**括号不能省**，否则减号链会算错）、总数断言（现为 **1379**）与 `"must append N parameters"` 文案、所有 `schemaVersion` 断言、以及 `scripts/analyze_realtime_probe.py:29` 的 `PARAMETER_COUNT`（现为 **1371**，只覆盖 0.25.0 的采集口径）与 `scripts/verify-preset-roundtrip.py` 的 `SCHEMA_PARAMETER_COUNTS`（现 `{14:1256,15:1320,16:1323,17:1326,18:1338,19:1371,20:1375}`）。**新增调制源时还要同步 `Tests/EngineTests.cpp:1621` 的双极判断（用 `anyvoc::isNaturalBipolarSource`）与任何「刚越界」的源 id 断言**——`25` 现在是合法的 `mpeBendSource`。
-- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`dist/Anyvoc-0.23.0-*`、`dist/Anyvoc-0.23.5-*`、`dist/Anyvoc-0.24.0-*`、`dist/Anyvoc-0.25.0-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`、`build/g3-0.22.0*`、`build/cache-regression-0.2[234]*`、`build/g3-0.24.0`、`build/preview-0.24.0`、`build/realtime-0.24.0`、`build/g3-4a-final2`、`build/cache-4a-final`、`build/realtime-0.25.0`。、`build/g3-0.26.0`、`build/preview-0.26.0`
+- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。0.27.0 的条目紧跟 0.26.0 条目之后，`headers` 里必须出现 `docs/FILTERS.md`、`docs/QUALITY.md`、四份 `docs/reports/*-0.27.0.json` 与 `docs/VALIDATION-0.27.0.md`。
+- 每次新增尾部参数，都要同步 `Tests/ProcessorTests.cpp` 的尾部计数常量（现为 `highQualityParameterCount = 3` + `multisampleParameterCount = 3` + `spectralParameterCount = 12` + `rackParameterCount = 22` + `busParameterCount = 11` + `arpTimelineParameterCount = 4` + `mpeParameterCount = 4` + `filterModelParameterCount = 2` + `qualityParameterCount = 3`，链式公式写作 `(rackParameterCount + busParameterCount + arpTimelineParameterCount + mpeParameterCount + filterModelParameterCount + qualityParameterCount)`，**括号不能省**，否则减号链会算错）、总数断言（现为 **1384**）与 `"must append N parameters"` 文案、所有 `schemaVersion` 断言（未来 schema 拒绝测试用 **24**）、以及 `scripts/analyze_realtime_probe.py:29` 的 `PARAMETER_COUNT`（仍为 **1371**，只覆盖 0.25.0 的采集口径）与 `scripts/verify-preset-roundtrip.py` 的 `SCHEMA_PARAMETER_COUNTS`（现 `{14:1256,15:1320,16:1323,17:1326,18:1338,19:1371,20:1375,21:1379,22:1381,23:1384}`）。**新增调制源时还要同步 `Tests/EngineTests.cpp:1621` 的双极判断（用 `anyvoc::isNaturalBipolarSource`）与任何「刚越界」的源 id 断言**——`25` 现在是合法的 `mpeBendSource`。
+- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`dist/Anyvoc-0.23.0-*`、`dist/Anyvoc-0.23.5-*`、`dist/Anyvoc-0.24.0-*`、`dist/Anyvoc-0.25.0-*`、`dist/Anyvoc-0.26.0-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`、`build/g3-0.22.0*`、`build/cache-regression-0.2[234]*`、`build/g3-0.24.0`、`build/preview-0.24.0`、`build/realtime-0.24.0`、`build/g3-4a-final2`、`build/cache-4a-final`、`build/realtime-0.25.0`、`build/g3-0.26.0`、`build/preview-0.26.0`、`build/g3-0.27.0`、`build/cache-5c-final-cmp.json`
 - 正常构建必须保持 `ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`，不要分发带插桩的诊断二进制。
 - PowerShell 5 中，Python 子进程把内容写到 stderr 时，`Tee-Object` 会被当作错误；用 `> file 2>&1` 重定向即可。
 - 需要推送和查看云端 CI 时，先征得用户同意再 `git push`，然后按完整 HEAD SHA 核对 Actions 运行。

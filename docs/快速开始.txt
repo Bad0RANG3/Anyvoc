@@ -1,14 +1,14 @@
-﻿Anyvoc 0.26.0 · 新手开始
+﻿Anyvoc 0.27.0 · 新手开始
 
 从 PLAY 页面开始：选一个音色，弹奏，再试着调出自己的声音。
 
-本版是 Stage 4C：接入 **MPE（MIDI Polyphonic Expression）**。通道 1 与 16 是 Master，2–15 是 Member；Lower／Upper 两个区各自能分几个成员、每音符弯音最多几个半音（12／24／48／96，默认 48）都能在 SYNTH 页的 MPE 面板里改。每音符的弯音、Slide（CC 74）和 Pressure（通道触后）各自变成一个调制源，可以拖到任何旋钮上，于是一个和弦里的三个音可以朝三个方向弯。抢来或复用的声部按下瞬间表达值归零；不想用 MPE 时把它关掉，弯音与触后的行为和 0.25.5 完全一样。宿主参数 1,379、状态 schema 21；旧工程与 28 个工厂音色开箱仍是 MPE 关闭、arpSync 关闭、arpMode 默认 Up、没有 Clip。
-正式无插桩 0.26.0 Release、完整 281 组（83／159／12／8／6／13，230.31 秒）、pluginval strictness 5（--random-seed 0x1cb5a5）已通过。
-四份核心演示与冻结 0.20.4 逐字节相同，27 份缓存回归 audio_bytes_exact 为真；98 张界面预览已全量重出（新增 MPE.png）。MPE 合同、通道划分与十条已知限制见 docs/MPE.md，Clip 见 docs/CLIP.md，琶音器行为见 docs/ARPEGGIATOR.md。本版未新增声卡采集，沿用 0.25.0 的八槽满载记录（p99 0.9077 ms，预算 5.333 ms，超预算 0 次）。
-本机发行版入口：dist/Anyvoc-0.26.0-Windows/Anyvoc.exe。Windows ZIP 请完整解压，再运行根目录 Anyvoc.exe；不要把隔离诊断 EXE 当作独立版。
-0.24.0、0.23.5、0.23.0、0.22.0、0.21.0、0.20.4、0.20.3、0.20.2 的旧包保持冻结，不覆盖；旧目录存在不表示当前声卡已恢复。
-0.26.0 的云端 CI 已登记：head 43175e057d67 的运行 46483501905 success（281 组 + 20/12/7/27 项自检，见 docs/GITHUB-CI-0.26.0.md）；此前是 0.25.5 在 head ec12251370d0 的运行 46445754396（278 组 + 20/12/7/27 项自检，见 docs/GITHUB-CI-0.25.5.md），以及 0.25.0 在 cf3bb4c6 的运行 46417383741（274 组 + 20/12/7/27 项自检，见 docs/GITHUB-CI-0.25.0.md），它只证明那个 head 能构建并跑通测试，不代替本机门禁。
-真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收；静音探针不证明实时无掉音。本版的 60 秒实机采集覆盖的是「八槽满载 + 三总线」这一条路径，满载机架与多采样叠加、持续发声中反复重排的长期行为仍无数据。
+本版是 Stage 5：**音质精炼与多采样率稳定性**。滤波器从单一 SVF 扩成 7 种模型（SVF、Ladder、Notch、Peak、Allpass、Formant、Comb），默认仍是原来那一种，所以旧音色听上去一点没变；渲染成本拆成 Draft、Normal、High 三档，High 会在 Drive 级多做一层过采样。宿主参数 1,384、状态 schema 23；旧工程与 28 个工厂音色开箱仍是 SVF + Normal + 开关关。
+正式无插桩 0.27.0 Release、完整 290 组（90／161／12／8／6／13）、pluginval strictness 10（--random-seed 0x1cb5a5）已通过。
+四份核心演示与冻结 0.20.4 逐字节相同，27 份缓存回归 audio_bytes_exact 为真；98 张界面预览已全量重出（新增 QUALITY 面板）。滤波模型合同见 docs/FILTERS.md，质量档位见 docs/QUALITY.md，MPE 见 docs/MPE.md，Clip 见 docs/CLIP.md，琶音器行为见 docs/ARPEGGIATOR.md。本版未新增声卡采集，沿用 0.25.0 的八槽满载记录（p99 0.9077 ms，预算 5.333 ms，超预算 0 次）。
+本机发行版入口：dist/Anyvoc-0.27.0-Windows/Anyvoc.exe。Windows ZIP 请完整解压，再运行根目录 Anyvoc.exe；不要把隔离诊断 EXE 当作独立版。
+0.26.0、0.25.5、0.25.0、0.24.0、0.23.5、0.23.0、0.22.0、0.21.0、0.20.4、0.20.3、0.20.2 的旧包保持冻结，不覆盖；旧目录存在不表示当前声卡已恢复。
+0.27.0 的云端 CI 尚未登记。对照是 0.26.0 在 head 43175e057d67 的运行 46483501905 success（281 组 + 20/12/7/27 项自检），它只证明那个 head 能构建并跑通测试，不代替本机门禁。
+真人听音、外接 MIDI／MPE、ASIO 独占、多采样率声卡与 DAW 工程仍未验收；静音探针不证明实时无掉音。本版的 60 秒实机采集覆盖的是「八槽满载 + 三总线」这一条路径；High 档 60 秒采集与 44.1／88.2／96 kHz 实测仍无数据。
 
 1. 先让它发出声音
 使用独立版 ZIP 时，先完整解压，再双击里面的 Anyvoc.exe，不要在压缩包内运行。
@@ -26,7 +26,7 @@ TONE：控制 Filter A（滤波器）。先切到 ON，再试着拖动 CUTOFF �
   CUTOFF 在低通模式下通常越高越明亮；其他滤波类型的变化不同。
   RESONANCE 加强截止频率附近的声音。
   OFF 时这两个旋钮变暗、不可调整；重新 ON 会保留原来的设置。
-  如果变化听不出来，点 TONE 的 EDIT，到 FILTER 检查音源是否经过 Filter A。
+   如果变化听不出来，点 TONE 的 EDIT，到 FILTER 检查音源是否经过 Filter A，以及 MODEL 下拉是不是你想要的滤波模型。
 
 NOTE SHAPE：控制一个音符怎样开始、保持和结束。
   ATTACK：起音需要多久。DECAY：从最响降到持续音量需要多久。
@@ -70,10 +70,10 @@ CC120/CC123 只停止本通道，保留其踏板值：CC120 立即停止，CC123
 
 版本与更多说明
 包内 PLAY 说明见 docs/UI_WORKFLOW.md；完整功能说明见 docs/USER_GUIDE.md。
-本版分项测试与待验范围见 docs/VALIDATION-0.26.0.md，MPE 合同见 docs/MPE.md，Clip 与所有权合同见 docs/CLIP.md，琶音器约定见 docs/ARPEGGIATOR.md，效果机架见 docs/FX_RACK.md，频谱声源见 docs/SPECTRAL.md，SFZ 支持范围见 docs/SFZ_SUBSET.md。
-0.26.0 的 SYNTH 页点 MPE 打开 MPE 面板：顶部一条 16 格通道带标出 master 1／16 与当前分区，下面 BEND RANGE 选每音符弯音的半音数，LOWER／UPPER 两个旋钮分成员数（合计不超过 15），MPE 开关决定是否解析每音符表达。关掉时每个通道都按普通 MIDI 1.0 走。同一页点 ARPEGGIATOR 打开 ARPEGGIATOR & CLIP 面板（MODE 五种取音顺序、HOST SYNC、SWING／GATE／OCTAVES、Clip 预览与开关）。
+本版分项测试与待验范围见 docs/VALIDATION-0.27.0.md，滤波模型合同见 docs/FILTERS.md，质量档位合同见 docs/QUALITY.md，MPE 合同见 docs/MPE.md，Clip 与所有权合同见 docs/CLIP.md，琶音器约定见 docs/ARPEGGIATOR.md，效果机架见 docs/FX_RACK.md，频谱声源见 docs/SPECTRAL.md，SFZ 支持范围见 docs/SFZ_SUBSET.md。
+0.27.0 的 SYNTH 页点 QUALITY 打开质量面板：Draft／Normal／High 三档可选，另有一项让离线渲染强制用另一档，以及一个采样率缩放开关（默认关）。FILTER 页的 MODEL 下拉在 Filter A／Filter B 上各可选 7 种模型，布局与参数不变。SYNTH 页点 MPE 打开 MPE 面板（通道带、BEND RANGE、LOWER／UPPER、MPE 开关）；点 ARPEGGIATOR 打开 ARPEGGIATOR & CLIP 面板（MODE 五种取音顺序、HOST SYNC、SWING／GATE／OCTAVES、Clip 预览与开关）。
 已交付且冻结的旧版本机入口包括 dist/Anyvoc-0.24.0-Windows/Anyvoc.exe、dist/Anyvoc-0.23.5-Windows/Anyvoc.exe、dist/Anyvoc-0.23.0-Windows/Anyvoc.exe、dist/Anyvoc-0.22.0-Windows/Anyvoc.exe 与 dist/Anyvoc-0.20.2-Windows/Anyvoc.exe；使用 ZIP 时先完整解压，再运行 Anyvoc.exe。
-0.26.0 包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.26.0-PackageVerification.json 为准。云端 CI 已登记（head 43175e057d67，运行 46483501905），它不替代 pluginval、预览图与逐字节回归。
+0.27.0 包完整性校验 PASS；最终 ZIP 哈希和完整结果以包外 dist/Anyvoc-0.27.0-PackageVerification.json 为准。云端 CI 尚未登记，它不替代 pluginval、预览图与逐字节回归。
 真人听音、外接 MIDI、多通道设备和 DAW 仍需另外实测。
 需要自行构建时再看 docs/BUILDING.md。
 如果从源码的 docs 目录打开本文件，上述说明就在同一目录。

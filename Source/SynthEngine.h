@@ -84,6 +84,26 @@ inline constexpr std::array<float, 33> defaultLfoPoints {
     -0.70710678f, -0.55557023f, -0.38268343f, -0.19509032f, 0.0f
 };
 
+// Stage 5 filter models. The first entry is the pre-0.27.0 state variable
+// filter, kept character for character so an untouched program renders the
+// exact samples it did before the models existed. New models may only be
+// appended: the numbers are the saved and automated form.
+enum FilterModel
+{
+    filterModelSvf = 0, filterModelLadder, filterModelNotch, filterModelPeak,
+    filterModelAllpass, filterModelFormant, filterModelComb, filterModelCount
+};
+
+// Stage 5 quality tiers. Normal is the pre-0.27.0 rendering, sample for sample:
+// it is the value every saved program carries, so an untouched project still
+// renders exactly what it did before the tiers existed. Draft spends less on
+// the control schedule and the table read; High oversamples the nonlinear
+// transfer functions four times per sample and doubles the control rate.
+enum QualityTier
+{
+    qualityDraft = 0, qualityNormal, qualityHigh, qualityTierCount
+};
+
 struct SynthSettings
 {
     std::array<OscSettings, 3> osc;
@@ -96,6 +116,9 @@ struct SynthSettings
     bool filterEnabled = true, filter2Enabled = false;
     float filter2Cutoff = 12000.0f, filter2Resonance = 0.15f, filter2Env = 0.0f;
     int filter2Type = 0, filterRouting = 0; // A > B, B > A, parallel
+    // Stage 5 models. Model 0 is the pre-0.27.0 state variable filter, so a
+    // saved program that never touched these two keeps its exact rendering.
+    int filterModel = 0, filter2Model = 0;
     int filterSlope = 0, filter2Slope = 0; // 12 dB or cascaded 24 dB
     float filterBalance = 0.5f, filterKeyTrack = 0.0f, filter2KeyTrack = 0.0f; // Tracking 0..1, MIDI 60 reference
     // Oscillator A/B/C, sub, noise: Both, A only, B only, bypass.
@@ -161,6 +184,19 @@ struct SynthSettings
     bool mpeEnabled = false;
     MpeZones mpeZones;
     int mpeBendRange = mpeDefaultBendRange; // index into mpeBendRangeSemitones
+    // Stage 5 quality. The realtime tier is what a live host hears; the render
+    // tier is what an offline bounce uses. A negative render tier follows the
+    // realtime one, which is the default and the pre-0.27.0 behaviour.
+    int qualityTier = qualityNormal;
+    int renderQualityTier = -1;
+    // Every control update and crossfade the engine counts was frozen at
+    // 48 kHz: sixteen samples between control updates, sixty-four for a
+    // fade. Held as sample counts, a 96 kHz session sweeps the filter and
+    // the pan twice as fast as a 48 kHz one, so the same patch does not
+    // sound the same. Turned on, those windows follow the sample rate and
+    // a patch keeps its timing everywhere. Left off, a render stays bit
+    // identical to 0.20.4, which the frozen cache regression still checks.
+    bool sampleRateInvariance = false;
 };
 
 /** Immutable after construction. Frames are periodic single-cycle waveforms;
@@ -242,6 +278,16 @@ public:
     void setSettings (const SynthSettings& settings);
     // Call each block on the audio thread. PPQ denotes the first sample of that block.
     void setTransport (double bpm, double ppq, bool playing, bool hasPpq);
+
+    /** Tells the engine whether the host is bouncing offline. An offline render
+        may use its own quality tier independently of the live one. */
+    void setOfflineRendering (bool offline);
+
+    /** Samples between control updates, and samples in a crossfade, after
+        the live tier and the sample-rate invariance switch are applied.
+        Exposed so validation can pin the timing window itself. */
+    int getControlInterval() const noexcept;
+    int getFadeLength() const noexcept;
     // UI-safe actual last read position, including offset/direction/swing and
     // preceding-sample phase modulation. Voice-specific modes show the newest voice.
     float getLfoPhase (int zeroBased) const;

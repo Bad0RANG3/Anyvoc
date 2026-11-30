@@ -1661,7 +1661,8 @@ public:
         : processor (p), index (filterIndex), accent (colour),
           cutoffId (index == 0 ? "cutoff" : "filter2Cutoff"), resonanceId (index == 0 ? "resonance" : "filter2Resonance"),
           enabledId (index == 0 ? "filterEnabled" : "filter2Enabled"), typeId (index == 0 ? "filterType" : "filter2Type"),
-          slopeId (index == 0 ? "filterSlope" : "filter2Slope")
+          slopeId (index == 0 ? "filterSlope" : "filter2Slope"),
+          modelId (index == 0 ? "filterModel" : "filter2Model")
     {
         setTitle (index == 0 ? "Filter A response" : "Filter B response");
         setWantsKeyboardFocus (true);
@@ -1768,27 +1769,75 @@ private:
             if (auto* parameter = processor.apvts.getParameter (id)) parameter->endChangeGesture();
         processor.endUserEdit();
     }
-    juce::Rectangle<float> plotBounds() const { return getLocalBounds().toFloat().withTrimmedLeft (33).withTrimmedRight (14).withTrimmedTop (25).withTrimmedBottom (22); }
+    juce::Rectangle<float> plotBounds() const { return getLocalBounds().toFloat().withTrimmedLeft (33).withTrimmedRight (14).withTrimmedTop (10).withTrimmedBottom (16); }
     float xAt (float frequency) const { return plotBounds().getX() + std::log (juce::jlimit (20.0f, 20000.0f, frequency) / 20.0f) / std::log (1000.0f) * plotBounds().getWidth(); }
     float frequencyAt (float x) const { return 20.0f * std::pow (1000.0f, juce::jlimit (0.0f, 1.0f, (x - plotBounds().getX()) / plotBounds().getWidth())); }
     float yAt (float db) const { return plotBounds().getY() + (18.0f - juce::jlimit (-48.0f, 18.0f, db)) / 66.0f * plotBounds().getHeight(); }
+    // One bell at the given centre, so the multi-band models can sum three of
+    // them and the single-filter models can call it once.
+    static double bellAt (double frequency, double centre, double sampleRate, double damping, int type)
+    {
+        const double limit = sampleRate * 0.499;
+        const double ratio = std::tan (juce::MathConstants<double>::pi * juce::jmin (frequency, limit) / sampleRate)
+                           / std::tan (juce::MathConstants<double>::pi * juce::jlimit (20.0, sampleRate * 0.45, centre) / sampleRate);
+        const double denominator = std::sqrt ((1.0 - ratio * ratio) * (1.0 - ratio * ratio) + damping * damping * ratio * ratio);
+        const double numerator = type == 1 ? ratio * ratio : type == 2 ? ratio : 1.0;
+        return numerator / juce::jmax (1.0e-12, denominator);
+    }
     float responseDb (float frequency) const
     {
         const double sampleRate = processor.getSampleRate() > 0 ? processor.getSampleRate() : 48000.0;
-        const double cutoff = juce::jlimit (20.0, sampleRate * 0.45, (double) value (processor, cutoffId));
-        const double ratio = std::tan (juce::MathConstants<double>::pi * juce::jmin ((double) frequency, sampleRate * 0.49) / sampleRate)
-                           / std::tan (juce::MathConstants<double>::pi * cutoff / sampleRate);
-        const double damping = 2.0 - 1.94 * value (processor, resonanceId);
-        const double denominator = std::sqrt ((1.0 - ratio * ratio) * (1.0 - ratio * ratio) + damping * damping * ratio * ratio);
+        const double cutoff = (double) value (processor, cutoffId);
+        const double damping = 2.0 - 1.94 * (double) value (processor, resonanceId);
         const int type = (int) value (processor, typeId);
-        const double numerator = type == 1 ? ratio * ratio : type == 2 ? ratio : 1.0;
-        const double magnitude = numerator / juce::jmax (1.0e-12, denominator);
-        return (float) (20.0 * std::log10 (juce::jmax (1.0e-6, magnitude))) * (value (processor, slopeId) > 0.5f ? 2.0f : 1.0f);
+        const int model = (int) value (processor, modelId);
+        double magnitude = 0.0;
+        double octaves = 1.0;
+        if (model == anyvoc::filterModelNotch || model == anyvoc::filterModelPeak
+            || model == anyvoc::filterModelAllpass)
+        {
+            // Notch cancels at the cutoff, peak lifts it by the full resonance
+            // amount, all-pass is unity everywhere. Reading them off the ratios
+            // the engine's own integrators use keeps the drawing honest.
+            const double ratio = std::tan (juce::MathConstants<double>::pi * juce::jmin ((double) frequency, sampleRate * 0.499) / sampleRate)
+                               / std::tan (juce::MathConstants<double>::pi * juce::jlimit (20.0, sampleRate * 0.45, cutoff) / sampleRate);
+            const double denominator = std::sqrt ((1.0 - ratio * ratio) * (1.0 - ratio * ratio) + damping * damping * ratio * ratio);
+            const double low = 1.0 / juce::jmax (1.0e-12, denominator);
+            const double high = ratio * ratio / juce::jmax (1.0e-12, denominator);
+            if (model == anyvoc::filterModelNotch) magnitude = std::abs (low - high);
+            else if (model == anyvoc::filterModelPeak) magnitude = low + high;
+            else magnitude = 1.0;
+        }
+        else if (model == anyvoc::filterModelLadder)
+        {
+            // Four poles instead of two, so the passband rolls off at 24 dB per
+            // octave while the resonant lift stays in the same place.
+            const double single = bellAt ((double) frequency, cutoff, sampleRate, damping, 0);
+            magnitude = single * single;
+            octaves = 2.0;
+        }
+        else if (model == anyvoc::filterModelFormant || model == anyvoc::filterModelComb)
+        {
+            const std::array<double, 3> ratios = model == anyvoc::filterModelFormant
+                ? std::array<double, 3> { 2.4, 3.9, 5.6 } : std::array<double, 3> { 2.0, 3.0, 4.0 };
+            const std::array<double, 4> gains = model == anyvoc::filterModelFormant
+                ? std::array<double, 4> { 0.52, 0.38, 0.26, 0.17 } : std::array<double, 4> { 0.48, 0.30, 0.20, 0.13 };
+            magnitude = gains[0] * bellAt ((double) frequency, cutoff, sampleRate, damping, type);
+            for (size_t band = 0; band < 3; ++band)
+                magnitude += gains[band + 1] * bellAt ((double) frequency, cutoff * ratios[band], sampleRate, damping, type);
+        }
+        else
+        {
+            magnitude = bellAt ((double) frequency, cutoff, sampleRate, damping, type);
+            if (value (processor, slopeId) > 0.5f) { magnitude *= magnitude; octaves = 2.0; }
+        }
+        (void) octaves;
+        return (float) (20.0 * std::log10 (juce::jmax (1.0e-6, magnitude)));
     }
     AnyvocAudioProcessor& processor;
     int index;
     juce::Colour accent;
-    juce::String cutoffId, resonanceId, enabledId, typeId, slopeId;
+    juce::String cutoffId, resonanceId, enabledId, typeId, slopeId, modelId;
     bool dragging = false;
     float initialCutoff = 1000, initialResonance = 0, hoverX = -1;
     juce::Point<float> startPosition;
@@ -5604,6 +5653,122 @@ private:
     std::unique_ptr<SoundButtonAttachment> mpeAttachment;
 };
 
+// Stage 5B: the render quality tiers. A tier is a promise about cost and a
+// promise about sound, and the second one is only worth anything because the
+// Normal tier is the pre-0.27.0 instrument sample for sample. The panel says so
+// in words, because a switch whose whole job is "nothing changes" needs to be
+// believable rather than merely present.
+class QualityPanel final : public juce::Component
+{
+public:
+    explicit QualityPanel (AnyvocAudioProcessor& p)
+        : processor (p),
+          live (p, "qualityTier", "LIVE", juce::StringArray { "Draft", "Normal", "High" },
+                "Tier used while you play. Normal is the pre-0.27.0 instrument and keeps every released project bit-exact."),
+          offline (p, "renderQualityTier", "OFFLINE / BOUNCE", juce::StringArray { "Follow live", "Draft", "Normal", "High" },
+                   "Tier used while the host renders offline. Follow live keeps one tier everywhere, which is what you hear as you play.")
+    {
+        setBounds (0, 0, designWidth, designHeight);
+        setComponentID ("qualityPanel");
+        setTitle ("Render quality tiers");
+
+        done.setButtonText ("DONE"); done.setComponentID ("qualityDone"); done.setBounds (990, 132, 92, 29);
+        done.setTooltip ("Close the quality editor. Your changes are already part of the current sound.");
+        done.onClick = [this] { setVisible (false); };
+        done.setWantsKeyboardFocus (false);
+        addAndMakeVisible (done);
+
+        addAndMakeVisible (live); live.setBounds (60, 200, 172, 46);
+        live.box.setComponentID ("qualityTierChoice");
+        live.box.setTitle ("Live render quality");
+
+        addAndMakeVisible (offline); offline.setBounds (276, 200, 200, 46);
+        offline.box.setComponentID ("renderQualityTierChoice");
+        offline.box.setTitle ("Offline render quality");
+
+        rateInvariance.setButtonText ("KEEP TIMING");
+        rateInvariance.setComponentID ("rateInvarianceToggle");
+        rateInvariance.setBounds (504, 200, 152, 46);
+        rateInvariance.setTooltip ("Keep the control grid and the crossfades at a fixed time so a 96 kHz "
+                                   "session sweeps and fades like a 48 kHz one. Off is the released 0.20.4-"
+                                   "0.26.0 timing, which stays bit-exact.");
+        rateInvariance.setClickingTogglesState (true);
+        addAndMakeVisible (rateInvariance);
+        rateInvarianceAttachment = std::make_unique<SoundButtonAttachment> (p, "sampleRateInvariance", rateInvariance);
+
+        refresh();
+    }
+
+    void open() { refresh(); setVisible (true); toFront (false); }
+
+    void refresh() { repaint(); }
+
+    bool hitTest (int x, int y) override { return juce::Rectangle<int> (24, 117, 1076, 461).contains (x, y); }
+
+    void paint (juce::Graphics& g) override
+    {
+        drawCard (g, { 24, 117, 1076, 461 }, "RENDER QUALITY", "", mint);
+        drawText (g, "TIER", { 60, 180, 300, 16 }, 9.5f, mint, true, juce::Justification::centredLeft);
+
+        const int liveIndex = juce::jlimit (0, 2, (int) value (processor, "qualityTier"));
+        const int offlineIndex = juce::jlimit (0, 3, (int) value (processor, "renderQualityTier"));
+        const juce::StringArray names { "Draft", "Normal", "High" };
+        const auto effective = offlineIndex > 0 ? names[offlineIndex - 1] : names[liveIndex];
+
+        drawText (g, "While you play: " + names[liveIndex] + "   /   While the host bounces: "
+                      + (offlineIndex > 0 ? names[offlineIndex - 1] : juce::String ("Follow live")),
+                  { 60, 258, 496, 20 }, 11, primaryText);
+
+        // One row per tier, so the trade being offered is readable without
+        // switching back and forth between two dropdowns.
+        const juce::Rectangle<int> rows { 60, 292, 1022, 0 };
+        const juce::StringArray titles { "DRAFT", "NORMAL", "HIGH" };
+        const juce::StringArray costs { "Cheapest: half the control updates, linear tables.",
+                                        "The pre-0.27.0 instrument, sample for sample.",
+                                        "4x oversampled drive and twice the control updates." };
+        const std::array<juce::Colour, 3> accents { secondaryText, mint, blue };
+        for (int i = 0; i < 3; ++i)
+        {
+            const int y = rows.getY() + i * 44;
+            const bool active = names[i] == effective;
+            g.setColour (active ? accents[(size_t) i].withAlpha (0.10f) : insetColour.withAlpha (0.4f));
+            g.fillRoundedRectangle ((float) 60, (float) y, 1022.0f, 36.0f, 8.0f);
+            g.setColour (active ? accents[(size_t) i] : borderColour);
+            g.drawRoundedRectangle (juce::Rectangle<float> (60.0f, (float) y, 1022.0f, 36.0f).reduced (0.5f), 8.0f, 1.0f);
+            drawText (g, titles[i], { 74, y + 10, 90, 16 }, 10, active ? accents[(size_t) i] : primaryText, active);
+            drawText (g, costs[i], { 172, y + 10, 640, 16 }, 10.5f, active ? primaryText : secondaryText);
+            drawText (g, active ? "IN USE" : "", { 960, y + 10, 108, 16 }, 9.5f, accents[(size_t) i], true,
+                      juce::Justification::centredRight);
+        }
+
+        drawText (g, "Normal is the instrument as it sounded before the tiers existed: same control rate, same linear "
+                     "table reads, same oversampling of nothing. Draft and High are the two ends of the trade. A "
+                     "guitar-through-a-drive sound is where High earns its cost; a soft pad where nothing is "
+                     "clipped hears almost no difference. OFFLINE lets a bounce use a different tier than the one "
+                     "you played, so a mix can be printed at High while the session stays light.",
+                  { 60, 430, 1022, 62 }, 10, secondaryText);
+
+        const bool invariance = value (processor, "sampleRateInvariance") > 0.5f;
+        drawText (g, invariance
+                     ? "Timing window: fixed milliseconds, so 44.1 kHz, 48 kHz, 88.2 kHz and 96 kHz all move "
+                       "at the same speed."
+                     : "Timing window: fixed samples, the released 0.20.4-0.26.0 behaviour. A 96 kHz session "
+                       "moves twice as fast as a 48 kHz one; the frozen cache regression pins it.",
+                  { 60, 404, 1022, 18 }, 9.5f, invariance ? mint : orange);
+
+        if (offlineIndex > 0 && offlineIndex - 1 != liveIndex)
+            drawText (g, "The bounce will not sound exactly like what you heard while playing.",
+                      { 60, 512, 1022, 18 }, 10, orange);
+    }
+
+private:
+    AnyvocAudioProcessor& processor;
+    juce::TextButton done;
+    Choice live, offline;
+    juce::TextButton rateInvariance;
+    std::unique_ptr<SoundButtonAttachment> rateInvarianceAttachment;
+};
+
 class ClipPanel final : public juce::Component
 {
 public:
@@ -5781,6 +5946,8 @@ public:
         addChildComponent (*clipPanel);
         mpePanel = std::make_unique<MpePanel> (processor);
         addChildComponent (*mpePanel);
+        qualityPanel = std::make_unique<QualityPanel> (processor);
+        addChildComponent (*qualityPanel);
         browser = std::make_unique<PresetBrowser> (processor, presetLibrary, [this] (const anyvoc::PresetEntry& entry) { return loadLibraryEntry (entry); });
         addChildComponent (*browser);
         refreshLfoCards();
@@ -6096,7 +6263,11 @@ private:
         drawCard (g, { 24, 204, 348, 270 }, "TONE", "", mint);
         const bool enabled = value (processor, "filterEnabled") > .5f;
         const juce::StringArray types { "Low pass / brightness", "High pass / low end", "Band pass / focus" };
-        drawText (g, enabled ? "Filter A: " + types[juce::jlimit (0, 2, (int) value (processor, "filterType"))]
+        const juce::StringArray shapes { "", "Ladder", "Notch", "Peak", "Allpass", "Formant", "Comb" };
+        const int shape = (int) value (processor, "filterModel");
+        const auto shaped = juce::jlimit (0, (int) anyvoc::filterModelCount - 1, shape);
+        const auto suffix = shapes[shaped].isEmpty() ? juce::String() : " · " + shapes[shaped];
+        drawText (g, enabled ? "Filter A: " + types[juce::jlimit (0, 2, (int) value (processor, "filterType"))] + suffix
                             : "Filter A bypassed / switch ON to shape tone", { 42, 247, 312, 18 }, 11);
         drawText (g, enabled ? "Drag an LFO chip onto CUTOFF to add movement."
                             : "Your filter settings are kept while bypassed.", { 42, 431, 312, 18 }, 10.5f, mint);
@@ -6383,9 +6554,15 @@ private:
                     "Low Pass removes brightness; High Pass removes bass; Band Pass keeps frequencies around the cutoff.", { x + 212, 128, 170, 25 });
             choice (filterPage, prefix + "Slope", "", { "12 dB/oct", "24 dB/oct" },
                     "24 dB cascades two filter stages for a steeper response. Resonance affects both stages.", { x + 392, 128, 122, 25 });
+            auto& model = choice (filterPage, prefix + "Model", "MODEL",
+                                    { "State Variable", "Ladder", "Notch", "Peak", "Allpass", "Formant", "Comb" },
+                                    "The shape of the filter itself. State Variable is the classic two-pole core and keeps every released project bit-exact. Ladder is a four-pole resonant ladder, Notch and Peak are the two extremes of the same core, Allpass keeps the level and moves only the phase, and Formant and Comb stack three tuned bands on one cutoff.",
+                                    { x + 18, 156, 496, 42 });
+            model.box.setTitle (i == 0 ? "Filter A model" : "Filter B model");
+            model.box.setComponentID (prefix + "ModelChoice");
             filterResponses[(size_t) i] = std::make_unique<FilterResponse> (processor, i, accent);
             filterPage.addAndMakeVisible (*filterResponses[(size_t) i]);
-            filterResponses[(size_t) i]->setBounds (x + 18, 166, 496, 127);
+            filterResponses[(size_t) i]->setBounds (x + 18, 204, 496, 89);
             knob (filterPage, i == 0 ? "cutoff" : "filter2Cutoff", "CUTOFF", "Base filter frequency. You can also drag the response curve left and right.",
                   Unit::hertz, { x + 22, 303, 108, 108 }, accent);
             knob (filterPage, i == 0 ? "resonance" : "filter2Resonance", "RESONANCE", "Emphasize the cutoff frequency. Drag the response curve up and down to adjust this.",
@@ -6466,6 +6643,10 @@ private:
                 [this] { openRack(); },
                 "Edit the parametric EQ, the compressor, the phaser and where each source is routed.");
         openRackButton.setComponentID ("openRack");
+        button (fxPage, openQualityButton, "QUALITY", { 770, 128, 152, 26 },
+                [this] { openQuality(); },
+                "Choose how much the instrument spends on being accurate: Draft, Normal or the oversampled High tier.");
+        openQualityButton.setComponentID ("openQuality");
     }
 
     void buildFooter()
@@ -7116,6 +7297,7 @@ private:
         if (rackPanel != nullptr) rackPanel->setVisible (false);
         if (clipPanel != nullptr) clipPanel->setVisible (false);
         if (mpePanel != nullptr) mpePanel->setVisible (false);
+        if (qualityPanel != nullptr) qualityPanel->setVisible (false);
         if (browser != nullptr) browser->setVisible (false);
         help.setVisible (false);
         currentPage = index;
@@ -7162,6 +7344,14 @@ private:
         if (mpePanel == nullptr) return;
         mpePanel->open();
         status = "MPE: member channels carry their own bend, slide and pressure. Off, every note is plain MIDI 1.0.";
+        repaint();
+    }
+
+    void openQuality()
+    {
+        if (qualityPanel == nullptr) return;
+        qualityPanel->open();
+        status = "Quality: Normal is the instrument as it was. Draft is cheap, High oversamples the drive 4x.";
         repaint();
     }
 
@@ -7329,6 +7519,7 @@ private:
         if (rackPanel != nullptr && rackPanel->isVisible()) rackPanel->refresh();
         if (clipPanel != nullptr && clipPanel->isVisible()) clipPanel->refresh();
         if (mpePanel != nullptr && mpePanel->isVisible()) mpePanel->refresh();
+        if (qualityPanel != nullptr && qualityPanel->isVisible()) qualityPanel->refresh();
         if (! refreshLfoCards() || ! refreshEnvelopeControls()) return;
         if (envelopeLab != nullptr && envelopeLab->isVisible() && ! envelopeLab->refresh()) return;
         if (modulationMatrix != nullptr) modulationMatrix->refresh();
@@ -7398,12 +7589,14 @@ private:
     juce::TextButton previousPreset, nextPreset, save, load, init, helpButton, panicButton, openFiltersButton, voicingButton;
     juce::TextButton openRackButton;
     juce::TextButton mpeButton;
+    juce::TextButton openQualityButton;
     juce::TextButton presetName, browseButton, soundUndo, soundRedo;
     std::unique_ptr<PresetBrowser> browser;
     std::unique_ptr<VoicingPanel> voicingPanel;
     std::unique_ptr<RackPanel> rackPanel;
     std::unique_ptr<ClipPanel> clipPanel;
     std::unique_ptr<MpePanel> mpePanel;
+    std::unique_ptr<QualityPanel> qualityPanel;
     std::unique_ptr<ModulationSourcePalette> sourcePalette;
     juce::TextButton sourcePaletteButton;
     std::array<juce::Component, 2> macroPages;

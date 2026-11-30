@@ -1,6 +1,6 @@
 # 插值质量：传统读与高质量读
 
-0.23.0 给每个振荡器加了一个 **HQ** 开关（宿主参数 `osc1HighQuality` / `osc2HighQuality` / `osc3HighQuality`，version hint 16，默认关）。本文说明它换掉了什么、在什么信号上真的听得出来、以及为什么大多数测量结果看起来「没有变化」。
+0.23.0 给每个振荡器加了一个 **HQ** 开关（宿主参数 `osc1HighQuality` / `osc2HighQuality` / `osc3HighQuality`，version hint 16，默认关）。本文说明它换掉了什么、在什么信号上真的听得出来、以及为什么大多数测量结果看起来「没有变化」。0.27.0 引入的 `qualityTier`（[QUALITY.md](QUALITY.md)）是另一层开关，两者的交互见本文第六节。
 
 ## 一、两套读内核
 
@@ -57,3 +57,20 @@
 ## 五、证据边界
 
 本文件只覆盖插值与 warped-read 的混叠，是数值测量不是听音测试。它不评价滤波器驱动、FX 段落、以及任何主观偏好；也不代表任意音色在任意宿主配置下的听感差异。测量的可复现条件（采样率、块长、音高、素材）全部写在报告的 `method` 与 `note_hz` 字段里。
+
+## 六、Stage 5 与本开关的交叉关系
+
+0.27.0 起多了两个与「质量」同名但不是同一件事的开关，必须分清：
+
+| | `oscNHighQuality`（0.23.0，本文） | `qualityTier`（0.27.0，见 [QUALITY.md](QUALITY.md)） |
+| --- | --- | --- |
+| 作用对象 | 单个振荡器的**读内核** | 整台引擎的**控制网格、表读档位与 Drive 级过采样** |
+| 默认 | 关（两点线性） | `Normal`（= 0.27.0 之前的行为，逐样本不变） |
+| 逐字节影响 | 关时与 0.19–0.22 逐字节相同 | `Normal` 且 `sampleRateInvariance` 关时与 0.20.4 逐字节相同 |
+| 实测收益 | 低采样率源高比例变调 +16.45 dB | 只有 Drive 级在 44.1 kHz 有 +12.07 dB，其余 ±0.035 dB |
+
+**两者的交互**：`qualityTier = Draft` 会**强制退回两点线性核**（`Impl::draftTables()`），即使振荡器开了 `HQ` 也不生效——这正是 `quality-aliasing-0.27.0.json` 里「Draft 与 Normal 逐位相同」的道理：Draft 的两项作用分别是更粗的控制网格与强制线性读，对本来就线性读的 fixture 两者都不改变样本。想让 HQ 真正起作用，质量档位必须留在 `Normal` 或 `High`。
+
+同样的因果链也解释了本文第三节的结论为什么在 0.27.0 依然成立：`High` 的 4× 过采样**只装在 Drive 级**，所以 `fm`、`fold`、`sync` 与波表锯齿在 0.27.0 的混叠报告里改善依旧在 ±0.01 dB 量级（对照 `quality-aliasing-0.27.0.json` 的 `high_gain_over_normal_db` 列）。按计划应当做到的「Warp／FM／Fold 级过采样」是本版**未完全达成项**，见 [VALIDATION-0.27.0.md](VALIDATION-0.27.0.md) 第四节。
+
+代价一侧：`quality-cost-0.27.0.json` 的 `cost_vs_normal` 是 Draft **0.9448**、High **1.1519**（16 声部 × 3 振荡器 unison 锯齿、Drive 80%、48 kHz / 256），这是**引擎渲染时间**，不含宿主缓冲、编辑器与声卡，也不是回调预算的实测。三档的 `control_interval_samples` 分别是 32／16／8，`fade_length_samples` 都是 64（`sampleRateInvariance` 关时）。

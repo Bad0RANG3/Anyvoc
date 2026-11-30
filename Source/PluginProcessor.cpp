@@ -118,6 +118,15 @@ bool isDualFilterParameter(const juce::String& id)
     for(int route=1;route<=8;++route)if(id=="mod"+juce::String(route)+"DestBank" || id=="mod"+juce::String(route)+"FilterTarget")return true;
     return false;
 }
+bool isFilterModelParameter(const juce::String& id)
+{
+    return id=="filterModel" || id=="filter2Model";
+}
+
+bool isQualityParameter(const juce::String& id)
+{
+    return id=="qualityTier" || id=="renderQualityTier" || id=="sampleRateInvariance";
+}
 bool isWarpParameter(const juce::String& id)
 {
     for(int osc=1;osc<=3;++osc)for(int slot=1;slot<=2;++slot){
@@ -1119,6 +1128,26 @@ juce::AudioProcessorValueTreeState::ParameterLayout AnyvocAudioProcessor::makePa
         anyvoc::sanitiseMpeZones(anyvoc::MpeZones{anyvoc::mpeMaximumMemberChannels / 2,0}).lowerMembers));
     layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"mpeUpperMembers",21},
         "MPE Upper Members",0,anyvoc::mpeMaximumMemberChannels,0));
+    // Stage 5 appends the filter models at the very tail. Model 0 is the
+    // pre-0.27.0 state variable filter, so an upgraded project renders the
+    // samples it always did and no host automation index moves.
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"filterModel",22},
+        "Filter A Model",juce::StringArray{"State Variable","Ladder","Notch","Peak","Allpass","Formant","Comb"},0));
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"filter2Model",22},
+        "Filter B Model",juce::StringArray{"State Variable","Ladder","Notch","Peak","Allpass","Formant","Comb"},0));
+    // Stage 5 quality tiers, appended for the same reason the models were: a
+    // parameter inserted mid-list renumbers every saved automation lane.
+    // Normal is the pre-0.27.0 rendering, so an upgraded project sounds the
+    // same until someone moves the selector.
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"qualityTier",23},
+        "Quality",juce::StringArray{"Draft","Normal","High"},static_cast<int>(anyvoc::qualityNormal)));
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"renderQualityTier",23},
+        "Offline Quality",juce::StringArray{"Follow","Draft","Normal","High"},0));
+    // Sample-rate invariance keeps the control grid and the crossfades at a
+    // fixed wall-clock time instead of a fixed sample count. Off is the
+    // pre-0.27.0 behaviour the frozen cache regression pins byte for byte.
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"sampleRateInvariance",23},
+        "Rate Invariance",false));
     return layout;
 }
 
@@ -1149,7 +1178,7 @@ AnyvocAudioProcessor::AnyvocAudioProcessor()
     }
     for(size_t n=0;n<macroParams.size();++n) macroParams[n]=p("macro"+juce::String(static_cast<int>(n)+1));
     sub=p("subLevel");noise=p("noiseLevel");cutoff=p("cutoff");resonance=p("resonance");filterEnv=p("filterEnv");filterType=p("filterType");drive=p("drive");master=p("master");
-    filterEnabled=p("filterEnabled");filter2Enabled=p("filter2Enabled");filter2Cutoff=p("filter2Cutoff");filter2Resonance=p("filter2Resonance");filter2Env=p("filter2Env");filter2Type=p("filter2Type");
+    filterEnabled=p("filterEnabled");filter2Enabled=p("filter2Enabled");filter2Cutoff=p("filter2Cutoff");filter2Resonance=p("filter2Resonance");filter2Env=p("filter2Env");filter2Type=p("filter2Type");filterModel=p("filterModel");filter2Model=p("filter2Model");qualityTier=p("qualityTier");renderQualityTier=p("renderQualityTier");sampleRateInvariance=p("sampleRateInvariance");
     filterRouting=p("filterRouting");filterBalance=p("filterBalance");filterSlope=p("filterSlope");filter2Slope=p("filter2Slope");filterKeyTrack=p("filterKeyTrack");filter2KeyTrack=p("filter2KeyTrack");
     const std::array<const char*,5> sourceRoutes{"osc1FilterRoute","osc2FilterRoute","osc3FilterRoute","subFilterRoute","noiseFilterRoute"};
     for(size_t n=0;n<5;++n)filterRoutes[n]=p(sourceRoutes[n]);
@@ -1273,7 +1302,13 @@ anyvoc::SynthSettings AnyvocAudioProcessor::readSettings()
         s.osc[osc].crossMode[slot]=static_cast<int>(v(crossModes[osc][slot]));s.osc[osc].crossSource[slot]=static_cast<int>(v(crossSources[osc][slot]));
     }
     s.sub=v(sub);s.noise=v(noise);s.cutoff=v(cutoff);s.resonance=v(resonance);s.filterEnv=v(filterEnv);s.filterType=static_cast<int>(v(filterType));s.drive=v(drive);s.master=v(master);
-    s.filterEnabled=v(filterEnabled)>.5f;s.filter2Enabled=v(filter2Enabled)>.5f;s.filter2Cutoff=v(filter2Cutoff);s.filter2Resonance=v(filter2Resonance);s.filter2Env=v(filter2Env);s.filter2Type=static_cast<int>(v(filter2Type));
+    s.filterEnabled=v(filterEnabled)>.5f;s.filter2Enabled=v(filter2Enabled)>.5f;s.filter2Cutoff=v(filter2Cutoff);s.filter2Resonance=v(filter2Resonance);s.filter2Env=v(filter2Env);s.filter2Type=static_cast<int>(v(filter2Type));s.filterModel=static_cast<int>(v(filterModel));s.filter2Model=static_cast<int>(v(filter2Model));
+    // Index 0 of the offline selector is "Follow": an offline bounce reuses
+    // whatever tier the live program is on.
+    s.qualityTier=static_cast<int>(v(qualityTier));
+    {const auto renderIndex=static_cast<int>(v(renderQualityTier));
+     s.renderQualityTier=renderIndex<=0 ? -1 : renderIndex-1;}
+    s.sampleRateInvariance=v(sampleRateInvariance)>.5f;
     s.filterRouting=static_cast<int>(v(filterRouting));s.filterBalance=v(filterBalance);s.filterSlope=static_cast<int>(v(filterSlope));s.filter2Slope=static_cast<int>(v(filter2Slope));s.filterKeyTrack=v(filterKeyTrack);s.filter2KeyTrack=v(filter2KeyTrack);
     for(size_t n=0;n<5;++n)s.filterRoutes[n]=static_cast<int>(v(filterRoutes[n]));
     for(size_t n=0;n<envParams.size();++n){
@@ -1786,6 +1821,10 @@ void AnyvocAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::M
     actualTempo.store(static_cast<float>(bpm));hostTempo.store(fromHost);
     arpHostPpq=ppq;arpHostPlaying=playing;arpHostHasPpq=hasPpq;
     engine.setSettings(readSettings());
+    // A bounce may run a different tier than the live session. The flag only
+    // changes which of the two stored tiers the engine reads, so toggling it
+    // never rewrites what the user saved.
+    engine.setOfflineRendering(isNonRealtime());
     auto& renderMidi=processArp(midi,buffer.getNumSamples(),bpm);
     engine.setTransport(bpm,ppq,playing,hasPpq);engine.render(buffer,renderMidi);
     float peak=0;for(int c=0;c<buffer.getNumChannels();++c)peak=juce::jmax(peak,buffer.getMagnitude(c,0,buffer.getNumSamples()));
@@ -1871,7 +1910,7 @@ void AnyvocAudioProcessor::applyProgram(int index,bool userEdit)
 juce::ValueTree AnyvocAudioProcessor::createState() const
 {
     auto state=const_cast<juce::AudioProcessorValueTreeState&>(apvts).copyState();
-    state.setProperty("schemaVersion",21,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
+    state.setProperty("schemaVersion",23,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
     const auto identity = std::atomic_load (&presetIdentity);
     const auto name = identity ? identity->name : juce::String (presets[static_cast<size_t> (juce::jlimit (0, static_cast<int> (presets.size()) - 1, currentProgram.load()))].name);
     state.setProperty ("presetName", name, nullptr);
@@ -1964,7 +2003,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     if(recordUserEdit && history->isPublishing())return false;
     const auto initialGeneration=history->generation();
     const int version=static_cast<int>(incoming.getProperty("schemaVersion",0));
-    if(!incoming.hasType("ANYVOC") || version<1 || version>21)return false;
+    if(!incoming.hasType("ANYVOC") || version<1 || version>23)return false;
     const int incomingProgram = juce::jlimit (0, getNumPrograms() - 1, static_cast<int> (incoming.getProperty ("program", 0)));
     const bool hasName = incoming.hasProperty ("presetName"), hasId = incoming.hasProperty ("presetId");
     if (hasName != hasId) return false;
@@ -2169,7 +2208,8 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     if(seenClip && newClip==nullptr)return false;
     for(auto* base:getParameters())if(auto* param=dynamic_cast<juce::RangedAudioParameter*>(base)){
         if(seenParameters.contains(param->paramID))continue;
-        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID)) || (version<18 && isSpectralParameter(param->paramID)) || (version<19 && isRackParameter(param->paramID)) || (version<20 && isArpTimelineParameter(param->paramID)) || (version<21 && isMpeParameter(param->paramID))))return false;
+        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID)) || (version<18 && isSpectralParameter(param->paramID)) || (version<19 && isRackParameter(param->paramID)) || (version<20 && isArpTimelineParameter(param->paramID)) || (version<21 && isMpeParameter(param->paramID)) || (version<23 && isQualityParameter(param->paramID))
+        || (version<22 && isFilterModelParameter(param->paramID))))return false;
         cleaned.getChildWithProperty("id",param->paramID).setProperty("value",param->convertFrom0to1(param->getDefaultValue()),nullptr);
     }
     if(recordUserEdit && (history->isPublishing() || history->generation()!=initialGeneration))return false;

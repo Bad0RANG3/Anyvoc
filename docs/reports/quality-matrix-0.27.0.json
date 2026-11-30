@@ -1,0 +1,383 @@
+{
+  "report_version": 1,
+  "generated_by": "scripts/run_quality_matrix.py",
+  "anyvoc_version": "0.27.0",
+  "probe_sha256": "5e83902dedbc4cfd60e5b3ca471ef0da12f25a804ded74de46c80d001d7c6b8f",
+  "method": "WASAPI shared output only, stream held at zero; three rotated rounds per case; each configuration is its own process so no state carries over. A configuration the endpoint refuses is recorded with the device's own refusal text and is not counted as a measurement",
+  "seconds_per_case": 10,
+  "warmup_seconds": 3,
+  "rounds": 3,
+  "cases": [
+    "quality-draft",
+    "quality-normal",
+    "quality-high"
+  ],
+  "configurations": [
+    {
+      "requested_sample_rate": 44100,
+      "requested_buffer_size": 64,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 480 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 44100,
+      "requested_buffer_size": 128,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 480 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 44100,
+      "requested_buffer_size": 256,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 256 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 44100,
+      "requested_buffer_size": 512,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 512 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 48000,
+      "requested_buffer_size": 64,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 480 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 48000,
+      "requested_buffer_size": 128,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 480 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 48000,
+      "requested_buffer_size": 256,
+      "status": "measured",
+      "cases": {
+        "quality-draft": [
+          {
+            "round": 1,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 256,
+            "output_latency_samples": 256,
+            "process_mean_ms": 0.814815466666667,
+            "process_p99_ms": 1.1225,
+            "process_max_ms": 1.5416,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053715993131719,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 2,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 256,
+            "output_latency_samples": 256,
+            "process_mean_ms": 0.822247146666668,
+            "process_p99_ms": 1.2228,
+            "process_max_ms": 2.2098,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053715993131719,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 3,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 256,
+            "output_latency_samples": 256,
+            "process_mean_ms": 0.830082240000002,
+            "process_p99_ms": 1.3917,
+            "process_max_ms": 2.2224,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053715993131719,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          }
+        ],
+        "quality-normal": [
+          {
+            "round": 1,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 256,
+            "output_latency_samples": 256,
+            "process_mean_ms": 0.858456373333334,
+            "process_p99_ms": 1.2155,
+            "process_max_ms": 1.6081,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053715993131719,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 2,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 256,
+            "output_latency_samples": 256,
+            "process_mean_ms": 0.870165866666666,
+            "process_p99_ms": 1.4405,
+            "process_max_ms": 2.3162,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053715993131719,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 3,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 256,
+            "output_latency_samples": 256,
+            "process_mean_ms": 0.857562559999999,
+            "process_p99_ms": 1.1542,
+            "process_max_ms": 2.3145,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053715993131719,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          }
+        ],
+        "quality-high": [
+          {
+            "round": 1,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 256,
+            "output_latency_samples": 256,
+            "process_mean_ms": 0.964453386666666,
+            "process_p99_ms": 1.4235,
+            "process_max_ms": 2.5801,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053715133732866,
+            "peak": 0.190056502819061,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 2,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 256,
+            "output_latency_samples": 256,
+            "process_mean_ms": 0.961270186666667,
+            "process_p99_ms": 1.2803,
+            "process_max_ms": 2.5527,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053715133732866,
+            "peak": 0.190056502819061,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 3,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 256,
+            "output_latency_samples": 256,
+            "process_mean_ms": 0.951505119999999,
+            "process_p99_ms": 1.2381,
+            "process_max_ms": 1.5497,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053715133732866,
+            "peak": 0.190056502819061,
+            "nonfinite_samples": 0
+          }
+        ]
+      },
+      "refusals": []
+    },
+    {
+      "requested_sample_rate": 48000,
+      "requested_buffer_size": 512,
+      "status": "measured",
+      "cases": {
+        "quality-draft": [
+          {
+            "round": 1,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 512,
+            "output_latency_samples": 512,
+            "process_mean_ms": 1.630799253731345,
+            "process_p99_ms": 2.1819,
+            "process_max_ms": 2.6767,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053711189602975,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 2,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 512,
+            "output_latency_samples": 512,
+            "process_mean_ms": 1.63600170575693,
+            "process_p99_ms": 2.461,
+            "process_max_ms": 4.3665,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053711189602975,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 3,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 512,
+            "output_latency_samples": 512,
+            "process_mean_ms": 1.624263432835821,
+            "process_p99_ms": 2.1965,
+            "process_max_ms": 2.7523,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053711189602975,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          }
+        ],
+        "quality-normal": [
+          {
+            "round": 1,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 512,
+            "output_latency_samples": 512,
+            "process_mean_ms": 1.707245522388061,
+            "process_p99_ms": 2.7627,
+            "process_max_ms": 2.9577,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053711189602975,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 2,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 512,
+            "output_latency_samples": 512,
+            "process_mean_ms": 1.726741151385927,
+            "process_p99_ms": 2.7817,
+            "process_max_ms": 3.441,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053711189602975,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 3,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 512,
+            "output_latency_samples": 512,
+            "process_mean_ms": 1.716267377398722,
+            "process_p99_ms": 2.4677,
+            "process_max_ms": 4.5643,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053711189602975,
+            "peak": 0.190056458115578,
+            "nonfinite_samples": 0
+          }
+        ],
+        "quality-high": [
+          {
+            "round": 1,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 512,
+            "output_latency_samples": 512,
+            "process_mean_ms": 2.119426226012795,
+            "process_p99_ms": 3.3189,
+            "process_max_ms": 3.7236,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053712708939576,
+            "peak": 0.190056502819061,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 2,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 512,
+            "output_latency_samples": 512,
+            "process_mean_ms": 1.90488198294243,
+            "process_p99_ms": 2.3344,
+            "process_max_ms": 3.346,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053712708939576,
+            "peak": 0.190056502819061,
+            "nonfinite_samples": 0
+          },
+          {
+            "round": 3,
+            "actual_sample_rate": 48000.0,
+            "actual_buffer_size": 512,
+            "output_latency_samples": 512,
+            "process_mean_ms": 1.930155970149252,
+            "process_p99_ms": 3.1465,
+            "process_max_ms": 4.5484,
+            "over_budget_callbacks": 0,
+            "manager_estimated_overruns": 0,
+            "rms": 0.053712708939576,
+            "peak": 0.190056502819061,
+            "nonfinite_samples": 0
+          }
+        ]
+      },
+      "refusals": []
+    },
+    {
+      "requested_sample_rate": 88200,
+      "requested_buffer_size": 64,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 480 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 88200,
+      "requested_buffer_size": 128,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 480 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 88200,
+      "requested_buffer_size": 256,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 256 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 88200,
+      "requested_buffer_size": 512,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 512 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 96000,
+      "requested_buffer_size": 64,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 480 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 96000,
+      "requested_buffer_size": 128,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 480 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 96000,
+      "requested_buffer_size": 256,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 256 frames); use --list or explicit 0 for device default"
+    },
+    {
+      "requested_sample_rate": 96000,
+      "requested_buffer_size": 512,
+      "status": "refused",
+      "refusal": "INVALID measurement: Device did not honour requested rate/buffer (actual 48000 Hz / 512 frames); use --list or explicit 0 for device default"
+    }
+  ],
+  "measured_count": 2,
+  "refused_count": 14
+}

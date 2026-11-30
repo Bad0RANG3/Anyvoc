@@ -1,8 +1,8 @@
 # 构建、仓库结构与贡献
 
-适用版本：**Anyvoc 0.26.0，Windows x64**。本版接入 **MPE（MIDI Polyphonic Expression）**：通道 1 与 16 是 Master、2–15 是 Member，Lower／Upper 各自可分配成员数，每音符弯音范围可选 12／24／48／96 半音（默认 ±48），并把 Per-Note Pitch Bend、Slide／CC 74 与 Pressure／Channel Aftertouch 接成三个每音符调制源；宿主参数 1,379、状态 schema 21。
+适用版本：**Anyvoc 0.27.0，Windows x64**。本版为 **音质精炼与多采样率稳定性**：滤波器从单一 SVF 扩成 7 种模型（`SVF` 仍是默认值 0），渲染成本拆成 Draft／Normal／High 三档（High 在 Drive 级引入 4× 过采样），三段时间窗可选按采样率缩放；宿主参数 1,384、状态 schema 23。
 
-[真实隔离诊断](MIDI_ALLOCATION_PROFILING.md) before／after 已通过：五个有界 fixture 私有 HeapBlock 调用 43→0、请求字节 4,096→0，12 个原始音频文件及 fixture manifest 逐字节一致。两侧诊断 CMake 都是 0.20.3，不能充当正式 0.20.4 的构建或发布验收。0.25.0 的正式无插桩 Release、完整 **274 组**（含新增机架顺序 1 组、总线／状态／尾巴／界面 4 组）、pluginval strictness 5（seed `0x1cb5a5`）、四演示与 27 份缓存回归字节对比、**96 张**界面预览均已通过；本版另有真实声卡 60 秒满载机架回调采集（11,250 次回调、`process` p99 0.9077 ms／预算 5.333 ms、超预算 0 次，见[实机记录](REALTIME-0.25.0.md)），多采样规模沿用 0.23.5 的离线实测（--multisample-scale：64 键区／58.6 MB 源库、导入 1.20 秒、峰值工作集增量 27.8 MB、16 复音 wall/audio = 0.0718），权威包校验结果为包外 `dist/Anyvoc-0.25.0-PackageVerification.json`。
+[真实隔离诊断](MIDI_ALLOCATION_PROFILING.md) before／after 已通过：五个有界 fixture 私有 HeapBlock 调用 43→0、请求字节 4,096→0，12 个原始音频文件及 fixture manifest 逐字节一致。两侧诊断 CMake 都是 0.20.3，不能充当正式 0.20.4 的构建或发布验收。0.27.0 的正式无插桩 Release、完整 **290 组（90／161／12／8／6／13）**、pluginval **strictness 10**（`--random-seed 0x1cb5a5 --validate-in-process`）、四演示与 27 份缓存回归字节对比、**98 张**界面预览、四份定量报告均已通过。本版**未新增声卡采集**：沿用 0.25.0 的真实声卡 60 秒满载机架回调（11,250 次回调、`process` p99 0.9077 ms／预算 5.333 ms、超预算 0 次，见[实机记录](REALTIME-0.25.0.md)）；多采样规模沿用 0.23.5 的离线实测（`--multisample-scale`：64 键区／58.6 MB 源库、导入 1.20 秒、峰值工作集增量 27.8 MB、16 复音 wall/audio = 0.0718）。权威包校验结果为包外 `dist/Anyvoc-0.27.0-PackageVerification.json`。
 
 0.21.0 与更早版本的正式回调结论保留在各自记录中：0.21.0 在 `48 kHz / 256` 下 202,500 块共 15 次超预算（`matrix` 场景），详见 [0.21.0 实时记录](REALTIME-0.21.0.md)。上一版 [0.20.3 候选](VALIDATION-0.20.3.md)及 [a956 CI](GITHUB-CI-0.20.3.md)、已交付 0.20.2 与更早 ZIP 保持冻结；旧 EXE、WAV 和发行 ZIP 不随 Git 克隆提供。测试标准见 [TESTING.md](TESTING.md)。
 
@@ -222,7 +222,7 @@ Git 默认忽略 `build/`、`dist/`、`tools/`。分发二进制时应提供对�
 ## 5. 修改与提交约定
 
 1. 从明确的提交开始，创建功能分支。一次变更同时描述用户可见行为、状态兼容影响和验证结果。
-2. 当前版本宿主参数共 **1,379 个、状态 schema 21**。前 **1,375 个**参数（下标 `0..1374`）的定义、ID、顺序、范围、选项、默认值和版本提示自 0.25.5 起零变动；0.26.0 只在尾部追加 4 个 `VersionHint 21` 参数（`mpeEnabled`、`mpeBendRange`、`mpeLowerMembers`、`mpeUpperMembers`）；调制源从 25 个扩到 28 个，新增的三个（`MPE Bend`、`MPE Slide`、`MPE Pressure`）同样追加在末尾。
+2. 当前版本宿主参数共 **1,384 个、状态 schema 23**。前 **1,379 个**参数（下标 `0..1378`）的定义、ID、顺序、范围、选项、默认值和版本提示自 0.26.0 起零变动；0.27.0 只在尾部追加 5 个参数：`VersionHint 22` 的 `filterModel`／`filter2Model`（Choice，7 项），`VersionHint 23` 的 `qualityTier`（Choice，3 项）、`renderQualityTier`（Integer，−1..2）、`sampleRateInvariance`（Bool，默认 false）。调制源 28 个与调制目标 68 个零重排。
 3. 工厂预设 **28 个**，0.20.4 不增加、删除或重排 0.20.3 的预设。已修复错误不必恢复错误音频，但必须解释差异并留下可复现前后证据。
 4. 音频回调中不要做文件 IO、界面操作、阻塞锁或临时堆分配。新增声音算法应有独立参考、边界测试及资源开销记录。
 5. UI 改动需检查正常/最小尺寸、隐藏控件、撤销粒度、宿主自动化回调重入、编辑器关闭后回调安全。曲线 Paste/Load 是整条资产替换，须选 Custom；已 Custom 且参数量化后同值才是无历史的重复导入。Flip/SET/APPLY 身份操作不改形状。测试平台服务只模拟系统剪贴板和原生选择器，真实按钮、事务、codec、磁盘 IO 仍执行；它不代表原生平台交互已验证。详见[专项合同](LFO_CURVE_TOOLS.md)。
@@ -236,7 +236,7 @@ Git 默认忽略 `build/`、`dist/`、`tools/`。分发二进制时应提供对�
 
 [Windows workflow](../.github/workflows/windows.yml)检出固定 JUCE，构建 Release、四套 CTest 和可选探针，执行探针 `--help`、分析器、缓存比较器及无设备运行器检查；它不打开声卡，不运行 pluginval、原生演奏或 DAW，也不自动执行新的隔离 MIDI 分配比较。
 
-0.26.0 本地验收已通过（281 组 = 83／159／12／8／6／13，pluginval `--random-seed 0x1cb5a5`，98 张预览，四份演示与 27 份缓存回归逐字节一致）。**云端 CI 待本版推送后登记**；此前是 0.25.5 在 head `ec12251370d0` 的运行 `46445754396`（278 组 + 20／12／7／27 项自检，见 [GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)），0.25.0 在 `cf3bb4c6` 的运行 `46417383741`（274 组 + 20／12／7／27 项自检，见 [GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）与 0.24.0 在 `38204c43` 的运行 `46375884843`。
+0.27.0 本地验收已通过（290 组 = 90／161／12／8／6／13，pluginval `--random-seed 0x1cb5a5`，98 张预览，四份演示与 27 份缓存回归逐字节一致）。**云端 CI 待本版推送后登记**；此前是 0.26.0 在 head `43175e057d67` 的运行 `46483501905`（281 组 + 20／12／7／27 项自检，见 [GITHUB-CI-0.26.0.md](GITHUB-CI-0.26.0.md)）、0.25.5 在 `ec12251370d0` 的运行 `46445754396`（278 组，见 [GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)），0.25.0 在 `cf3bb4c6` 的运行 `46417383741`（274 组，见 [GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）与 0.24.0 在 `38204c43` 的运行 `46375884843`。
 
 ## 7. 报告问题时提供什么
 

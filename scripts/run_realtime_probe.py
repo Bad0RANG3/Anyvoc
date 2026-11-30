@@ -13,7 +13,8 @@ def digest(path):
 
 
 DEFAULT_CASES = ['baseline', 'unison', 'matrix', 'chaos', 'chaos-rossler', 'granular']
-KNOWN_CASES = DEFAULT_CASES + ['matrix-extended', 'matrix-fx']
+KNOWN_CASES = DEFAULT_CASES + ['matrix-extended', 'matrix-fx', 'rack-fx', 'spectral',
+                                'quality-draft', 'quality-normal', 'quality-high']
 
 
 def main():

@@ -271,6 +271,7 @@ private:
     std::atomic<float> *sub,*noise,*cutoff,*resonance,*filterEnv,*filterType,*drive,*master;
     std::atomic<float> *filterEnabled,*filter2Enabled,*filter2Cutoff,*filter2Resonance,*filter2Env,*filter2Type;
     std::atomic<float> *filterRouting,*filterBalance,*filterSlope,*filter2Slope,*filterKeyTrack,*filter2KeyTrack;
+    std::atomic<float> *filterModel,*filter2Model,*qualityTier,*renderQualityTier,*sampleRateInvariance;
     std::array<std::atomic<float>*,5> filterRoutes;
     std::atomic<float> *chorus,*delayMix,*delayTime,*delayFeedback,*reverb,*reverbSize;
     std::array<std::atomic<float>*,anyvoc::fxSlotCount> fxSlotParams;

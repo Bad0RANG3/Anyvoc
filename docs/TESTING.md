@@ -1,21 +1,24 @@
 # Anyvoc 测试与验收指南
 
-本指南针对 **0.26.0 / Windows x64 / VST3 与独立版**。本版接入 **MPE（MIDI Polyphonic Expression）**：通道 1 与 16 是 Master、2–15 是 Member，Lower／Upper 各自可分配成员数，每音符弯音范围可选 12／24／48／96 半音（默认 ±48）；Per-Note Pitch Bend、Slide／CC 74 与 Pressure／Channel Aftertouch 成为三个新的每音符调制源（`modulationSourceCount` 25→28）；抢来或复用的声部在按下瞬间表达值归零，关掉 MPE 时 `0xE0`、`0xD0` 与 CC 74 与 0.25.5 逐字节相同；宿主参数 **1,379**、状态 schema **21**、28 个工厂音色与全部历史调制目标不变。**正式 Release、281 组（83／159／12／8／6／13）、pluginval strictness 5、四演示与 27 份缓存回归字节对比、98 张界面预览及包完整性校验均已通过。真人听音、**真实 MPE 控制器**、外接 MIDI 与 DAW 工程操作仍未验收；原生实机手工验收仍是各版共同的缺口。** 结果见[本版验证](VALIDATION-0.26.0.md)、[MPE 合同](MPE.md)，4B 的 Clip 与所有权合同见 [CLIP.md](CLIP.md)，SFZ 支持范围见 [SFZ 子集](SFZ_SUBSET.md)。
+本指南针对 **0.27.0 / Windows x64 / VST3 与独立版**。本版做 **音质精炼与多采样率稳定性**：滤波器从单一 SVF 扩成 7 种模型（`SVF`（= 0.26.0 原实现）／Zero-Delay Feedback `Ladder`／`Notch`／`Peak`／`Allpass`／`Formant`／`Comb`）；音质分 **`Draft / Normal / High` 三档**，实时档与离线渲染档可独立设定，`High` 给 Drive／非线性级接 **4× 过采样**；三个时间窗的采样率缩放以显式开关 `sampleRateInvariance` 落地（默认关闭＝保持 0.20.4 的定点样本数）。宿主参数 **1,384**、状态 schema **23**、28 个工厂音色与全部历史调制源／目标不变，默认 `SVF` + `Normal` 下声音与 0.26.0 逐字节相同。**正式 Release、290 组（90／161／12／8／6／13）、pluginval strictness 10、四演示与 27 份缓存回归字节对比、98 张界面预览及包完整性校验均已通过。真人听音、真实 MPE 控制器、外接 MIDI、DAW 工程操作与多采样率真机矩阵仍未验收。** 结果见[本版验证](VALIDATION-0.27.0.md)、[滤波合同](FILTERS.md) 与[音质档位合同](QUALITY.md)；4B 的 Clip 与所有权合同见 [CLIP.md](CLIP.md)，SFZ 支持范围见 [SFZ 子集](SFZ_SUBSET.md)。
 
 自动测试、诊断分配计数、pluginval、原生输出、听音及 DAW 工程重开是不同证据，不能互相替代，也不证明 Serum 2 等价。
 
 ## 1. 当前证据与结果
 
-| 项目 | 0.26.0 当前结果与边界 |
+| 项目 | 0.27.0 当前结果与边界 |
 | --- | --- |
-| 正式 Release／完整 281 组 | **PASS：83／159／12／8／6／13，共 281 组**（230.31 秒）；无诊断宏或强制包含，生产 PE 版本均为 0.26.0。四份核心演示与 27 份缓存 fixture 对冻结 `0.20.4` 的逐字节比较仍完全相同。 |
-| 字节回归 | 4 份核心 24-bit 演示与 27 份 raw float32 缓存音频对冻结 0.20.4 **逐字节相同**（`3,250,368` 字节，`audio_bytes_exact: true`）。多采样走独立路径，默认工程不含 `.sfz`。 |
-| 参数与 schema | **1,379 参数 · schema 21 · 68 个调制目标 · 28 个调制源**；前 1,326 参数与目标 0–67 零重排，前 25 个调制源零重排；`oscNMode` 仍为三项，第四态由 `oscNMultisample`、第五态由 `oscNSpectral` 承载；尾部 22 个机架参数（hint 19）、11 个总线参数（hint 19）、4 个时间线参数（`arpMode`／`arpSync`／`arpSwing`／`clipEnabled`，hint 20）与 4 个 MPE 参数（`mpeEnabled`／`mpeBendRange`／`mpeLowerMembers`／`mpeUpperMembers`，hint 21）；schema 17／18／19／20 旧状态按默认值补齐（MPE 关闭、`arpSync` 关、旧工程无 `<CLIP>` 即为空 clip）。 |
+| 正式 Release／完整 290 组 | **PASS：90／161／12／8／6／13，共 290 组**；无诊断宏或强制包含，生产 PE 版本均为 0.27.0。四份核心演示与 27 份缓存 fixture 对冻结 `0.20.4` 的逐字节比较仍完全相同。 |
+| 字节回归 | 4 份核心 24-bit 演示与 27 份 raw float32 缓存音频对冻结 0.20.4 **逐字节相同**（`3,250,368` 字节，`audio_bytes_exact: true`）。多采样走独立路径，默认工程不含 `.sfz`。**该逐字节一致只覆盖 48 kHz**：44.1 与 96 kHz 为 0/9，见验证报告第四节第 2 条。 |
+| 参数与 schema | **1,384 参数 · schema 23 · 68 个调制目标 · 28 个调制源**；前 1,379 参数与目标 0–67、源 0–27 零重排；`oscNMode` 仍为三项，第四态由 `oscNMultisample`、第五态由 `oscNSpectral` 承载；尾部 22 个机架参数（hint 19）、11 个总线参数（hint 19）、4 个时间线参数（hint 20）、4 个 MPE 参数（hint 21）、2 个滤波模型参数（`filterModel`／`filter2Model`，hint 22）与 3 个质量参数（`qualityTier`／`renderQualityTier`／`sampleRateInvariance`，hint 23）；schema 17–22 旧状态按默认值补齐（SVF、Normal、采样率开关关）。 |
+| 滤波模型专项 | **PASS**：7 模型 × 2 级 × 4 采样率共 **56 个频响 case**，最大截止点误差 `0.000355054`、最差通带平坦度 `1.09262 dB`、最差阻带斜率比 `0.002563`（[filter-response-0.27.0.json](reports/filter-response-0.27.0.json)）；`filterModel = 0` 的四份演示与 27 份缓存逐字节不变。Formant／Comb 没有单一 −3 dB 穿越点，报告对它们只记平坦度与斜率。 |
+| 质量档位专项 | **PASS**：**12 个混叠 case**，`Draft` 与 `Normal` **逐位相同**，`High` 收益集中于 Drive 级 **+12.07 dB**（44.1 kHz）、其余 fixture 在 ±0.035 dB 内（[quality-aliasing-0.27.0.json](reports/quality-aliasing-0.27.0.json)）；CPU **Draft 0.945× / High 1.152×**（[quality-cost-0.27.0.json](reports/quality-cost-0.27.0.json)）。 |
+| 采样率稳定性 | **PASS（渲染层面）**：44.1／48／88.2／96 kHz 的音高、包络与稳定性测试全绿，高速 Audio-Rate 滤波调制、满共振自激与突发极大值输入下无 NaN／Inf、无发散；`sampleRateInvariance` 开启后三个时间窗按 `sampleRate / 48000` 缩放。 |
 | SFZ 与多采样 | 4 header／22 opcode／30 显式忽略项／14 条硬性拒绝，文档由 `Tests/SfzTests.cpp` 守护；17 条拒绝路径（含 `../`、盘符、600 region、坏 WAV）全部安全拒绝且不改音色、不产生撤销步骤；删掉采样目录后工程仍能还原并发声。 |
-| 正式 pluginval／界面 | **PASS**：strictness 5，`--random-seed 0x1cb5a5`；**98 张** PNG 预览生成并替换 `docs/images/`（新增 `MPE.png`），`1120×760` 与 `1008×684` 下 SYNTH 页 `MPE` 按钮打开的覆盖层（16 格通道条标出 master 1／16 与 lower 2–N、`BEND RANGE` 下拉、`LOWER`／`UPPER` 两旋钮、三条表达维度说明）无裁切重叠；MOD 页 `MOD SOURCES` 面板新增 `PERFORMANCE / MPE EXPRESSION` 一组三枚 chip，SYNTH 页右下角显示 `MPE ON`／`MPE OFF`。 |
-| 多采样规模 | **PASS（离线）**。`--multisample-scale` 用 8 个 192 kHz／5 秒／立体声源文件（58.6 MB）铺成 64 个键区／力度层的乐器：导入 1.20 秒、保存 0.10 秒、恢复 0.09 秒，存储后音频 14.6 MB、状态块 14.7 MB，进程峰值工作集增量 27.8 MB；16 复音渲染 2 个音频秒耗时 0.1436 秒（`wall/audio = 0.0718`）。这是离线渲染，不是声卡回调；≥50 MB 存储后音频与 64 个力度层同时覆盖仍未实测。上限分两级且判据一致：单乐器编码后 16 MB、整工程 32 MB（`Multisample audio budgets` 用例守护）。 |
-| 实机回调 | **沿用 0.25.0 的采集，本版未新增**：`--case rack-fx` 八槽满载 + 三总线在 `扬声器 (NICEHCK HiFi Audio)` 上 48 kHz／256 样本采集 60 秒，11,250 次计入回调／2,880,000 帧，`process` 均值 0.5574 ms、p99 0.9077 ms、max 1.5895 ms，预算 5.333 ms，超预算 0 次，非有限样本 0 个；原始分位见 [REALTIME-0.25.0.md](REALTIME-0.25.0.md)。**本版的 Clip／ARP 调度尚无实机采集**：`ClipScheduler` 每窗口只做位图比较与 `MidiBuffer` 追加，理论上远轻于满载机架，但没有数据就不写「通过」。 |
-| 云端 CI | 0.26.0 的 head `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`，**281 组**（83／159／12／8／6／13）+ 20／12／7／27 项工具自检，见 [GITHUB-CI-0.26.0.md](GITHUB-CI-0.26.0.md)；此前是 0.25.5 的 head `ec12251370d0` 运行 [`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396) `success`，278 组 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)；0.25.0 的 `cf3bb4c6` 运行 [`46417383741`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46417383741)（274 组 + 20／12／7／27 项工具自检）与 0.24.0 的 `38204c43` 运行 `46375884843`。云端不跑 pluginval、不生成预览、不比较演示 WAV、不接触声卡。 |
+| 正式 pluginval／界面 | **PASS**：strictness **10**，`--random-seed 0x1cb5a5`，日志 [pluginval-0.27.0.txt](pluginval-0.27.0.txt)；**98 张** PNG 预览生成并替换 `docs/images/`，`1120×760` 与 `1008×684` 下 FILTER 页两个 `MODEL` 选择器、模型感知频响曲线、SYNTH 页模型后缀与 FX 页 `QUALITY` 覆盖层无裁切重叠。 |
+| 多采样规模 | **PASS（离线）**。`--multisample-scale` 用 8 个 192 kHz／5 秒／立体声源文件（58.6 MB）铺成 64 个键区／力度层的乐器：导入 1.20 秒、保存 0.10 秒、恢复 0.09 秒，存储后音频 14.6 MB、状态块 14.7 MB，进程峰值工作集增量 27.8 MB；16 复音渲染 2 个音频秒耗时 0.1436 秒（`wall/audio = 0.0718`）。这是离线渲染，不是声卡回调。 |
+| 实机回调 | **沿用 0.25.0 的采集，本版未新增**：`--case rack-fx` 八槽满载 + 三总线在 `扬声器 (NICEHCK HiFi Audio)` 上 48 kHz／256 样本采集 60 秒，11,250 次计入回调／2,880,000 帧，`process` 均值 0.5574 ms、p99 0.9077 ms、max 1.5895 ms，预算 5.333 ms，超预算 0 次，非有限样本 0 个；原始分位见 [REALTIME-0.25.0.md](REALTIME-0.25.0.md)。**本版的多采样率矩阵只测到 2/16 组合**：本机 WASAPI 共享端点只协商 48 kHz，其余 14 个组合被设备明文拒绝（[quality-matrix-0.27.0.json](reports/quality-matrix-0.27.0.json)）。 |
+| 云端 CI | Stage 5 的 head 尚未推送，运行号待补；对照是 0.26.0 的 head `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`（281 组 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.26.0.md](GITHUB-CI-0.26.0.md)）。云端不跑 pluginval、不生成预览、不比较演示 WAV、不接触声卡，也不跑四份定量报告。 |
 
 初次 C 强制包含失败、二次 Defs.txt 配置失败、辅助身份核验器错误和工具启动器环境失败均保留，见版本报告。后续结论需分别绑定正式输入及 EXE；离线分配计数不替代实时测量。
 
@@ -65,7 +68,7 @@ Copy-Item -LiteralPath build/Testing/Temporary/LastTest.log -Destination (Join-P
 if ($testExit -ne 0) { throw 'CTest failed; retain the failed log before retrying' }
 ```
 
-**通过标准：**构建退出码 0；CTest 六个目标全部通过；0.26.0 的 83／159／12／8／6／13 组分别汇总零失败，共 281 组。本轮正式运行已达到此标准，实际结果见第 1 节；后续代码改动须验证对应新构建，不能沿用旧版结果。测试组数只能随有评审的测试变更调整，不能删除失败项保持绿色。保留警告，区分既有与新增警告。排查单套失败可运行 `ctest --test-dir build -C Release -R '^ProcessorTests$' --output-on-failure`，但须注明定向复测并保留初始失败日志。
+**通过标准：**构建退出码 0；CTest 六个目标全部通过；0.27.0 的 90／161／12／8／6／13 组分别汇总零失败，共 290 组。本轮正式运行已达到此标准，实际结果见第 1 节；后续代码改动须验证对应新构建，不能沿用旧版结果。测试组数只能随有评审的测试变更调整，不能删除失败项保持绿色。保留警告，区分既有与新增警告。排查单套失败可运行 `ctest --test-dir build -C Release -R '^ProcessorTests$' --output-on-failure`，但须注明定向复测并保留初始失败日志。
 
 ## 3. 可重现预览与 WAV 演示
 
@@ -102,7 +105,25 @@ if ($LASTEXITCODE -ne 0) { throw 'Legacy render failed' }
 
 **预览通过标准：**当前版本应生成 98 张 PNG
 
-Motion／Chaos／Macro 沿用 `Anyvoc-v0.16-Lfo-Motion-Demo.wav`、`Anyvoc-v0.17-Chaos-Demo.wav`、`Anyvoc-v0.19-Macro-Demo.wav` 的包内名称，内容必须由 **0.20.4 程序重新渲染**。本轮四份正式重渲染与冻结 0.20.3 ZIP 的字节比较及宏独立分析已通过，具体状态见第 1 节；不得覆盖 0.20.3 候选和更早证据或发行目录。
+### 3.1 Stage 5 的三条定量报告入口
+
+这三个入口**不生成音频**，只跑离线测量并写 JSON。四份归档报告在 [reports/](reports/)，算法合同见 [FILTERS.md](FILTERS.md) 与 [QUALITY.md](QUALITY.md)。
+
+```powershell
+$engineTests = Join-Path $repoRoot 'build/AnyvocEngineTests_artefacts/Release/AnyvocEngineTests.exe'
+& $engineTests --filter-report (Join-Path $runDir 'filter-response.json')      # 7 模型 × 2 级 × 4 采样率 = 56 case
+if ($LASTEXITCODE -ne 0) { throw 'Filter response report failed' }
+& $engineTests --quality-report (Join-Path $runDir 'quality-aliasing.json')    # Draft/Normal/High × 扫频 = 12 case
+if ($LASTEXITCODE -ne 0) { throw 'Quality aliasing report failed' }
+& $engineTests --quality-cost (Join-Path $runDir 'quality-cost.json')          # 三档渲染耗时比
+if ($LASTEXITCODE -ne 0) { throw 'Quality cost report failed' }
+```
+
+**通过标准：**三条命令退出 0，JSON 的 `status` 为 `PASS`；`filter-response` 的最大截止点误差、通带平坦度与阻带斜率比三项都在报告自带的容限内，且**每个采样率都覆盖到**——缺一个采样率即记为未测，不能拿 48 kHz 的结果代替 44.1／96 kHz。Formant 与 Comb 没有单一 −3 dB 穿越点，报告对它们只判平坦度与斜率，不能要求截止点断言。`quality-aliasing` 必须显式记录 Draft 与 Normal 的关系（本版逐位相同）；`quality-cost` 必须同时记录变快与变慢的档位。
+
+真机矩阵另有 `scripts/run_quality_matrix.py`，它需要独占声卡并逐组合协商采样率与缓冲。本机 WASAPI 共享端点只协商 48 kHz，16 个组合里只有 2 个能测——**被设备明文拒绝的组合必须逐个记为拒绝，不能写成「通过」或悄悄跳过**（[quality-matrix-0.27.0.json](reports/quality-matrix-0.27.0.json)）。
+
+Motion／Chaos／Macro 沿用 `Anyvoc-v0.16-Lfo-Motion-Demo.wav`、`Anyvoc-v0.17-Chaos-Demo.wav`、`Anyvoc-v0.19-Macro-Demo.wav` 的包内名称，内容必须由 **本版正式程序重新渲染**。0.27.0 的四份重渲染与冻结 `0.20.4` 同名文件逐字节相同（`3140a289`／`29a826a0`／`4885d2a3`／`1d5e9aa5`），具体状态见第 1 节；不得覆盖 0.20.3 候选和更早证据或发行目录。
 
 **音频通过标准：**命令退出 0，长度/声道/采样率/位深符合约定，无意外静音或 PCM 满幅样本。三个必需演示均为 960,000 帧、48 kHz、24-bit、双声道。Chaos 两段各 10 秒，第 9 秒松键；宏演示四段各 5 秒，每段第 4 秒松键；均用 20 ms 淡入、100 ms 淡出。宏四段使用同一 Prism Handle 基础、C4、力度 0.75、保存 Macro1=0.4 和 master=0.42，固定增益，不逐段归一化。第 0/1 段只增加一条 LFO1 输入路由；后两段更改了明确的路由组合，不能称为单变量对照。LFO1 为 Trigger Triangle 0.4 Hz、Unipolar、Amount 0.4；Pan 路由的 LFO2 为 1.2 Hz、Amount 0.65；末段 Macro8 base=0.1，Macro1→8 为 0.5、Macro8→1 为 0.2。
 
@@ -144,7 +165,7 @@ $validator = Join-Path $repoRoot 'tools/pluginval/pluginval.exe'
 $bundle = Join-Path $repoRoot 'build/Anyvoc_artefacts/Release/VST3/Anyvoc.vst3'
 $validationDir = Join-Path $runDir 'pluginval'
 New-Item -ItemType Directory -Force -Path $validationDir | Out-Null
-$validatorArgs = '--strictness-level 5 --validate "{0}"' -f $bundle
+$validatorArgs = '--strictness-level 10 --random-seed 0x1cb5a5 --validate "{0}"' -f $bundle
 $validationProcess = Start-Process -FilePath $validator -ArgumentList $validatorArgs `
     -WindowStyle Hidden -Wait -PassThru `
     -RedirectStandardOutput (Join-Path $validationDir 'pluginval.txt') `
@@ -154,7 +175,7 @@ Get-Content -LiteralPath (Join-Path $validationDir 'pluginval.txt')
 Get-Content -LiteralPath (Join-Path $validationDir 'pluginval-stderr.txt')
 ```
 
-**通过标准：**进程正常结束、退出码 0，完整验证日志明确显示预期 Anyvoc 版本、strictness 5、正确模块路径，最后为 `SUCCESS`，没有失败或超时；保存随机种子与日志。无日志、空日志、仅启动成功或只写出插件名称均为“未完成”，不是通过。失败时保留随机种子复现。不要通过排除失败测试或降低 strictness 消除问题。若另用 Steinberg SDK validator，应单独记工具版本和结果；未运行就不能声称通过。
+**通过标准：**进程正常结束、退出码 0，完整验证日志明确显示预期 Anyvoc 版本、strictness 10（`--random-seed 0x1cb5a5`）、正确模块路径，最后为 `SUCCESS`，没有失败或超时；保存随机种子与日志。无日志、空日志、仅启动成功或只写出插件名称均为“未完成”，不是通过。失败时保留随机种子复现。不要通过排除失败测试或降低 strictness 消除问题。若另用 Steinberg SDK validator，应单独记工具版本和结果；未运行就不能声称通过。
 
 ## 5. 独立版人工验收
 
@@ -343,8 +364,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Macro benchmark failed to complete' }
 |---|---|---|
 | 版本一致 | 源码提交、构建日志、两个二进制 FileVersion 与 SHA-256 | 版本不符、混用旧模块、未构建的功能混入文档 |
 | 回归 | 六套测试零失败（Engine／Processor／Wavetable／SFZ／PresetLibrary／Spectral）、失败后的修复与复测记录 | 未解释失败、删除断言、无依据放宽容差 |
-| 参数兼容 | 0.26.0 完整保留前 **1375** 个参数的定义和顺序并在尾部追加 4 个 schema-21 参数（`mpeEnabled`／`mpeBendRange`／`mpeLowerMembers`／`mpeUpperMembers`，共 **1379**），调制源从 25 个追加到 **28** 个（`MPE Bend`／`MPE Slide`／`MPE Pressure`）；0.25.5 的前 1371 个与尾部 4 个 schema-20 参数（`arpMode`／`arpSync`／`arpSwing`／`clipEnabled`，共 **1375**）；0.25.0 的前 1338 个与尾部 33 个 schema-19 参数（8 个 `fxSlotN` 槽位 + `eqLow`／`eqMid`／`eqHigh`／`eqMidFreq` + 5 个 `comp*` + 5 个 `phaser*` + 5 个 `bus*` 路由 + 3 个 `busNLevel` + 3 个 `busNSend`，共 **1371**）；0.24.0 的前 1326 个与尾部 12 个 schema-18 参数（`oscNSpectral`／`SpectralSpeed`／`SpectralFormant`／`SpectralTilt`，共 1338）；0.23.5 的前 1323 个与尾部 3 个 schema-17 参数（`oscNMultisample`，共 1326）；其上各版同样零重排；`oscNMode` 全程仍为三项；旧 33 点仍为 **0.01** 步长 | 以工具精度为由改宿主范围、重排/重用 ID、给 `oscNMode` 加第四项改变旧归一化映射，或改变旧映射 |
-| 状态兼容 | schema18 必需全部参数（尾部 12 个频谱参数按默认补齐，`oscNSpectral` 落 false 故第五态不会自己亮起）；schema17 必需全部参数（尾部 3 个多采样开关按默认补齐）；schema16 缺少它们时补 false；schema15 缺少 3 个 HQ 开关按默认补齐；schema14 缺少 64 个扩展参数时补 false/0；schema1–13 缺少宏目标尾参数时补 false/0；未来 schema19 和损坏/重复/缺失当前字段、坏 `<SAMPLEMAP>`（索引越界／键区反向／坏 loop 文本／坏 base64）、坏 `<SPECTRAL>`（缺音频／帧数越界／采样率越界／重复标记）原子拒绝；`.anyvoc`/工程保留整条 21 字段路由、素材、`<SAMPLEMAP>` 的嵌入 WAV、`<ZONE ampeg>` 逐区域包络与声音 | 损坏状态部分覆盖声音、旧内嵌素材丢失，或把 `.anycurve` 混同完整音色 |
+| 参数兼容 | 0.27.0 完整保留前 **1379** 个参数的定义和顺序并在尾部追加 5 个参数（`filterModel`／`filter2Model`，hint 22；`qualityTier`／`renderQualityTier`／`sampleRateInvariance`，hint 23，共 **1384**），28 个调制源与 68 个目标零重排；0.26.0 的前 1375 个与尾部 4 个 schema-21 参数（`mpeEnabled`／`mpeBendRange`／`mpeLowerMembers`／`mpeUpperMembers`，共 **1379**），调制源 25→**28**；0.25.5 的前 1371 个与尾部 4 个 schema-20 参数（`arpMode`／`arpSync`／`arpSwing`／`clipEnabled`，共 **1375**）；0.25.0 的前 1338 个与尾部 33 个 schema-19 参数（8 个 `fxSlotN` 槽位 + `eqLow`／`eqMid`／`eqHigh`／`eqMidFreq` + 5 个 `comp*` + 5 个 `phaser*` + 5 个 `bus*` 路由 + 3 个 `busNLevel` + 3 个 `busNSend`，共 **1371**）；0.24.0 的前 1326 个与尾部 12 个 schema-18 参数（`oscNSpectral`／`SpectralSpeed`／`SpectralFormant`／`SpectralTilt`，共 1338）；0.23.5 的前 1323 个与尾部 3 个 schema-17 参数（`oscNMultisample`，共 1326）；其上各版同样零重排；`oscNMode` 全程仍为三项；旧 33 点仍为 **0.01** 步长 | 以工具精度为由改宿主范围、重排/重用 ID、给 `oscNMode` 加第四项改变旧归一化映射，或改变旧映射 |
+| 状态兼容 | schema22 必需全部参数（尾部 2 个滤波模型与 3 个质量参数按默认补齐，即 SVF + Normal + 开关关，旧声音不变）；schema18 必需全部参数（尾部 12 个频谱参数按默认补齐，`oscNSpectral` 落 false 故第五态不会自己亮起）；schema17 必需全部参数（尾部 3 个多采样开关按默认补齐）；schema16 缺少它们时补 false；schema15 缺少 3 个 HQ 开关按默认补齐；schema14 缺少 64 个扩展参数时补 false/0；schema1–13 缺少宏目标尾参数时补 false/0；未来 schema24 和损坏/重复/缺失当前字段、坏 `<SAMPLEMAP>`（索引越界／键区反向／坏 loop 文本／坏 base64）、坏 `<SPECTRAL>`（缺音频／帧数越界／采样率越界／重复标记）原子拒绝；`.anyvoc`/工程保留整条 21 字段路由、素材、`<SAMPLEMAP>` 的嵌入 WAV、`<ZONE ampeg>` 逐区域包络与声音 | 损坏状态部分覆盖声音、旧内嵌素材丢失，或把 `.anycurve` 混同完整音色 |
 | 工厂与默认声音 | 0.19 的 28 个工厂预设及序号不变；本轮四个 demo 需与冻结 **0.20.3 Windows 候选 ZIP** 的原始成员逐字节比较；可另用真实旧 EXE 新渲染 Legacy，保留各自来源及结果 | 静音、重排旧预设、用当前 WAV 假作旧基线或无说明更新基线 |
 | ARP 所有权 | 七组独立手写 MIDI 音频参考、旧逻辑失败及修复后全套证据；跨通道踏板、重复键、局部控制器和时序／生命周期均符合[合同](ARPEGGIATOR.md) | 通道串扰、提前松键、Gate 被踏板吞掉、清错通道、取消后幽灵音或只用两个相同错误实现互相对比 |
 | 宏目标与有效值 | 保留全部八宏独立声音参考、主/AUX 一致快照、生命周期、reset pending、路由与回调回归；原生与性能结果分开 | 用 UI 本地计算代替实际快照、EV 写回 base/历史、旧声部泄漏 |

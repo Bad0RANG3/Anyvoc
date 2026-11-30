@@ -1,20 +1,20 @@
 # Anyvoc 路线图
 
-更新：2026-12-01。**当前源码 0.26.0 为 Stage 4C 完整 MPE：接入 MPE Zone 划分（通道 1 与 16 是 Master、2–15 是 Member，Lower／Upper 各自可分配成员数）、每音符弯音范围 12／24／48／96 半音（默认 ±48），并把 Per-Note Pitch Bend、Slide／CC 74 与 Pressure／Channel Aftertouch 暴露成三个每音符调制源；抢来或复用的声部在按下瞬间表达值归零，关掉 MPE 时 `0xE0`、`0xD0` 与 CC 74 的行为与 0.25.5 逐字节相同。宿主参数 1,375→1,379、状态 schema 20→21、调制源 25→28，前 1,375 个参数与全部历史目标零重排；正式 Release、281 组 CTest、pluginval strictness 5、四演示与 27 份缓存回归字节对比、98 张界面预览、包完整性校验均已通过。** 原生演奏、真人听音、真实 MPE 控制器与外接 MIDI 仍须独立补齐。详见[0.26.0 验证](VALIDATION-0.26.0.md)与[MPE 合同](MPE.md)。
+更新：2026-12-01。**当前源码 0.27.0 为 Stage 5 音质精炼与多采样率稳定性：把单一的 SVF 滤波器扩成 7 种模型（`SVF` 仍是默认值 0 且逐字未改），把渲染成本拆成 Draft／Normal／High 三档（High 在 Drive 级引入 4× 过采样），并把三段时间窗从「固定样本数」改成可选按采样率缩放；宿主参数 1,379→1,384、状态 schema 21→22（滤波模型）→23（质量档位），前 1,379 个参数与全部历史目标零重排；正式 Release、290 组 CTest、pluginval strictness 10、四演示与 27 份缓存回归字节对比、98 张界面预览、包完整性校验均已通过。** 原生演奏、真人听音、真实 MPE 控制器、44.1／88.2／96 kHz 声卡与外接 MIDI 仍须独立补齐。详见[0.27.0 验证](VALIDATION-0.27.0.md)、[滤波模型](FILTERS.md)与[质量档位](QUALITY.md)。
 
 优先让初学者在独立版中完成选音色、演奏、调音、撤销和保存，再扩展音色设计能力与 DAW 工作流程。
 
 长期参考 Serum 2 的功能与操作体验，但 Anyvoc 尚未达到完整等价，不支持 Serum 预设，也没有证明声音或算法相同。本路线不承诺日期：实现、验证和发行包齐备，才算完成对应交付范围。
 
-## 当前状态：0.26.0 完整 MPE
+## 当前状态：0.27.0 音质精炼与多采样率稳定性
 
-Stage 4A 做三件事。其一，**八槽机架**：原来的 Drive／Chorus／Delay／Reverb 四个固定级升成 8 个槽位，每槽可选 Off、Drive、Chorus、Delay、Reverb、EQ、Compressor、Phaser；槽位 1 先跑、槽位 8 最后，空槽直接跳过。新增的三段参数 EQ（低频搁架／中频峰值／高频搁架，0 dB 时塌成逐位直通）、立体声联动压缩器（阈值／比率／起振／释放／补偿）与近似 Phaser 都是独立可放进任意槽位的级。其二，**改序不爆音也不需要延迟补偿**：拖动槽位时引擎把新旧两条链各跑一份，在 5 ms（48 kHz 下 240 样本）内线性交叉淡化，`setLatencySamples` 仍是 0，`getTailLengthSeconds()` 改为按当前槽位里实际存在的 Delay／Reverb 计算。其三，**三条效果总线**：每个声源（Osc A／B／C、Sub、Noise）与滤波输出可选 Main、Bus 1 或 Bus 2，每条总线有自己的电平（0…2）与「过机架」发送量（0…1），因此可以全串行、全并行或任意混合，在机架之后、master 软限幅之前汇合。
+Stage 5 做四件事。其一，**七种滤波模型**：`filterModelSvf`（值 **0**）就是 0.26.0 的原始 SVF，函数名 `processLegacy`，一行未改；尾部追加 `Ladder`（四极零延迟反馈梯形，逐极 `tanh` 限幅）、`Notch`、`Peak`、`Allpass`、`Formant`（三带并联，中心 `cutoff * {2.4, 3.9, 5.6}`）、`Comb`。切换模型的瞬间 `FilterNetwork::transition()` 重置积分器。其二，**三档质量**：`Draft` 控制网格 32 样本并强制线性读核、`Normal` 16 样本、`High` 8 样本且在 Drive 级走 4× 过采样；`renderQualityTier` 可让离线渲染强制另一档。其三，**采样率不变性开关**：三段时间窗可按 `sampleRate / 48000` 缩放，默认关（＝固定样本数，逐字节保旧）。其四，**界面**：新增 `QualityPanel` 覆盖层，`FilterResponse` 曲线按 `filterModel` 画出不同形状。
 
-**向下兼容**：默认槽位仍是 `{Drive, Chorus, Delay, Reverb, Off, Off, Off, Off}`，新实例、旧工程与 28 个工厂音色开箱即旧顺序；Drive 的应用点从 `synthSample` 搬到机架（算术逐字保留），而**声部输出必须仍然只累加一次**——把它拆成「总线贡献 + retrigger tail」两次浮点累加后，27 份缓存回归立刻出现 18/21168 个样本差 1 ULP（首个差异样本全在 3564–3672），因为浮点加法不满足结合律。这处缺陷是本版最久才定位的，改回一次累加后逐字节复原。
+**向下兼容**：`filterModel`／`filter2Model` 默认 SVF、`qualityTier` 默认 Normal、`renderQualityTier` 默认 −1（跟随）、`sampleRateInvariance` 默认 false，故旧工程、旧预设、旧自动化曲线渲染出的样本与 0.26.0 逐字节一致——四份演示 SHA-256 仍是 `3140a289`／`29a826a0`／`4885d2a3`／`1d5e9aa5`，27 份缓存回归 `audio_bytes_exact: true`。
 
-宿主参数 1,338→**1,371**，状态 schema 18→**19**，前 1,338 个参数与 0–67 号目标零重排。**`oscNMode` 仍是三项**。新参数全部在尾部：8 个 `fxSlot1..8` 槽位选择、`eqLow`／`eqMid`／`eqHigh`／`eqMidFreq`、5 个 `comp*`、5 个 `phaser*`、5 个 `bus*` 路由、3 个 `busNLevel`、3 个 `busNSend`。schema 17／18 旧状态按默认值补齐，补齐后的默认槽位恰好就是旧串联顺序。
+宿主参数 1,379→**1,384**，状态 schema 21→**22**→**23**，前 1,379 个参数、28 个调制源与 68 个目标零重排。新参数全部在尾部：hint 22 的 2 个滤波模型，hint 23 的 `qualityTier`／`renderQualityTier`／`sampleRateInvariance`。schema 22 及更早的旧状态按默认值补齐，补齐后恰好是旧声音。
 
-正式无插桩 Release、**281 组 CTest（83／159／12／8／6／13）**、pluginval strictness 5（`--random-seed 0x1cb5a5`）、四演示与 27 份缓存回归对冻结 0.20.4 的逐字节对比、98 张界面预览均已通过；本版**未新增实机采集**：沿用 0.25.0 的八槽满载 + 三总线 60 秒记录（`process` 均值 0.5574 ms、p99 0.9077 ms、预算 5.333 ms、超预算 0 次，见[实机记录](REALTIME-0.25.0.md)）；MPE 逐音符表达尚无实机数据。**云端 CI 已登记**：head `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`（281 组 + 20／12／7／27 项自检，[GITHUB-CI-0.26.0.md](GITHUB-CI-0.26.0.md)）；此前是 0.25.5 的 head `ec12251370d0` 运行 [`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396)（278 组 + 20／12／7／27 项自检，[GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)），0.25.0 的 `cf3bb4c6` 运行 `46417383741`（274 组，[GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）与 0.24.0 的 `38204c43` 运行 `46375884843`（[GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)）。权威包校验结果为包外 `dist/Anyvoc-0.26.0-PackageVerification.json`。
+正式无插桩 Release、**290 组 CTest（90／161／12／8／6／13）**、pluginval **strictness 10**（`--random-seed 0x1cb5a5 --validate-in-process`）、四演示与 27 份缓存回归对冻结 0.20.4 的逐字节对比、98 张界面预览均已通过；定量报告四份（56 个频响 case、12 个混叠 case、三档耗时、16 组合真机矩阵）。本版**未新增声卡采集**：沿用 0.25.0 的八槽满载 + 三总线 60 秒记录（`process` 均值 0.5574 ms、p99 0.9077 ms、预算 5.333 ms、超预算 0 次，见[实机记录](REALTIME-0.25.0.md)）；**High 档 60 秒声卡采集与 44.1／88.2／96 kHz 声卡实测均未做**。**云端 CI 尚未登记**：head 未推送，运行号待补（对照 0.26.0 的 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`，281 组）。权威包校验结果为包外 `dist/Anyvoc-0.27.0-PackageVerification.json`。
 
 **时间线必须被逐样本证明，而不是靠听**：新增用例断言 120 BPM 下每个 gate 落在 `startPpq × 6000` 样本 ±1、120→180 BPM 变速后门继续且单调、反向 Seek 后同时发声 ≤ 1、停播后 4096 样本静音、Cancel 后切回 Free 仍发声；Clip 侧断言窗口边界 `soundingCount()` 精确、`releaseAll()` 只发仍在发声的那些、编辑 → Undo/Redo → 保存重开一致。**教训**：`maximumSample` 是窗口最后一个样本编号而不是样本数，传错会让所有偏移被夹到同一处。**所有权表必须证明不误伤**：`claim()` 只在首位认领时返回 true、`release()` 只在最后一位离开时返回 true，外部 MIDI 逐事件转发因而永不被静音。
 [0.24.0 的频谱声源](VALIDATION-0.24.0.md)、[0.23.0 的音质与波表编辑升级](VALIDATION-0.23.0.md)、[0.22.0 的扩展调制目标](VALIDATION-0.22.0.md)、[0.21.0 的实时优化](VALIDATION-0.21.0.md)与 [0.20.4 的有界 MIDI 存储修复](VALIDATION-0.20.4.md)独立冻结在各自记录中；[a956 CI](GITHUB-CI-0.20.3.md) 等历史结论只适用于对应提交，不覆盖本版。
@@ -80,11 +80,17 @@ Stage 4A 做三件事。其一，**八槽机架**：原来的 Drive／Chorus／D
 | Clip 与琶音 | 统一音符所有权、事件调度、宿主 seek/loop；先复现间歇性琶音／踏板持续音问题 | 固定事件参考覆盖变速、停止、循环、踏板、模式切换，不丢 note-off；片段保存重开一致。 |
 | MPE | 每音符身份、通道分配、弯音范围、抢音与连奏规则 | 和弦中控制不串音，释放后不遗留状态；合成 MIDI 和真实控制器分别记录，普通 MIDI 保持兼容。 |
 
-### P4：音质与实时效率
+### P4：音质与实时效率（**0.27.0 已交付第一轮**）
 
 扩充滤波器、非线性处理、抗混叠与质量档位；持续优化复杂曲率、颗粒、高 Unison 和密集路由。严重稳定性问题随版本修复，不等待此阶段。
 
 完成条件：频响、脉冲、频谱和瞬态独立参考；44.1/48/96 kHz 与不同缓冲下记录回调峰值、CPU、内存和延迟。说明质量改进及代价，离线平均速度不等于实时无掉音。
+
+**0.27.0 已交付**：七种滤波模型（56 个频响 case，最坏截止点误差 0.000355054／最坏通带平坦度 1.09262 dB／最坏阻带斜率比 0.002563）、三档质量与 Drive 级 4× 过采样（12 个混叠 case：Draft ≡ Normal 逐位相同，High 在 Drive 级 44.1 kHz **+12.07 dB**，其余 ±0.035 dB）、离线耗时比 Draft **0.945×**／High **1.152×**、采样率缩放开关（27 份冻结缓存：48 kHz 9／9 逐字节一致，44.1 kHz 与 96 kHz 0／9）。合同见[滤波模型](FILTERS.md)与[质量档位](QUALITY.md)，数据在 `docs/reports/`。
+
+**仍缺**：Warp／FM／Fold 级没有过采样；只有 **4×**，没有 2×／8×；44.1／88.2／96 kHz 没有逐字节证据（只有开关后的定性一致）；真机矩阵本机 WASAPI 只协商到 48 kHz（16 组合里 2 measured／14 refused）；High 档没有 60 秒声卡采集；滤波模型与质量档位的手工听音未做。
+
+**历史教训（0.25.0，仍适用）**：把声部输出拆成「总线贡献 + retrigger tail」两次浮点累加会让 27 份缓存回归出现 18/21168 个样本差 **1 ULP**（首个差异样本全在 3564–3672），因为浮点加法不满足结合律；必须只累加一次。
 
 ### P5：DAW 与其他平台
 

@@ -9,6 +9,7 @@
 #include <limits>
 #include <mutex>
 #include <tuple>
+#include <juce_dsp/juce_dsp.h>
 
 namespace anyvoc
 {
@@ -528,19 +529,60 @@ struct StateVariableFilter
 {
     float ic1 = 0.0f, ic2 = 0.0f;
     float a1 = 1.0f, a2 = 0.0f, a3 = 0.0f, damping = 1.0f;
-    void set (float hz, float resonance, double sampleRate)
+    // Every Stage 5 model past the legacy one owns private state here. None of
+    // it is read unless that model is the active one, so an untouched program
+    // renders the exact samples it did before the models existed.
+    std::array<float, 4> ladder {};
+    float ladderGain = 0.0f, ladderFeedback = 0.0f;
+    std::array<float, 3> bandIc1 {}, bandIc2 {}, bandA1 {}, bandA2 {}, bandA3 {};
+    // filterModelCount and the model ids live in SynthEngine.h so the host
+    // parameter list can name them.
+    std::array<float, 4> bandGain {};
+    std::array<float, 3> bandRatio {};
+
+    void set (float hz, float resonance, double sampleRate, int model = 0)
     {
         const float g = std::tan (pi * hz / static_cast<float> (sampleRate));
         damping = 2.0f - 1.94f * resonance;
         a1 = 1.0f / (1.0f + g * (g + damping));
         a2 = g * a1;
         a3 = g * a2;
+        if (model == filterModelLadder)
+        {
+            // Zero-delay feedback: the loop is solved from the integrator
+            // states themselves, so it needs no delayed sample and stays
+            // exact while the cutoff is swept at audio rate.
+            ladderGain = g / (1.0f + g);
+            ladderFeedback = juce::jlimit (0.0f, 4.2f, 4.0f * resonance);
+        }
+        else if (model == filterModelFormant || model == filterModelComb)
+        {
+            const bool formant = model == filterModelFormant;
+            const float limit = static_cast<float> (sampleRate) * 0.45f;
+            bandRatio = formant ? std::array<float, 3> { 2.4f, 3.9f, 5.6f }
+                                : std::array<float, 3> { 2.0f, 3.0f, 4.0f };
+            bandGain = formant ? std::array<float, 4> { 0.52f, 0.38f, 0.26f, 0.17f }
+                                : std::array<float, 4> { 0.48f, 0.30f, 0.20f, 0.13f };
+            for (size_t band = 0; band < 3; ++band)
+            {
+                const float centre = juce::jmin (hz * bandRatio[band], limit);
+                const float bandG = std::tan (pi * centre / static_cast<float> (sampleRate));
+                bandA1[band] = 1.0f / (1.0f + bandG * (bandG + damping));
+                bandA2[band] = bandG * bandA1[band];
+                bandA3[band] = bandG * bandA2[band];
+            }
+        }
     }
+
     void copyCoefficients (const StateVariableFilter& other)
     {
         a1 = other.a1; a2 = other.a2; a3 = other.a3; damping = other.damping;
+        ladderGain = other.ladderGain; ladderFeedback = other.ladderFeedback;
+        bandA1 = other.bandA1; bandA2 = other.bandA2; bandA3 = other.bandA3;
+        bandGain = other.bandGain; bandRatio = other.bandRatio;
     }
-    float process (float x, int type)
+
+    float processLegacy (float x, int type)
     {
         const float v3 = x - ic2;
         const float v1 = a1 * ic1 + a2 * v3;
@@ -548,6 +590,61 @@ struct StateVariableFilter
         ic1 = 2.0f * v1 - ic1;
         ic2 = 2.0f * v2 - ic2;
         return type == 1 ? x - damping * v1 - v2 : (type == 2 ? v1 : v2);
+    }
+
+    float processLadder (float x, int type)
+    {
+        const float G = ladderGain;
+        const float G2 = G * G, G3 = G2 * G, G4 = G3 * G;
+        const float k = ladderFeedback;
+        const float passive = (1.0f - G) * (G3 * ladder[0] + G2 * ladder[1] + G * ladder[2] + ladder[3]);
+        // The feedback is soft-limited so a driven self-oscillation saturates
+        // instead of diverging, which is the whole point of the model.
+        const float fourth = juce::jlimit (-12.0f, 12.0f, (G4 * x + passive) / (1.0f + k * G4));
+        float stem = x - k * std::tanh (fourth);
+        std::array<float, 4> tap {};
+        for (size_t pole = 0; pole < 4; ++pole)
+        {
+            const float v = (stem - ladder[pole]) * G;
+            tap[pole] = v + ladder[pole];
+            ladder[pole] = juce::jlimit (-12.0f, 12.0f, tap[pole] + v);
+            stem = tap[pole];
+        }
+        return type == 1 ? x - 4.0f * tap[0] + 6.0f * tap[1] - 4.0f * tap[2] + tap[3]
+                         : (type == 2 ? 4.0f * (tap[1] - tap[2]) : std::tanh (tap[3]));
+    }
+
+    float processBands (float x)
+    {
+        float sum = bandGain[0] * ic2;
+        for (size_t band = 0; band < 3; ++band)
+        {
+            const float v3 = x - bandIc2[band];
+            const float v1 = bandA1[band] * bandIc1[band] + bandA2[band] * v3;
+            const float v2 = bandIc2[band] + bandA2[band] * bandIc1[band] + bandA3[band] * v3;
+            bandIc1[band] = 2.0f * v1 - bandIc1[band];
+            bandIc2[band] = 2.0f * v2 - bandIc2[band];
+            sum += bandGain[band + 1] * v1;
+        }
+        return sum;
+    }
+
+    float process (float x, int type, int model)
+    {
+        if (model == filterModelSvf) return processLegacy (x, type);
+        if (model == filterModelLadder) return processLadder (x, type);
+        if (model == filterModelFormant || model == filterModelComb) return processBands (x);
+        const float v3 = x - ic2;
+        const float v1 = a1 * ic1 + a2 * v3;
+        const float v2 = ic2 + a2 * ic1 + a3 * v3;
+        ic1 = 2.0f * v1 - ic1;
+        ic2 = 2.0f * v2 - ic2;
+        // Notch, peak and all-pass are mixes of the two integrators the
+        // legacy filter already runs, so they cost one add and one multiply.
+        const float low = v2, band = v1, high = x - damping * v1 - v2;
+        if (model == filterModelNotch) return low + high;
+        if (model == filterModelPeak) return low - high;
+        return x - 2.0f * damping * band;
     }
 };
 
@@ -586,14 +683,14 @@ struct WarpDcBlocker
 struct FilterTopology
 {
     std::array<bool, 2> enabled { true, false };
-    std::array<int, 2> type {}, slope {};
+    std::array<int, 2> type {}, model {}, slope {};
     std::array<int, 5> routes {};
     int routing = 0;
 
     bool operator== (const FilterTopology& other) const
     {
-        return enabled == other.enabled && type == other.type && slope == other.slope
-            && routes == other.routes && routing == other.routing;
+        return enabled == other.enabled && type == other.type && model == other.model
+            && slope == other.slope && routes == other.routes && routing == other.routing;
     }
     bool operator!= (const FilterTopology& other) const { return ! (*this == other); }
 };
@@ -602,6 +699,7 @@ FilterTopology filterTopology (const SynthSettings& settings)
 {
     return { { settings.filterEnabled, settings.filter2Enabled },
              { settings.filterType, settings.filter2Type },
+             { settings.filterModel, settings.filter2Model },
              { settings.filterSlope, settings.filter2Slope },
              settings.filterRoutes, settings.filterRouting };
 }
@@ -615,15 +713,15 @@ struct StereoFilter
         for (auto& stage : left) stage.copyCoefficients (coefficients);
         for (auto& stage : right) stage.copyCoefficients (coefficients);
     }
-    StereoSignal process (StereoSignal input, bool enabled, int type, int slope)
+    StereoSignal process (StereoSignal input, bool enabled, int type, int slope, int model)
     {
         if (! enabled) return input;
-        input.left = left[0].process (input.left, type);
-        input.right = right[0].process (input.right, type);
+        input.left = left[0].process (input.left, type, model);
+        input.right = right[0].process (input.right, type, model);
         if (slope != 0)
         {
-            input.left = left[1].process (input.left, type);
-            input.right = right[1].process (input.right, type);
+            input.left = left[1].process (input.left, type, model);
+            input.right = right[1].process (input.right, type, model);
         }
         return input;
     }
@@ -652,8 +750,10 @@ struct FilterNetwork
                 changedGroups[static_cast<size_t> (next.routes[source])] = true;
             }
         // A frozen unused path must never resurrect an earlier source's ringing.
-        // Order changes also alter the input history of the shared filter pair.
-        if (changedGroups[0] || previous.routing != next.routing) both = {};
+        // Order changes also alter the input history of the shared filter pair,
+        // and a new model cannot inherit integrators that belonged to another.
+        if (changedGroups[0] || previous.routing != next.routing
+            || previous.model[0] != next.model[0] || previous.model[1] != next.model[1]) both = {};
         if (changedGroups[1]) exclusive[0] = StereoFilter {};
         if (changedGroups[2]) exclusive[1] = StereoFilter {};
         for (size_t filter = 0; filter < 2; ++filter)
@@ -695,7 +795,8 @@ struct FilterNetwork
         }
         auto apply = [&] (StereoFilter& filter, StereoSignal input, size_t index)
         {
-            return filter.process (input, topology.enabled[index], topology.type[index], topology.slope[index]);
+            return filter.process (input, topology.enabled[index], topology.type[index],
+                                    topology.slope[index], topology.model[index]);
         };
         StereoSignal a {}, b {}, shared {};
         if (used[1]) a = apply (exclusive[0], groups[1], 0);
@@ -891,6 +992,8 @@ SynthSettings sanitise (SynthSettings s)
     s.master = finiteClamp (s.master, 0.0f, 1.0f, 0.65f);
     s.filterType = juce::jlimit (0, 2, s.filterType);
     s.filter2Type = juce::jlimit (0, 2, s.filter2Type);
+    s.filterModel = juce::jlimit (0, static_cast<int> (filterModelCount) - 1, s.filterModel);
+    s.filter2Model = juce::jlimit (0, static_cast<int> (filterModelCount) - 1, s.filter2Model);
     s.filterRouting = juce::jlimit (0, 2, s.filterRouting);
     s.filterSlope = juce::jlimit (0, 1, s.filterSlope);
     s.filter2Slope = juce::jlimit (0, 1, s.filter2Slope);
@@ -957,6 +1060,9 @@ SynthSettings sanitise (SynthSettings s)
     for (auto& route : s.busRoute) route = juce::jlimit (0, 2, route);
     for (auto& level : s.busLevel) level = juce::jlimit (0.0f, 2.0f, level);
     for (auto& send : s.busRackSend) send = juce::jlimit (0.0f, 1.0f, send);
+    s.qualityTier = juce::jlimit (0, static_cast<int> (qualityTierCount) - 1, s.qualityTier);
+    s.renderQualityTier = s.renderQualityTier < 0 ? -1
+        : juce::jlimit (0, static_cast<int> (qualityTierCount) - 1, s.renderQualityTier);
     return s;
 }
 }
@@ -1136,6 +1242,12 @@ struct FxChain
     RackBiquad lowShelf, midBand, highShelf;
     RackCompressor compressor;
     RackPhaser phaser;
+    // The High tier evaluates the Drive saturation four times per sample. The
+    // oversampler only exists once that tier has been selected, so the Normal
+    // and Draft tiers keep the pre-0.27.0 allocation and arithmetic.
+    std::unique_ptr<juce::dsp::Oversampling<float>> driveOversampler;
+    juce::AudioBuffer<float> driveInput, driveOutput;
+    int driveOverFactor = 1;
 
     void prepare (double sampleRate, int maxBlock)
     {
@@ -1148,6 +1260,33 @@ struct FxChain
         chorus.setFeedback (0.08f);
         reverb.setSampleRate (sampleRate);
         compressor.set (0.0f, 4.0f, 0.01f, 0.15f, 0.0f, sampleRate);
+        configureDriveOversampling (juce::jmax (1, maxBlock));
+    }
+
+    // Rebuilds the Drive oversampler for a tier. Normal and Draft release it so
+    // the audio path is the plain per-sample tanh again.
+    void configureDriveOversampling (int maxBlock, int factor = 1)
+    {
+        if (factor <= 1)
+        {
+            driveOversampler.reset();
+            driveOverFactor = 1;
+            return;
+        }
+
+        if (driveOversampler != nullptr && driveOverFactor == factor)
+        {
+            driveOversampler->initProcessing (static_cast<size_t> (maxBlock));
+            return;
+        }
+
+        driveOverFactor = factor;
+        driveOversampler = std::make_unique<juce::dsp::Oversampling<float>> (
+            2, static_cast<size_t> (factor == 2 ? 1 : 2),
+            juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
+        driveOversampler->initProcessing (static_cast<size_t> (maxBlock));
+        driveInput.setSize (2, maxBlock * 4, false, false, true);
+        driveOutput.setSize (2, maxBlock * 4, false, false, true);
     }
 
     void reset()
@@ -1163,6 +1302,7 @@ struct FxChain
         highShelf = RackBiquad {};
         compressor.reset();
         phaser.reset();
+        if (driveOversampler != nullptr) driveOversampler->reset();
     }
 };
 
@@ -1190,7 +1330,11 @@ public:
         fxCrossfade.setSize (2, maxBlock, false, false, true);
         busDry.setSize (2, maxBlock, false, false, true);
         busWet.setSize (2, maxBlock, false, false, true);
-        for (auto& chain : chains) chain.prepare (sampleRate, maxBlock);
+        for (auto& chain : chains)
+        {
+            chain.prepare (sampleRate, maxBlock);
+            chain.configureDriveOversampling (maxBlock, driveOversamplingFactor());
+        }
         fxFadeRemaining = 0;
         fxFadeLength = juce::jmax (1, (int) std::lround (sampleRate * 0.005));
         appliedOrder = target.fxSlots;
@@ -1244,6 +1388,7 @@ public:
         smooth = target;
         publishMacroSnapshot();
         snapFilterTopology();
+        applyQualityToChains();
         snapWarpModes();
         ageCounter = 0;
         for (auto& chain : chains) chain.reset();
@@ -1399,7 +1544,7 @@ public:
     {
         // Retain only a short output ramp, never old note ownership or envelopes.
         // Note-offs from the previous mode therefore cannot revive a fallback note.
-        const float oldTail = static_cast<float> (modeTailRemaining) / 64.0f;
+        const float oldTail = static_cast<float> (modeTailRemaining) / static_cast<float> (fadeLength());
         for (auto& tail : modeTails) { tail.left *= oldTail; tail.right *= oldTail; }
         for (auto& voice : voices)
         {
@@ -1427,7 +1572,7 @@ public:
         v.currentNote = v.targetNote = static_cast<double> (note);
         v.noteHz = 440.0f * std::exp2 ((static_cast<float> (note) - 69.0f) / 12.0f);
         v.tailLeft = tailL; v.tailRight = tailR;
-        v.tailRemaining = (tailL != 0.0f || tailR != 0.0f) ? 64 : 0;
+        v.tailRemaining = (tailL != 0.0f || tailR != 0.0f) ? fadeLength() : 0;
         for (size_t o = 0; o < 3; ++o)
         {
             const auto& settings = target.osc[o];
@@ -2332,7 +2477,8 @@ public:
             const float cutoffA = juce::jlimit (20.0f, juce::jmin (22000.0f, sr * 0.45f),
                 smooth.cutoff * std::exp2 (smooth.filterEnv * filterEnvelope * 6.0f + mod[1] * 5.0f
                                           + keyOctaves * effKeyTrackA));
-            v.filterCoefficients[0].set (cutoffA, juce::jlimit (0.0f, 1.0f, smooth.resonance + mod[9]), sampleRate);
+            v.filterCoefficients[0].set (cutoffA, juce::jlimit (0.0f, 1.0f, smooth.resonance + mod[9]),
+                                         sampleRate, filterTopologies[filterBank].model[0]);
         }
         if ((groups & filterBControl) != 0)
         {
@@ -2341,7 +2487,8 @@ public:
             const float cutoffB = juce::jlimit (20.0f, juce::jmin (22000.0f, sr * 0.45f),
                 smooth.filter2Cutoff * std::exp2 (smooth.filter2Env * filterEnvelope * 6.0f + mod[8] * 5.0f
                                                 + keyOctaves * effKeyTrackB));
-            v.filterCoefficients[1].set (cutoffB, juce::jlimit (0.0f, 1.0f, smooth.filter2Resonance + mod[10]), sampleRate);
+            v.filterCoefficients[1].set (cutoffB, juce::jlimit (0.0f, 1.0f, smooth.filter2Resonance + mod[10]),
+                                         sampleRate, filterTopologies[filterBank].model[1]);
         }
         for (auto& bank : v.filterBanks) bank.set (v.filterCoefficients);
         for (auto& busBanks : v.busFilterBanks)
@@ -2367,7 +2514,7 @@ public:
         state = SampleOscillator {};
         const auto& settings = smooth.osc[oscillator];
         state.mode = settings.mode; state.loop = settings.sampleLoop; state.reverse = settings.sampleReverse;
-        state.oldLeft = oldLeft; state.oldRight = oldRight; state.fadeRemaining = 64;
+        state.oldLeft = oldLeft; state.oldRight = oldRight; state.fadeRemaining = fadeLength();
         state.oldTap = oldTap;
         voice.zoneSample[oscillator] = nullptr;
         voice.zoneRootNote[oscillator] = 60.0;
@@ -2455,8 +2602,10 @@ public:
             if (audible)
                 readPlayback (*source, state.position[index], state.lower, state.upper,
                               state.loop, state.reverse, l, r, settings.highQuality);
-            const float attack = juce::jmin (1.0f, static_cast<float> (state.age[index]) / 64.0f);
-            if (state.age[index] < 64) ++state.age[index];
+            const auto attackLength = fadeLength();
+            const float attack = juce::jmin (1.0f, static_cast<float> (state.age[index])
+                                                       / static_cast<float> (attackLength));
+            if (state.age[index] < attackLength) ++state.age[index];
             left += l * voice.gainLeft[oscillator][index] * attack;
             right += r * voice.gainRight[oscillator][index] * attack;
             if (tap != nullptr) *tap += (l + r) * 0.5f * attack / static_cast<float> (settings.unison);
@@ -2672,7 +2821,7 @@ public:
         {
             voice.warpMip[oscillator][bank].value = voice.warpMip[oscillator][bank].target = 0.0f;
             // Keep the original no-warp loop, including its sum and RNG-independent order.
-            auto read = settings.highQuality ? readTableHigh : readTable;
+            auto read = settings.highQuality && ! draftTables() ? readTableHigh : readTable;
             for (int unison = 0; unison < settings.unison; ++unison)
             {
                 const auto index = static_cast<size_t> (unison);
@@ -2744,7 +2893,7 @@ public:
             }
             return { sample, crossReference };
         };
-        auto readBase = settings.highQuality ? readTableHigh : readTable;
+        auto readBase = settings.highQuality && ! draftTables() ? readTableHigh : readTable;
         for (int unison = 0; unison < settings.unison; ++unison)
         {
             const auto index = static_cast<size_t> (unison);
@@ -2921,7 +3070,7 @@ public:
             if (v.controlCounter-- <= 0)
             {
                 updateVoiceControl (v, mod, filterEnvelope);
-                v.controlCounter = 15;
+                v.controlCounter = controlInterval() - 1;
             }
             else if ((fastControlMask | v.macroControlFlushMask) != 0)
                 updateVoiceControl (v, mod, filterEnvelope, fastControlMask | v.macroControlFlushMask);
@@ -3024,7 +3173,8 @@ public:
                 auto& oscillator = v.sampleOsc[o];
                 if (oscillator.fadeRemaining > 0)
                 {
-                    const float previous = static_cast<float> (oscillator.fadeRemaining--) / 64.0f;
+                    const float previous = static_cast<float> (oscillator.fadeRemaining--)
+                    / static_cast<float> (fadeLength());
                     oscLeft = oscLeft * (1.0f - previous) + oscillator.oldLeft * previous;
                     oscRight = oscRight * (1.0f - previous) + oscillator.oldRight * previous;
                     if (tap != nullptr) *tap = *tap * (1.0f - previous) + oscillator.oldTap * previous;
@@ -3124,7 +3274,7 @@ public:
                 // where the voice is and published as the last sample too: the
                 // release path snapshots lastLeft/lastRight, and dropping the
                 // tail here would silence the end of a retriggered note.
-                const float fade = static_cast<float> (v.tailRemaining--) / 64.0f;
+                const float fade = static_cast<float> (v.tailRemaining--) / static_cast<float> (fadeLength());
                 const size_t tailBus = static_cast<size_t> (juce::jlimit (0, 2, smooth.busRoute[0]));
                 const float tailLevel = juce::jlimit (0.0f, 2.0f, smooth.busLevel[tailBus]);
                 voiceBus[tailBus].left += v.tailLeft * fade * tailLevel;
@@ -3146,7 +3296,7 @@ public:
         if (warpFadeFinished) refreshCrossModActivity();
         if (modeTailRemaining > 0)
         {
-            const float fade = static_cast<float> (modeTailRemaining--) / 64.0f;
+            const float fade = static_cast<float> (modeTailRemaining--) / static_cast<float> (fadeLength());
             const float mainLevel = juce::jlimit (0.0f, 2.0f, smooth.busLevel[0]);
             for (const auto& tail : modeTails)
             {
@@ -3199,7 +3349,13 @@ public:
 
     void renderRange (juce::AudioBuffer<float>& output, int start, int length, int totalOutputSamples)
     {
-        const int sliceLimit = hasGlobalFxMod ? juce::jmin (16, maxBlock) : maxBlock;
+        // The chorus and reverb parameters are only recomputed on the control
+    // grid, which is a time window: keep it at sixteen samples per 48 kHz so a
+    // high-rate session hears the same modulation speed as a 48 kHz one.
+    const int controlSlice = target.sampleRateInvariance
+        ? juce::jmax (1, static_cast<int> (std::lround (16.0 * sampleRate / 48000.0)))
+        : 16;
+    const int sliceLimit = hasGlobalFxMod ? juce::jmin (controlSlice, maxBlock) : maxBlock;
         while (length > 0)
         {
             const int count = juce::jmin (sliceLimit, length);
@@ -3326,6 +3482,45 @@ public:
         switch (type)
         {
             case fxDrive:
+                // The High tier evaluates the saturation on a four-times
+                // oversampled grid so a hard, fast drive does not fold its own
+                // harmonics back into the audio band. Per-sample gain is held
+                // across the oversampled group it belongs to, so the control
+                // schedule stays exactly the one the other tiers use.
+                if (chain.driveOversampler != nullptr && count > 0
+                    && count <= chain.driveInput.getNumSamples())
+                {
+                    auto* inputLeft = chain.driveInput.getWritePointer (0);
+                    auto* inputRight = chain.driveInput.getWritePointer (1);
+                    for (int i = 0; i < count; ++i)
+                    {
+                        inputLeft[i] = left[i];
+                        inputRight[i] = right[i];
+                    }
+                    const juce::dsp::AudioBlock<const float> inputBlock (
+                        chain.driveInput.getArrayOfReadPointers(), 2, static_cast<size_t> (count));
+                    auto up = chain.driveOversampler->processSamplesUp (inputBlock);
+                    const int factor = juce::jmax (1, chain.driveOverFactor);
+                    const auto upSamples = static_cast<int> (up.getNumSamples());
+                    for (size_t channel = 0; channel < up.getNumChannels(); ++channel)
+                    {
+                        auto* data = up.getChannelPointer (channel);
+                        for (int j = 0; j < upSamples; ++j)
+                        {
+                            const int source = juce::jmin (count - 1, j / factor);
+                            data[j] = std::tanh (data[j] * driveGain[source]) * driveCompensation[source];
+                        }
+                    }
+                    auto downBlock = juce::dsp::AudioBlock<float> (chain.driveOutput)
+                        .getSubBlock (0, static_cast<size_t> (count));
+                    chain.driveOversampler->processSamplesDown (downBlock);
+                    for (int i = 0; i < count; ++i)
+                    {
+                        left[i] = downBlock.getSample (0, static_cast<size_t> (i));
+                        right[i] = downBlock.getSample (1, static_cast<size_t> (i));
+                    }
+                    break;
+                }
                 for (int i = 0; i < count; ++i)
                 {
                     left[i] = std::tanh (left[i] * driveGain[i]) * driveCompensation[i];
@@ -3646,8 +3841,71 @@ public:
         }
     } publishedMacros;
     double transportBpm = 120.0, transportPpq = 0.0;
-    double renderPpq = 0.0; // Fractional beat avoids loss of tiny sample deltas at huge PPQ.
+    double renderPpq = 0.0; // Fractional beat loses tiny sample deltas at huge PPQ.
     bool transportPlaying = false, transportHasPpq = false;
+    bool offlineRendering = false;
+
+    // The render tier applies when the host bounces offline and the program
+    // asked for a separate one; a negative render tier follows the live one.
+    int effectiveQualityTier() const noexcept
+    {
+        if (offlineRendering && target.renderQualityTier >= 0)
+            return juce::jlimit (0, static_cast<int> (qualityTierCount) - 1, target.renderQualityTier);
+        return juce::jlimit (0, static_cast<int> (qualityTierCount) - 1, target.qualityTier);
+    }
+
+    // Samples between control updates. Sixteen samples at 48 kHz is the
+    // reference the pre-0.27.0 engine ran, so a Normal program at 48 kHz still
+    // renders the exact same samples; Draft halves that control rate and High
+    // doubles it. The interval is scaled by the sample rate because it is a
+    // time window, not a sample count: left as a fixed count, a 96 kHz session
+    // would sweep the filter, the pan and the pitch twice as fast as a 48 kHz
+    // one and the same patch would not sound the same.
+    int controlInterval() const noexcept
+    {
+        int base = 16;
+
+        switch (effectiveQualityTier())
+        {
+            case qualityDraft: base = 32; break;
+            case qualityHigh: base = 8; break;
+            default: break;
+        }
+
+        if (! target.sampleRateInvariance)
+            return base;
+
+        return juce::jmax (1, static_cast<int> (std::lround (static_cast<double> (base) * sampleRate / 48000.0)));
+    }
+
+    bool draftTables() const noexcept { return effectiveQualityTier() == qualityDraft; }
+
+    // Crossfades (sample-oscillator mode changes, retrigger tails, mono mode
+    // tails, granular attack) were counted in samples since the first release.
+    // Sixty-four samples is 1.33 ms at 48 kHz but only 0.67 ms at 96 kHz, so
+    // the same patch clicks differently per sample rate. Scale the window by
+    // the rate instead; 48 kHz gives exactly sixty-four, so old renders keep
+    // their samples.
+    int fadeLength() const noexcept
+    {
+        if (! target.sampleRateInvariance)
+            return 64;
+
+        return juce::jmax (1, static_cast<int> (std::lround (64.0 * sampleRate / 48000.0)));
+    }
+
+    // High oversamples the Drive stage four times; every other tier runs the
+    // plain per-sample saturation the pre-0.27.0 engine ran.
+    int driveOversamplingFactor() const noexcept
+    {
+        return effectiveQualityTier() == qualityHigh ? 4 : 1;
+    }
+
+    void applyQualityToChains()
+    {
+        const auto factor = driveOversamplingFactor();
+        for (auto& chain : chains) chain.configureDriveOversampling (maxBlock, factor);
+    }
     uint64_t ageCounter = 0;
     uint32_t rng = 0x51f15e5u;
     std::shared_ptr<const Wavetable> factory;
@@ -3691,6 +3949,8 @@ void SynthEngine::setSettings (const SynthSettings& settings)
     const auto previousOsc = impl->target.osc;
     const auto previousShapes = impl->target.lfoShape, previousModes = impl->target.lfoMode;
     const auto previousRoutes = impl->target.routes;
+    const int previousQuality = impl->target.qualityTier;
+    const int previousRenderQuality = impl->target.renderQualityTier;
     impl->target = sanitise (settings);
     impl->preserveMacroRoutePermutation (previousRoutes);
     for (size_t o = 0; o < 3; ++o)
@@ -3713,6 +3973,8 @@ void SynthEngine::setSettings (const SynthSettings& settings)
             }
         }
     impl->prepareModulationRoutes();
+    if (previousQuality != impl->target.qualityTier || previousRenderQuality != impl->target.renderQualityTier)
+        impl->applyQualityToChains();
     if (previousVoiceMode != impl->target.voiceMode) impl->changeVoiceMode();
     if (impl->firstSettingsAfterPrepare)
     {
@@ -3724,6 +3986,16 @@ void SynthEngine::setSettings (const SynthSettings& settings)
     impl->updateEnvelopeRates();
     if (std::none_of (impl->voices.begin(), impl->voices.end(), [] (const auto& voice) { return voice.active; }))
         impl->publishMacroSnapshot();
+}
+
+int SynthEngine::getControlInterval() const noexcept { return impl->controlInterval(); }
+int SynthEngine::getFadeLength() const noexcept { return impl->fadeLength(); }
+
+void SynthEngine::setOfflineRendering (bool offline)
+{
+    if (impl->offlineRendering == offline) return;
+    impl->offlineRendering = offline;
+    impl->applyQualityToChains();
 }
 
 void SynthEngine::setTransport (double bpm, double ppq, bool playing, bool hasPpq)
