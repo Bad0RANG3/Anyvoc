@@ -10,7 +10,13 @@ namespace anyvoc
 inline constexpr std::size_t modulationRouteCount = 32;
 inline constexpr std::size_t lfoCount = 10;
 inline constexpr std::size_t macroCount = 8;
-inline constexpr std::size_t modulationSourceCount = 25;
+// MPE expression occupies the three slots after Macro 8. They are appended,
+// never inserted: a project that never touches MPE stores the same source ids
+// it always did, and the route sanitiser simply accepts three more values.
+inline constexpr int mpeBendSource = 25;
+inline constexpr int mpeSlideSource = 26;
+inline constexpr int mpePressureSource = 27;
+inline constexpr std::size_t modulationSourceCount = 28;
 inline constexpr std::size_t legacyModulationDestinationCount = 36;
 inline constexpr std::size_t extendedModulationDestinationFirst = 36;
 inline constexpr std::size_t extendedModulationDestinationCount = 32;
@@ -80,7 +86,12 @@ inline constexpr int macroIndexForSource (int source)
          : source >= 21 && source <= 24 ? source - 17 : -1;
 }
 
-inline constexpr bool isNaturalBipolarSource (int source) { return lfoIndexForSource (source) >= 0; }
+// Bend is centred at rest, so it is bipolar like an LFO. Slide and pressure
+// only ever rise from zero, so they stay unipolar.
+inline constexpr bool isNaturalBipolarSource (int source)
+{
+    return lfoIndexForSource (source) >= 0 || source == mpeBendSource;
+}
 
 struct ModRoute
 {

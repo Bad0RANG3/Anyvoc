@@ -1,12 +1,12 @@
 # Anyvoc 路线图
 
-更新：2026-11-30。**当前源码 0.25.5 为 Stage 4B 宿主锁相琶音器与内置 Clip：琶音器改为按宿主 PPQ 网格判置位（Swing 推迟奇数置位、暂停／Seek／Loop 折返先收再排），补齐 Up／Down／Up-Down／Random／Order 五种取音模式，新增按拍计时的内置 Clip（512 音符上限、随 `.anyvoc` 保存、进撤销历史），并让 ARP 与 Clip 共用一张音符所有权引用计数表。宿主参数 1,371→1,375、状态 schema 19→20，前 1,371 个参数与全部历史目标零重排；正式 Release、278 组 CTest、pluginval strictness 5、四演示与 27 份缓存回归字节对比、97 张界面预览、包完整性校验均已通过。** 原生演奏、真人听音与外接 MIDI 仍须独立补齐。详见[0.25.5 验证](VALIDATION-0.25.5.md)、[Clip 与所有权合同](CLIP.md)与[琶音器约定](ARPEGGIATOR.md)。
+更新：2026-12-01。**当前源码 0.26.0 为 Stage 4C 完整 MPE：接入 MPE Zone 划分（通道 1 与 16 是 Master、2–15 是 Member，Lower／Upper 各自可分配成员数）、每音符弯音范围 12／24／48／96 半音（默认 ±48），并把 Per-Note Pitch Bend、Slide／CC 74 与 Pressure／Channel Aftertouch 暴露成三个每音符调制源；抢来或复用的声部在按下瞬间表达值归零，关掉 MPE 时 `0xE0`、`0xD0` 与 CC 74 的行为与 0.25.5 逐字节相同。宿主参数 1,375→1,379、状态 schema 20→21、调制源 25→28，前 1,375 个参数与全部历史目标零重排；正式 Release、281 组 CTest、pluginval strictness 5、四演示与 27 份缓存回归字节对比、98 张界面预览、包完整性校验均已通过。** 原生演奏、真人听音、真实 MPE 控制器与外接 MIDI 仍须独立补齐。详见[0.26.0 验证](VALIDATION-0.26.0.md)与[MPE 合同](MPE.md)。
 
 优先让初学者在独立版中完成选音色、演奏、调音、撤销和保存，再扩展音色设计能力与 DAW 工作流程。
 
 长期参考 Serum 2 的功能与操作体验，但 Anyvoc 尚未达到完整等价，不支持 Serum 预设，也没有证明声音或算法相同。本路线不承诺日期：实现、验证和发行包齐备，才算完成对应交付范围。
 
-## 当前状态：0.25.5 宿主锁相琶音器与内置 Clip
+## 当前状态：0.26.0 完整 MPE
 
 Stage 4A 做三件事。其一，**八槽机架**：原来的 Drive／Chorus／Delay／Reverb 四个固定级升成 8 个槽位，每槽可选 Off、Drive、Chorus、Delay、Reverb、EQ、Compressor、Phaser；槽位 1 先跑、槽位 8 最后，空槽直接跳过。新增的三段参数 EQ（低频搁架／中频峰值／高频搁架，0 dB 时塌成逐位直通）、立体声联动压缩器（阈值／比率／起振／释放／补偿）与近似 Phaser 都是独立可放进任意槽位的级。其二，**改序不爆音也不需要延迟补偿**：拖动槽位时引擎把新旧两条链各跑一份，在 5 ms（48 kHz 下 240 样本）内线性交叉淡化，`setLatencySamples` 仍是 0，`getTailLengthSeconds()` 改为按当前槽位里实际存在的 Delay／Reverb 计算。其三，**三条效果总线**：每个声源（Osc A／B／C、Sub、Noise）与滤波输出可选 Main、Bus 1 或 Bus 2，每条总线有自己的电平（0…2）与「过机架」发送量（0…1），因此可以全串行、全并行或任意混合，在机架之后、master 软限幅之前汇合。
 
@@ -14,7 +14,7 @@ Stage 4A 做三件事。其一，**八槽机架**：原来的 Drive／Chorus／D
 
 宿主参数 1,338→**1,371**，状态 schema 18→**19**，前 1,338 个参数与 0–67 号目标零重排。**`oscNMode` 仍是三项**。新参数全部在尾部：8 个 `fxSlot1..8` 槽位选择、`eqLow`／`eqMid`／`eqHigh`／`eqMidFreq`、5 个 `comp*`、5 个 `phaser*`、5 个 `bus*` 路由、3 个 `busNLevel`、3 个 `busNSend`。schema 17／18 旧状态按默认值补齐，补齐后的默认槽位恰好就是旧串联顺序。
 
-正式无插桩 Release、**278 组 CTest（82／157／12／8／6／13）**、pluginval strictness 5（seed `0x1cb5a5`）、四演示与 27 份缓存回归对冻结 0.20.4 的逐字节对比、97 张界面预览均已通过；本版**未新增实机采集**：沿用 0.25.0 的八槽满载 + 三总线 60 秒记录（`process` 均值 0.5574 ms、p99 0.9077 ms、预算 5.333 ms、超预算 0 次，见[实机记录](REALTIME-0.25.0.md)）；Clip／ARP 调度尚无实机数据。**云端 CI 已在 head `ec12251370d0` 登记**（运行 [`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396)，278 组 + 20／12／7／27 项自检，[GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)）；此前是 0.25.0 的 `cf3bb4c6` 运行 `46417383741`（274 组，[GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）与 0.24.0 的 `38204c43` 运行 `46375884843`（[GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)）。权威包校验结果为包外 `dist/Anyvoc-0.25.5-PackageVerification.json`。
+正式无插桩 Release、**281 组 CTest（83／159／12／8／6／13）**、pluginval strictness 5（`--random-seed 0x1cb5a5`）、四演示与 27 份缓存回归对冻结 0.20.4 的逐字节对比、98 张界面预览均已通过；本版**未新增实机采集**：沿用 0.25.0 的八槽满载 + 三总线 60 秒记录（`process` 均值 0.5574 ms、p99 0.9077 ms、预算 5.333 ms、超预算 0 次，见[实机记录](REALTIME-0.25.0.md)）；MPE 逐音符表达尚无实机数据。**云端 CI 待本轮推送后登记**；此前是 0.25.5 的 head `ec12251370d0` 运行 [`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396)（278 组 + 20／12／7／27 项自检，[GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)），0.25.0 的 `cf3bb4c6` 运行 `46417383741`（274 组，[GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）与 0.24.0 的 `38204c43` 运行 `46375884843`（[GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)）。权威包校验结果为包外 `dist/Anyvoc-0.26.0-PackageVerification.json`。
 
 **时间线必须被逐样本证明，而不是靠听**：新增用例断言 120 BPM 下每个 gate 落在 `startPpq × 6000` 样本 ±1、120→180 BPM 变速后门继续且单调、反向 Seek 后同时发声 ≤ 1、停播后 4096 样本静音、Cancel 后切回 Free 仍发声；Clip 侧断言窗口边界 `soundingCount()` 精确、`releaseAll()` 只发仍在发声的那些、编辑 → Undo/Redo → 保存重开一致。**教训**：`maximumSample` 是窗口最后一个样本编号而不是样本数，传错会让所有偏移被夹到同一处。**所有权表必须证明不误伤**：`claim()` 只在首位认领时返回 true、`release()` 只在最后一位离开时返回 true，外部 MIDI 逐事件转发因而永不被静音。
 [0.24.0 的频谱声源](VALIDATION-0.24.0.md)、[0.23.0 的音质与波表编辑升级](VALIDATION-0.23.0.md)、[0.22.0 的扩展调制目标](VALIDATION-0.22.0.md)、[0.21.0 的实时优化](VALIDATION-0.21.0.md)与 [0.20.4 的有界 MIDI 存储修复](VALIDATION-0.20.4.md)独立冻结在各自记录中；[a956 CI](GITHUB-CI-0.20.3.md) 等历史结论只适用于对应提交，不覆盖本版。
@@ -75,6 +75,7 @@ Stage 4A 做三件事。其一，**八槽机架**：原来的 Drive／Chorus／D
 | 工作 | 前置条件 | 怎样判断完成 |
 | --- | --- | --- |
 | 演奏工作流：宿主锁相琶音器与内置 Clip（**0.25.5 已交付**） | 琶音器锁相、五种取音模式、Swing、内置 Clip 与统一音符所有权 | Oracle 式事件比对、片段持久化、零残留 note-off。**0.25.5 已交付**：PPQ 网格判置位、Swing、Up／Down／Up-Down／Random／Order、按拍计时的 Clip + `<CLIP>` 持久化 + 撤销历史、ARP／Clip 所有权表；**外部 MIDI 与屏幕键盘尚未纳入引用计数**，见验证报告第四节第 4 条。 |
+| 每音符表达：完整 MPE（**0.26.0 已交付**） | 明确通道分区、弯音范围、每音符表达维度与抢音规则 | 三 member 通道和弦逐样本零串音、抢音无旧值残留、关闭 MPE 时普通 MIDI 1.0 逐字一致。**0.26.0 已交付**：通道 1／16 为 Master（只跑全局弯音与普通通道号消息）、2–15 为 Member，Lower／Upper 各自可分配成员数（合计 ≤ 15）；每音符弯音范围 12／24／48／96 半音，默认 ±48；`0xE0`、CC 74 与 `0xD0` 在 member 通道上分别落到 **Per-Note Pitch Bend**（双极，id 25）、**Slide**（单极，id 26）与 **Pressure**（单极，id 27）三个新调制源；`initialiseVoice` 的 `v = Voice {}` 是抢音归零的完整机制，`releaseVoice()` 有意不清表达值以保留 Release 尾巴。**仍缺**：MPE 配置文件（PIC）导入导出、主通道弯音范围单独可配、Slide 只认 CC 74、Pressure 只认 Channel Aftertouch、Zone 计数不可重叠、弯音走直通曲线、真实 MPE 控制器与 DAW 手感验收、三个表达维度的独立界面。见[MPE 合同](MPE.md)与[0.26.0 验证](VALIDATION-0.26.0.md)。 |
 | 效果总线和可重排链（**0.25.0 已交付**） | 明确增益、反馈、尾音、延迟补偿、实例状态与实时图切换 | 用脉冲核对路由和延迟；旁通、排序、保存重开、多实例隔离通过，记录高负载。**0.25.0 已交付**：八槽位可重排机架（Drive／Chorus／Delay／Reverb／三段 EQ／压缩器／Phaser）、空槽真旁通、5 ms 交叉淡化、`setLatencySamples(0)`、按槽位计算的 `getTailLengthSeconds()`、Main／Bus 1／Bus 2 三条总线（独立电平与机架发送量）、顺序与旁通的数学证明用例、状态往返与双实例隔离用例、真实声卡 60 秒八槽满载采集（0 次超预算）。**仍缺**：拖拽手柄（现为下拉框）、OTT、压缩器膝与侧链、经典陷波 Phaser 与独立 Flanger、多于三条的总线、重排期间峰值 CPU 与持续发声中反复重排的长期数据。见[效果机架合同](FX_RACK.md)与[0.25.0 验证](VALIDATION-0.25.0.md)。 |
 | Clip 与琶音 | 统一音符所有权、事件调度、宿主 seek/loop；先复现间歇性琶音／踏板持续音问题 | 固定事件参考覆盖变速、停止、循环、踏板、模式切换，不丢 note-off；片段保存重开一致。 |
 | MPE | 每音符身份、通道分配、弯音范围、抢音与连奏规则 | 和弦中控制不串音，释放后不遗留状态；合成 MIDI 和真实控制器分别记录，普通 MIDI 保持兼容。 |

@@ -474,8 +474,9 @@ private:
 juce::String modulationSourceName (int source)
 {
     const juce::StringArray names { "Off", "LFO 1", "LFO 2", "Filter Env", "Velocity", "Mod Wheel", "Macro 1", "Macro 2", "Macro 3", "Macro 4",
-        "LFO 3", "LFO 4", "LFO 5", "LFO 6", "LFO 7", "LFO 8", "LFO 9", "LFO 10", "Amp Env", "Env 3", "Env 4", "Macro 5", "Macro 6", "Macro 7", "Macro 8" };
-    return names[juce::jlimit (0, 24, source)];
+        "LFO 3", "LFO 4", "LFO 5", "LFO 6", "LFO 7", "LFO 8", "LFO 9", "LFO 10", "Amp Env", "Env 3", "Env 4", "Macro 5", "Macro 6", "Macro 7", "Macro 8",
+        "MPE Bend", "MPE Slide", "MPE Pressure" };
+    return names[juce::jlimit (0, static_cast<int> (anyvoc::modulationSourceCount) - 1, source)];
 }
 
 juce::Colour modulationSourceColour (int source)
@@ -484,6 +485,11 @@ juce::Colour modulationSourceColour (int source)
     if (source >= 21 && source <= 24) return source % 2 == 0 ? lilac : mint;
     if (source == 1 || source == 3 || source == 7 || source == 9) return mint;
     if (source == 2 || source == 6 || source == 8 || source == 18) return lilac;
+    // The three per-note dimensions read as one family: bend follows the pitch
+    // colour, slide and pressure the level colour, so a matrix full of MPE
+    // routes is legible at a glance.
+    if (source == anyvoc::mpeBendSource) return blue;
+    if (source == anyvoc::mpeSlideSource || source == anyvoc::mpePressureSource) return orange;
     return blue;
 }
 
@@ -903,7 +909,10 @@ public:
         const std::array<int, 4> envelopeSources { 18, 3, 19, 20 };
         for (int i = 0; i < 4; ++i) add (envelopeSources[(size_t) i], 184 + i * 188, 296, 174);
         for (int i = 0; i < 8; ++i) add (i < 4 ? i + 6 : i + 17, 184 + (i % 4) * 188, 361 + (i / 4) * 34, 174);
-        add (4, 184, 460, 174); add (5, 372, 460, 174);
+        add (4, 184, 460, 130); add (5, 322, 460, 130);
+        add (anyvoc::mpeBendSource, 460, 460, 130);
+        add (anyvoc::mpeSlideSource, 598, 460, 130);
+        add (anyvoc::mpePressureSource, 736, 460, 130);
     }
     void select (int source) { for (auto& chip : chips) chip->selectSource (source); }
     bool hitTest (int x, int y) override { return juce::Rectangle<int> (24, 117, 1076, 461).contains (x, y); }
@@ -912,11 +921,11 @@ public:
     {
         g.setColour (background.withAlpha (0.82f)); g.fillRoundedRectangle (24, 117, 1076, 461, 12);
         drawCard (g, { 154, 117, 812, 461 }, "MODULATION SOURCES", "", mint);
-        drawText (g, "10 LFOs  /  4 envelopes  /  8 macros  /  performance", { 430, 132, 410, 25 }, 10, secondaryText);
+        drawText (g, "10 LFOs  /  4 envelopes  /  8 macros  /  performance  /  3 MPE", { 420, 132, 420, 25 }, 10, secondaryText);
         drawText (g, "LFOS", { 184, 174, 748, 17 }, 10, mint, true);
         drawText (g, "ENVELOPES", { 184, 273, 748, 17 }, 10, blue, true);
         drawText (g, "MACROS", { 184, 338, 748, 17 }, 10, lilac, true);
-        drawText (g, "PERFORMANCE", { 184, 437, 748, 17 }, 10, orange, true);
+        drawText (g, "PERFORMANCE  /  MPE EXPRESSION", { 184, 437, 748, 17 }, 10, orange, true);
         drawText (g, "Click a source to select its modulation rings. Drag a chip onto a target knob to add a route.", { 184, 517, 748, 22 }, 11, primaryText);
         drawText (g, "The keyboard remains available below. DONE returns to your sound.", { 184, 546, 748, 18 }, 10.5f, secondaryText);
     }
@@ -1059,7 +1068,9 @@ public:
         : processor (p), route (routeIn), auxiliary (auxiliaryIn), caption (std::move (captionIn))
     {
         const auto id = "mod" + juce::String (route + 1) + (auxiliary ? "AuxSource" : "Source");
-        for (int source = 0; source <= 24; ++source)
+        // MPE expression closes the list, so the selector always offers every
+        // source the modulation matrix can actually read.
+        for (int source = 0; source < static_cast<int> (anyvoc::modulationSourceCount); ++source)
             box.addItem (auxiliary && source == 0 ? "None" : modulationSourceName (source), source + 1);
         box.setComponentID (id + suffix); box.setTitle (caption);
         box.setTooltip (tip + " Macro sources use the voice's effective value, including incoming modulation from the previous audio sample. Different notes may have different values.");
@@ -5466,6 +5477,133 @@ private:
 // project can now carry a clip. Both live behind the ARPEGGIATOR button so the
 // synth page keeps its layout: the page is a plain overlay with the same card
 // geometry as the stage editor.
+// Stage 4C: MPE lives behind one button on the synth page. The panel states
+// the channel plan as a picture because a zone mistake is almost always a
+// channel mistake, and it keeps the MIDI 1.0 story visible: with the switch
+// off, nothing here changes how the instrument answers a plain MIDI keyboard.
+class MpePanel final : public juce::Component
+{
+public:
+    explicit MpePanel (AnyvocAudioProcessor& p)
+        : processor (p),
+          bendRange (p, "mpeBendRange", "BEND RANGE", juce::StringArray { "12 semitones", "24 semitones", "48 semitones", "96 semitones" },
+                     "How far one note can bend. MPE controllers expect 48 semitones unless you change it here.")
+    {
+        setBounds (0, 0, designWidth, designHeight);
+        setComponentID ("mpePanel");
+        setTitle ("MPE zones and per-note expression");
+
+        done.setButtonText ("DONE"); done.setComponentID ("mpeDone"); done.setBounds (990, 132, 92, 29);
+        done.setTooltip ("Close the MPE editor. Your changes are already part of the current sound.");
+        done.onClick = [this] { setVisible (false); };
+        done.setWantsKeyboardFocus (false);
+        addAndMakeVisible (done);
+
+        mpeEnable.setButtonText ("MPE"); mpeEnable.setComponentID ("mpeEnabled");
+        mpeEnable.setBounds (60, 200, 116, 25);
+        mpeEnable.setClickingTogglesState (true);
+        mpeEnable.setTooltip ("On: member channels carry their own bend, slide and pressure. Off: every note is plain MIDI 1.0.");
+        mpeAttachment = std::make_unique<SoundButtonAttachment> (processor, "mpeEnabled", mpeEnable);
+        addAndMakeVisible (mpeEnable);
+
+        addAndMakeVisible (bendRange); bendRange.setBounds (60, 258, 172, 46);
+        bendRange.box.setComponentID ("mpeBendRangeChoice");
+        bendRange.box.setTitle ("Per-note bend range");
+
+        addKnob (lowerMembers, "mpeLowerMembers", "LOWER", "Member channels in the lower zone, counting up from channel 2.",
+                 orange, { 276, 226, 96, 92 });
+        addKnob (upperMembers, "mpeUpperMembers", "UPPER", "Member channels in the upper zone, counting down from channel 15.",
+                 orange, { 384, 226, 96, 92 });
+
+        refresh();
+    }
+
+    void open() { refresh(); setVisible (true); toFront (false); }
+
+    void refresh()
+    {
+        // A zone size only means something while MPE is on, so the controls
+        // grey out rather than silently doing nothing.
+        const bool on = value (processor, "mpeEnabled") > 0.5f;
+        for (auto* control : { static_cast<juce::Component*> (&bendRange), static_cast<juce::Component*> (lowerMembers.get()),
+                               static_cast<juce::Component*> (upperMembers.get()) })
+            control->setEnabled (on), control->setAlpha (on ? 1.0f : 0.4f);
+        repaint();
+    }
+
+    bool hitTest (int x, int y) override { return juce::Rectangle<int> (24, 117, 1076, 461).contains (x, y); }
+
+    void paint (juce::Graphics& g) override
+    {
+        drawCard (g, { 24, 117, 1076, 461 }, "MPE  /  PER-NOTE EXPRESSION", "", orange);
+        drawText (g, "ZONES", { 60, 180, 300, 16 }, 9.5f, orange, true, juce::Justification::centredLeft);
+        drawText (g, "CHANNEL PLAN", { 500, 180, 400, 16 }, 9.5f, orange, true, juce::Justification::centredLeft);
+
+        const bool on = value (processor, "mpeEnabled") > 0.5f;
+        const int lower = juce::jlimit (0, anyvoc::mpeMaximumMemberChannels, (int) value (processor, "mpeLowerMembers"));
+        const int upper = juce::jlimit (0, anyvoc::mpeMaximumMemberChannels - lower, (int) value (processor, "mpeUpperMembers"));
+
+        // One cell per MIDI channel, drawn left to right, so an overlap or a
+        // gap in the plan is visible without reading the numbers.
+        const juce::Rectangle<int> strip { 500, 208, 582, 44 };
+        for (int channel = 1; channel <= 16; ++channel)
+        {
+            const float x = (float) strip.getX() + (float) (channel - 1) * (float) strip.getWidth() / 16.0f;
+            const float width = (float) strip.getWidth() / 16.0f;
+            const juce::Rectangle<float> cell { x + 1.0f, (float) strip.getY(), width - 2.0f, (float) strip.getHeight() };
+            const bool lowerMember = on && channel >= 2 && channel <= 1 + lower;
+            const bool upperMember = on && channel >= 16 - upper && channel <= 15;
+            const bool master = channel == 1 || channel == 16;
+            g.setColour (lowerMember ? mint.withAlpha (0.24f) : upperMember ? blue.withAlpha (0.24f) : insetColour);
+            g.fillRoundedRectangle (cell, 5.0f);
+            g.setColour (master ? orange : borderColour);
+            g.drawRoundedRectangle (cell.reduced (0.5f), 5.0f, master ? 1.4f : 1.0f);
+            drawText (g, juce::String (channel), cell.toNearestInt(), 9.5f,
+                      lowerMember ? mint : upperMember ? blue : master ? orange : secondaryText, master,
+                      juce::Justification::centred);
+        }
+        drawText (g, "MASTER", { 500, 256, 60, 14 }, 8.5f, orange, true, juce::Justification::centredLeft);
+        drawText (g, on ? juce::String ("Lower zone: channels 2-") + juce::String (1 + lower)
+                          + "   /   upper zone: " + (upper == 0 ? juce::String ("off") : juce::String (16 - upper) + "-15")
+                          : "MPE is off: channels 2-15 answer plain MIDI 1.0 like any other keyboard.",
+                  { 500, 276, 582, 18 }, 10, secondaryText);
+        drawText (g, on ? juce::String ("One note per member channel, each with its own bend up to ")
+                          + juce::String (anyvoc::mpeBendRangeSemitones ((int) value (processor, "mpeBendRange"))) + " semitones."
+                          : "Switch MPE on to split the keyboard into a lower and an upper zone.",
+                  { 500, 300, 582, 18 }, 10, secondaryText);
+
+        drawText (g, "BEND", { 60, 366, 300, 16 }, 9.5f, orange, true, juce::Justification::centredLeft);
+        const juce::StringArray routes { "Per-note pitch bend", "Slide / CC 74", "Pressure / channel aftertouch" };
+        for (int i = 0; i < 3; ++i)
+            drawText (g, routes[i], { 60, 386 + i * 22, 300, 18 }, 10.5f, on ? primaryText : secondaryText);
+
+        drawText (g, "ZONE follows the MPE convention: channel 1 is the lower master, channel 16 the upper master, "
+                     "and the two member ranges never overlap. BEND RANGE belongs to the controller, not to the "
+                     "sound, so 48 is the default until your hardware says otherwise. The three expression "
+                     "dimensions are modulation sources: assign them like an LFO to move any destination per note.",
+                  { 60, 466, 1022, 60 }, 10, secondaryText);
+        if (! on)
+            drawText (g, "With MPE off every incoming note is MIDI 1.0: channel pressure and one global bend still reach the sound.",
+                      { 60, 530, 1022, 18 }, 10, orange);
+    }
+
+private:
+    void addKnob (std::unique_ptr<Knob>& slot, const char* id, juce::String caption, juce::String tip,
+                  juce::Colour accent, juce::Rectangle<int> bounds)
+    {
+        slot = std::make_unique<Knob> (processor, id, std::move (caption), std::move (tip), Unit::integer, accent);
+        addAndMakeVisible (*slot);
+        slot->setBounds (bounds);
+        slot->slider.setComponentID (id);
+    }
+
+    AnyvocAudioProcessor& processor;
+    juce::TextButton done, mpeEnable;
+    Choice bendRange;
+    std::unique_ptr<Knob> lowerMembers, upperMembers;
+    std::unique_ptr<SoundButtonAttachment> mpeAttachment;
+};
+
 class ClipPanel final : public juce::Component
 {
 public:
@@ -5641,6 +5779,8 @@ public:
         addChildComponent (*rackPanel);
         clipPanel = std::make_unique<ClipPanel> (processor);
         addChildComponent (*clipPanel);
+        mpePanel = std::make_unique<MpePanel> (processor);
+        addChildComponent (*mpePanel);
         browser = std::make_unique<PresetBrowser> (processor, presetLibrary, [this] (const anyvoc::PresetEntry& entry) { return loadLibraryEntry (entry); });
         addChildComponent (*browser);
         refreshLfoCards();
@@ -6051,6 +6191,9 @@ private:
         button (synthPage, voicingButton, "VOICING", { 976, 405, 106, 25 }, [this] { openVoicing(); },
                 "Choose chords, mono or legato playing; set glide and each wavetable oscillator's starting phase.");
         voicingButton.setComponentID ("openVoicing");
+        button (synthPage, mpeButton, "MPE", { 770, 566, 140, 20 }, [this] { openMpe(); },
+                "Per-note pitch bend, slide and pressure: turn MPE on, set the zones and the bend range. Play the same on every source.");
+        mpeButton.setComponentID ("openMpe");
         synthPage.addAndMakeVisible (arp);
         arp.setButtonText ("ARPEGGIATOR"); arp.setBounds (924, 442, 153, 25);
         arp.setTooltip ("Turn held notes into a rhythmic pattern. The rate followed your DAW tempo.");
@@ -6877,7 +7020,9 @@ private:
         drawText (g, voiceMode == 0 ? "GLIDE OFF" : formatted (value (processor, "glideTime"), Unit::seconds),
                   { 893, 419, 75, 12 }, 8, secondaryText, false, juce::Justification::centred);
         g.setColour (borderColour); g.drawVerticalLine (917, 443, 559);
-        drawText (g, "LOW END + TEXTURE", { 770, 546, 140, 15 }, 8.5f, secondaryText, false, juce::Justification::centred);
+        drawText (g, value (processor, "mpeEnabled") > 0.5f ? "MPE ON" : "MPE OFF",
+                  { 770, 546, 140, 15 }, 8.5f, value (processor, "mpeEnabled") > 0.5f ? orange : secondaryText,
+                  true, juce::Justification::centred);
         drawText (g, "OCT", { 931, 525, 34, 18 }, 9);
         drawText (g, "GATE", { 931, 550, 34, 18 }, 9);
     }
@@ -6970,6 +7115,7 @@ private:
         if (voicingPanel != nullptr) voicingPanel->setVisible (false);
         if (rackPanel != nullptr) rackPanel->setVisible (false);
         if (clipPanel != nullptr) clipPanel->setVisible (false);
+        if (mpePanel != nullptr) mpePanel->setVisible (false);
         if (browser != nullptr) browser->setVisible (false);
         help.setVisible (false);
         currentPage = index;
@@ -7008,6 +7154,14 @@ private:
         if (clipPanel == nullptr) return;
         clipPanel->open();
         status = "The clip plays alongside the arpeggiator and shares its note ownership table.";
+        repaint();
+    }
+
+    void openMpe()
+    {
+        if (mpePanel == nullptr) return;
+        mpePanel->open();
+        status = "MPE: member channels carry their own bend, slide and pressure. Off, every note is plain MIDI 1.0.";
         repaint();
     }
 
@@ -7174,6 +7328,7 @@ private:
         if (voicingPanel != nullptr && voicingPanel->isVisible()) voicingPanel->refresh();
         if (rackPanel != nullptr && rackPanel->isVisible()) rackPanel->refresh();
         if (clipPanel != nullptr && clipPanel->isVisible()) clipPanel->refresh();
+        if (mpePanel != nullptr && mpePanel->isVisible()) mpePanel->refresh();
         if (! refreshLfoCards() || ! refreshEnvelopeControls()) return;
         if (envelopeLab != nullptr && envelopeLab->isVisible() && ! envelopeLab->refresh()) return;
         if (modulationMatrix != nullptr) modulationMatrix->refresh();
@@ -7242,11 +7397,13 @@ private:
     std::array<std::unique_ptr<SoundButtonAttachment>, 3> qualityAttachments;
     juce::TextButton previousPreset, nextPreset, save, load, init, helpButton, panicButton, openFiltersButton, voicingButton;
     juce::TextButton openRackButton;
+    juce::TextButton mpeButton;
     juce::TextButton presetName, browseButton, soundUndo, soundRedo;
     std::unique_ptr<PresetBrowser> browser;
     std::unique_ptr<VoicingPanel> voicingPanel;
     std::unique_ptr<RackPanel> rackPanel;
     std::unique_ptr<ClipPanel> clipPanel;
+    std::unique_ptr<MpePanel> mpePanel;
     std::unique_ptr<ModulationSourcePalette> sourcePalette;
     juce::TextButton sourcePaletteButton;
     std::array<juce::Component, 2> macroPages;

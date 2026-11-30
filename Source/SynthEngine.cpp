@@ -755,6 +755,10 @@ struct Voice
     int note = 0, channel = 0, controlCounter = 0;
     uint64_t age = 0;
     float velocity = 0.0f, noteHz = 440.0f, subPhase = 0.0f, subIncrement = 0.0f;
+    // Per-note MPE expression. A stolen voice is reset with Voice {}, so the
+    // bend of the note that used to own this slot can never leak into the new
+    // one; that reset is the whole cleanup contract for reused member channels.
+    MpeNoteExpression expression;
     double currentNote = 69.0, targetNote = 69.0, glideStep = 0.0;
     int glideRemaining = 0, velocityRemaining = 0;
     float targetVelocity = 0.0f, velocityStep = 0.0f;
@@ -948,6 +952,8 @@ SynthSettings sanitise (SynthSettings s)
     s.phaserCentre = finiteClamp (s.phaserCentre, 60.0f, 6000.0f, 700.0f);
     s.phaserFeedback = finiteClamp (s.phaserFeedback, 0.0f, 0.9f, 0.3f);
     s.phaserStages = juce::jlimit (1, 8, s.phaserStages);
+    s.mpeZones = sanitiseMpeZones (s.mpeZones);
+    s.mpeBendRange = juce::jlimit (0, mpeBendRangeCount - 1, s.mpeBendRange);
     for (auto& route : s.busRoute) route = juce::jlimit (0, 2, route);
     for (auto& level : s.busLevel) level = juce::jlimit (0.0f, 2.0f, level);
     for (auto& send : s.busRackSend) send = juce::jlimit (0.0f, 1.0f, send);
@@ -1541,6 +1547,23 @@ public:
         selectMonoNote();
     }
 
+    // The member-channel bend a note carries, in semitones. Disabled MPE returns
+    // exactly zero, so the legacy pitch arithmetic is untouched (adding 0.0f is
+    // exact in binary floating point).
+    float voiceBendSemitones (const Voice& v) const
+    {
+        if (! target.mpeEnabled) return 0.0f;
+        return v.expression.bend * static_cast<float> (mpeBendRangeSemitones (target.mpeBendRange));
+    }
+
+    // The single voice a member channel is currently playing, or nullptr.
+    Voice* memberVoice (int channel)
+    {
+        for (auto& v : voices)
+            if (v.active && v.keyDown && v.channel == channel) return &v;
+        return nullptr;
+    }
+
     void noteOn (int channel, int note, int velocity)
     {
         Voice* chosen = nullptr;
@@ -1565,6 +1588,12 @@ public:
         const auto channel = static_cast<size_t> (data[0] & 15);
         const int a = bytes > 1 ? data[1] & 127 : 0;
         const int b = bytes > 2 ? data[2] & 127 : 0;
+        // The low nibble is the internal zero-based voice channel; MPE zone
+        // membership is spoken in the one-based channel numbers a controller
+        // and a DAW show, so both readings are resolved here once. Getting this
+        // wrong makes every member channel look like a plain MIDI 1.0 channel.
+        const bool memberChannel = target.mpeEnabled
+            && target.mpeZones.isMember (static_cast<int> (channel) + 1);
         if (bytes >= 3 && command == 0x90 && b > 0)
         {
             if (target.voiceMode == 0) noteOn (static_cast<int> (channel), a, b);
@@ -1582,10 +1611,33 @@ public:
                 }
         }
         else if (bytes >= 3 && command == 0xe0)
-            pitchbend[channel] = (static_cast<float> (a + (b << 7)) - 8192.0f) * (2.0f / 8192.0f);
+        {
+            // A member channel bends its own note; any other channel bends the
+            // whole voice, exactly as MIDI 1.0 always did.
+            if (memberChannel)
+            {
+                if (auto* v = memberVoice (static_cast<int> (channel)))
+                    v->expression.bend = mpeBendFromFourteenBit (a + (b << 7));
+            }
+            else
+                pitchbend[channel] = (static_cast<float> (a + (b << 7)) - 8192.0f) * (2.0f / 8192.0f);
+        }
+        else if (bytes >= 2 && command == 0xd0)
+        {
+            // Channel aftertouch only means pressure on a member channel; a
+            // plain MIDI 1.0 channel has always ignored it and still does.
+            if (memberChannel)
+                if (auto* v = memberVoice (static_cast<int> (channel)))
+                    v->expression.pressure = mpeUnitFromSevenBit (a);
+        }
         else if (bytes >= 3 && command == 0xb0)
         {
-            if (a == 1) modwheel[channel] = static_cast<float> (b) / 127.0f;
+            if (a == 74 && memberChannel)
+            {
+                if (auto* v = memberVoice (static_cast<int> (channel)))
+                    v->expression.slide = mpeUnitFromSevenBit (b);
+            }
+            else if (a == 1) modwheel[channel] = static_cast<float> (b) / 127.0f;
             else if (a == 64)
             {
                 sustained[channel] = b >= 64;
@@ -2135,7 +2187,9 @@ public:
                              unsigned groups = allVoiceControls)
     {
         const bool pitch = (groups & pitchControl) != 0, pan = (groups & panControl) != 0;
-        const float pitchScale = pitch ? std::exp2 ((smoothBend[static_cast<size_t> (v.channel)] + mod[5] * 12.0f) / 12.0f) : 1.0f;
+        const float pitchScale = pitch
+            ? std::exp2 ((smoothBend[static_cast<size_t> (v.channel)] + voiceBendSemitones (v) + mod[5] * 12.0f) / 12.0f)
+            : 1.0f;
         const float sr = static_cast<float> (sampleRate);
         const bool fastTickOnly = (groups != allVoiceControls);
         for (size_t o = 0; o < 3; ++o)
@@ -2571,6 +2625,7 @@ public:
         const auto semitones = sourceNote - static_cast<double> (settings.rootNote)
                              + static_cast<double> (settings.semitone) + static_cast<double> (settings.fine) * 0.01
                              + static_cast<double> (smoothBend[static_cast<size_t> (voice.channel)])
+                             + static_cast<double> (voiceBendSemitones (voice))
                              + static_cast<double> (mod[5]) * 12.0;
         SpectralRenderSettings render;
         render.position = head;
@@ -2816,6 +2871,9 @@ public:
                 sources[19 + i] = v.extraEnvelopes[i].next (smooth.extraEnvelopes[i], extraAttack[i], extraDecay[i], envelopeRates[i + 2]);
             for (size_t i = 4; i < macroCount; ++i)
                 sources[static_cast<size_t> (macroSourceId (static_cast<int> (i)))] = smooth.macros[i];
+            sources[static_cast<size_t> (mpeBendSource)] = v.expression.bend;
+            sources[static_cast<size_t> (mpeSlideSource)] = v.expression.slide;
+            sources[static_cast<size_t> (mpePressureSource)] = v.expression.pressure;
             // All macro sources are read before any incoming sum is written.
             // Only the modulation edge is delayed; base automation retains its
             // existing per-sample smoothing and never writes back to settings.

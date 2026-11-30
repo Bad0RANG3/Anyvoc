@@ -1,9 +1,9 @@
 # Anyvoc 分阶段开发与验收文档
 
-> **文档定位**：本文档基于仓库当前基线（**`0.25.5` / Windows x64**）编写，定义从当前进度到 **1.0 正式版**的完整分阶段开发计划。  
+> **文档定位**：本文档基于仓库当前基线（**`0.26.0` / Windows x64**）编写，定义从当前进度到 **1.0 正式版**的完整分阶段开发计划。  
 > 每一阶段均明确规定 **做什么（交付范围）**、**怎么验收（可复现命令、用例与证据）**、**到什么程度算完成（量化准出标准 DoD）**，以及**明确不能算完成的边界**。
 >
-> **状态说明**：**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0`）、Stage 3A（`0.23.0`）、Stage 3B（`0.23.5`）、Stage 3C（`0.24.0`）、Stage 4A（`0.25.0`）与 Stage 4B（`0.25.5`）已交付；其中 Stage 4B 的「统一音符所有权状态机」只覆盖 ARP 与 Clip，外部 MIDI 与屏幕键盘尚未记账，记为部分达成；其中 Stage 2 与 Stage 3A 的自动化门禁全部通过，但「原生实机手工验收」一项未完成，因此记为「自动化完成、原生待补」**（逐条见 [VALIDATION-0.23.0.md](VALIDATION-0.23.0.md)、[VALIDATION-0.22.0.md](VALIDATION-0.22.0.md) 与本文件各阶段 Exit Gate）。本文档为后续阶段的规划与执行基准，不改写任何已冻结版本的历史验收结论。当前进度摘要见 [STATUS.md](STATUS.md)，交接点见 [HANDOFF.md](HANDOFF.md)。
+> **状态说明**：**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0`）、Stage 3A（`0.23.0`）、Stage 3B（`0.23.5`）、Stage 3C（`0.24.0`）、Stage 4A（`0.25.0`）、Stage 4B（`0.25.5`）与 Stage 4C（`0.26.0`）已交付；其中 Stage 4B 的「统一音符所有权状态机」只覆盖 ARP 与 Clip，外部 MIDI 与屏幕键盘尚未记账，记为部分达成；其中 Stage 4C 的 MPE 证据全部来自合成 MIDI，未做真实 MPE 硬件验收，记为「仅完成合成 MIDI 与工程验收」；其中 Stage 2 与 Stage 3A 的自动化门禁全部通过，但「原生实机手工验收」一项未完成，因此记为「自动化完成、原生待补」**（逐条见 [VALIDATION-0.23.0.md](VALIDATION-0.23.0.md)、[VALIDATION-0.22.0.md](VALIDATION-0.22.0.md) 与本文件各阶段 Exit Gate）。本文档为后续阶段的规划与执行基准，不改写任何已冻结版本的历史验收结论。当前进度摘要见 [STATUS.md](STATUS.md)，交接点见 [HANDOFF.md](HANDOFF.md)。
 
 ---
 
@@ -11,14 +11,14 @@
 
 ### 1.1 代码库与技术栈全景
 
-| 维度 | 当前基线（0.25.5） | 对应文件 / 入口 |
+| 维度 | 当前基线（0.26.0） |
 | --- | --- | --- |
 | **定位与协议** | 原创混合合成器（Windows x64 独立版 + VST3），AGPL-3.0；长期以 Serum 2 体验为参考，**不声称等价，不支持 Serum 预设** | [README.md](../README.md)、[LICENSE](../LICENSE) |
 | **构建与依赖** | C++17、CMake ≥ 3.22、VS 2022 MSVC v143 `/MT`、固定 **JUCE 8.0.12**（`29396c22c93392d6738e021b83196283d6e4d850`） | [CMakeLists.txt](../CMakeLists.txt)、[scripts/build.ps1](../scripts/build.ps1) |
-| **DSP 引擎** | 16 复音；3 振荡器（Wavetable / Sample / Granular / Multisample / Spectral，1–7 Unison，双层 Warp 与 FM/PM/AM/RM；频谱用相位声码器重合成，零额外块延迟）；Sub + Noise；双滤波（12/24 dB、串并联、分源路由）；4 包络；10 LFO（含 33 点 Custom、Lorenz/Rössler Chaos、Swing、20–1000 Hz Audio Rate）；32 行矩阵（25 源 / **68 目标**）；8 宏（含单采样反馈与 EV 快照）；两层精确曲率缓存（+12 KiB）；八槽可重排效果机架（Drive / Chorus / Delay / Reverb / 三段参数 EQ / Compressor / Phaser，5 ms 交叉淡化重排）与 Main / Bus 1 / Bus 2 三条效果总线 | [SynthEngine.h](../Source/SynthEngine.h)、[SynthEngine.cpp](../Source/SynthEngine.cpp)、[ModulationRoute.h](../Source/ModulationRoute.h)、[ChaosLfoModel.h](../Source/ChaosLfoModel.h) |
-| **处理器与状态** | **1,375 个宿主参数**、**状态 schema 20**、**28 个工厂音色**；SoundHistory 撤销/重做（含 Clip 编辑）；**672** 字段无锁原子路由镜像（`RoutePublicationScope`）；16 通道 × 128 音高计数式 ARP（宿主 PPQ 网格锁相、五种取音模式、Swing）与内置 Clip（512 音符上限、`<CLIP>` 持久化）、ARP／Clip 音符所有权引用计数表 | [PluginProcessor.h](../Source/PluginProcessor.h)、[PluginProcessor.cpp](../Source/PluginProcessor.cpp)、[ClipTimeline.h](../Source/ClipTimeline.h) |
+| **DSP 引擎** | 16 复音；3 振荡器（Wavetable / Sample / Granular / Multisample / Spectral，1–7 Unison，双层 Warp 与 FM/PM/AM/RM；频谱用相位声码器重合成，零额外块延迟）；Sub + Noise；双滤波（12/24 dB、串并联、分源路由）；4 包络；10 LFO（含 33 点 Custom、Lorenz/Rössler Chaos、Swing、20–1000 Hz Audio Rate）；32 行矩阵（**28 源** / **68 目标**，含 MPE Bend／Slide／Pressure）；8 宏（含单采样反馈与 EV 快照）；两层精确曲率缓存（+12 KiB）；八槽可重排效果机架（Drive / Chorus / Delay / Reverb / 三段参数 EQ / Compressor / Phaser，5 ms 交叉淡化重排）与 Main / Bus 1 / Bus 2 三条效果总线；**MPE Zone 划分与每音符表达**（12／24／48／96 半音弯音、Slide、Pressure） | [SynthEngine.h](../Source/SynthEngine.h)、[SynthEngine.cpp](../Source/SynthEngine.cpp)、[ModulationRoute.h](../Source/ModulationRoute.h)、[MpeExpression.h](../Source/MpeExpression.h)、[ChaosLfoModel.h](../Source/ChaosLfoModel.h) |
+| **处理器与状态** | **1,379 个宿主参数**、**状态 schema 21**、**28 个工厂音色**；SoundHistory 撤销/重做（含 Clip 编辑）；**672** 字段无锁原子路由镜像（`RoutePublicationScope`）；16 通道 × 128 音高计数式 ARP（宿主 PPQ 网格锁相、五种取音模式、Swing）与内置 Clip（512 音符上限、`<CLIP>` 持久化）、ARP／Clip 音符所有权引用计数表；4 个 MPE 参数（`mpeEnabled`／`mpeBendRange`／`mpeLowerMembers`／`mpeUpperMembers`） | [PluginProcessor.h](../Source/PluginProcessor.h)、[PluginProcessor.cpp](../Source/PluginProcessor.cpp)、[ClipTimeline.h](../Source/ClipTimeline.h) |
 | **界面与离线模型** | PLAY 入门页 + SYNTH / FILTER / MOD / FX 深度页、Wavetable Lab、LFO Lab（曲线工具 + Chaos 轨迹）、Preset Browser；默认 `1120×760`、最小 `1008×684` | [PluginEditor.cpp](../Source/PluginEditor.cpp)、[WavetableDocument.cpp](../Source/WavetableDocument.cpp)、[LfoCurveDocument.cpp](../Source/LfoCurveDocument.cpp)、[PresetLibrary.cpp](../Source/PresetLibrary.cpp) |
-| **自动化验证** | 6 套 CTest 共 **278 组**（Engine 82 / Processor 157 / Wavetable 12 / SFZ 8 / PresetLibrary 6 / Spectral 13）；97 张 UI 静态预览；4 份核心 WAV 演示回归 + 27 份 raw float32 缓存回归；`--aliasing-report`（14 个 case）与 `--benchmark-interpolation` 两个离线报告入口；`pluginval` strictness 5 | [docs/TESTING.md](TESTING.md)、[scripts](../scripts) |
+| **自动化验证** | 6 套 CTest 共 **281 组**（Engine 83 / Processor 159 / Wavetable 12 / SFZ 8 / PresetLibrary 6 / Spectral 13）；98 张 UI 静态预览；4 份核心 WAV 演示回归 + 27 份 raw float32 缓存回归；`--aliasing-report`（14 个 case）与 `--benchmark-interpolation` 两个离线报告入口；`pluginval` strictness 5 | [docs/TESTING.md](TESTING.md)、[scripts](../scripts) |
 
 ### 1.2 不可突破的工程红线（全局约束）
 
@@ -308,7 +308,13 @@ flowchart TD
   - **多音符独立性自动化测试**：同时按下 3 个不同 Member Channel 的和弦音，分别对单音施加独立 Pitch Bend / CC74 / Aftertouch，验证未受调音符的频率与滤波输出与静默对照**逐样本零串音**；释放并复用声部后验证无旧表达值残留。
   - **真实硬件/虚拟 MPE 控制器实测**：使用物理 MPE 控制器（若有）或标准 MPE MIDI 文件在独立版与 DAW 中实测，**合成 MIDI 与真实控制器证据分开记录**。
 - **到什么程度算完成**：
-  - [ ] G1–G7 通过；合成 MPE 多音零串音、抢音清理、普通 MIDI 兼容回归 100% PASS；明确记录是否已完成真实 MPE 硬件验收（未有硬件须明标“仅完成合成 MIDI 与工程验收”）。
+  - [x] 2026-12-01 完成：G1–G7 通过；**281 组**（83/159/12/8/6/13，230.31 秒）、pluginval `--random-seed 0x1cb5a5`、四份演示与 27 份缓存回归逐字节一致、98 张预览、包校验通过，见 [0.26.0 验证报告](VALIDATION-0.26.0.md)。
+     - **多音符独立性**：`MPE per-note expression isolation, reuse cleanup and MIDI 1.0 compatibility` 给**未发声**的 member 通道送满程弯音后与参照 `audioDifference == 0.0`（零串音），同一弯音改送到正在发声的 member 通道则 `> 0.01`（证明不是死代码）；弯音范围 0.5 行程分别得到 6／12／24／48 半音。
+     - **抢音清理**：弯满程 → 松键 → 同通道重按，音频与全新引擎**逐样本相等**（`initialiseVoice` 的 `v = Voice {}` 即全部机制）。
+     - **普通 MIDI 兼容**：`mpeEnabled = false` 时 ch 2 的 `0xE0` 仍按 ±2 半音抬音高、pressure 与 CC 74 逐样本零影响；zone 之外的 ch 10 在 MPE 开／关两套设置下渲染结果**逐字节相等**。
+     - **未见真实硬件**：本版没有物理 MPE 控制器，也没有在 DAW 里做手感验收。按本判据要求明标 **“仅完成合成 MIDI 与工程验收”**；真实控制器实测转入待补项。
+     - **未完全达成（须保留）**：主通道弯音范围不可单独配置（等同既有全局 ±2 半音）；没有 MPE 配置文件导入导出；Pressure 只认 Channel Aftertouch、Slide 只认 CC 74；参数选择器 `modSources`／`extendedSources` 仍为 10／16 项，MPE 三源经 Extra 银行生效（扩张会重解释旧自动化曲线）。
+     - **教训**：`midi()` 的通道是 `data[0] & 15` 的 0-based 内部通道，`MpeZones::isMember()` 收 1…16 的 MIDI 通道号——第一版漏了 `+ 1`，全部 member 通道被当成普通通道，MPE 表达完全失效且**不报警**；`isUpperMember` 上界是 15，**通道 16 是 upper master 不是 member**。
 
 ---
 

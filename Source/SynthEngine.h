@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "ModulationRoute.h"
+#include "MpeExpression.h"
 #include "EnvelopeModel.h"
 #include "LfoModel.h"
 #include "SampleData.h"
@@ -154,6 +155,12 @@ struct SynthSettings
     // the two always sum to the bus's own level.
     std::array<float, 3> busLevel { 1.0f, 1.0f, 1.0f };      // 0..2
     std::array<float, 3> busRackSend { 1.0f, 1.0f, 1.0f };   // 0..1
+    // MPE. Disabled by default, and a disabled engine treats every channel as a
+    // plain MIDI 1.0 channel: the member-channel expression path is never
+    // entered, so a project that predates MPE renders byte-identically.
+    bool mpeEnabled = false;
+    MpeZones mpeZones;
+    int mpeBendRange = mpeDefaultBendRange; // index into mpeBendRangeSemitones
 };
 
 /** Immutable after construction. Frames are periodic single-cycle waveforms;

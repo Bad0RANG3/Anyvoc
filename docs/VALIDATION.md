@@ -1,12 +1,13 @@
 # Anyvoc 验证记录入口
 
-当前源码为 **0.25.5（Stage 4B 宿主锁相琶音器与内置 Clip）**。[本版验证](VALIDATION-0.25.5.md)记录宿主 PPQ 网格判置位（Swing 推迟奇数置位、暂停／Seek／Loop 折返先收再排）、Up／Down／Up-Down／Random／Order 五种取音模式、按拍计时的内置 Clip（`<CLIP>` 持久化 + 撤销历史）、ARP／Clip 音符所有权引用计数表，参数 1,371→1,375、schema 19→20：正式无插桩 Release、**278 组（82／157／12／8／6／13，236.68 秒）**、pluginval strictness 5（seed `0x1cb5a5`）、四份核心演示对冻结 0.20.4 的逐字节回归、27 份 raw float32 缓存回归（`audio_bytes_exact: true`）、97 张界面预览均已通过。云端 CI 已在 head `ec12251370d0` 登记（运行 `46445754396`）。
+当前源码为 **0.26.0（Stage 4C 完整 MPE）**。[本版验证](VALIDATION-0.26.0.md)记录 MPE Zone 划分（Lower／Upper、Master 与 Member 通道）、每音符弯音范围 12／24／48／96 半音（默认 ±48）、Per-Note Pitch Bend／Slide／Pressure 三个每音符调制源、抢音清理与关闭 MPE 时 100% MIDI 1.0 兼容，参数 1,375→1,379、schema 20→21、调制源 25→28：正式无插桩 Release、**281 组（83／159／12／8／6／13，230.31 秒）**、pluginval strictness 5（`--random-seed 0x1cb5a5`）、四份核心演示对冻结 0.20.4 的逐字节回归、27 份 raw float32 缓存回归（`audio_bytes_exact: true`）、98 张界面预览均已通过。**本版 MPE 证据全部来自合成 MIDI，未做真实 MPE 硬件验收。**
 
 原生演奏、真人听音、外接 MIDI／MPE、ASIO 独占与 DAW 工程仍未验收。**本版未新增实机探针**：沿用 0.25.0 在 `扬声器 (NICEHCK HiFi Audio)` 上以 48 kHz／256 样本采集 60 秒的八槽满载 + 三总线负载，11,250 次计入回调、`process` 均值 0.5574 ms、p99 0.9077 ms、预算 5.333 ms、**超预算 0 次**、非有限样本 0，见[实机记录](REALTIME-0.25.0.md)。这是一条路径一条设备的数据，不等于其他缓冲、设备或并发 UI 条件下也准时；**Clip／ARP 调度尚无实机采集**。多采样规模沿用 0.23.5 的离线实测（--multisample-scale：64 键区／58.6 MB 源库），不等于真实演奏极限。
 
-- [0.25.5 宿主锁相琶音器与内置 Clip](VALIDATION-0.25.5.md)、[Clip 与所有权合同](CLIP.md)、[琶音器约定](ARPEGGIATOR.md)、[pluginval 日志](pluginval-0.25.5.txt)。
+- [0.26.0 完整 MPE](VALIDATION-0.26.0.md)、[MPE 合同](MPE.md)、[pluginval 日志](pluginval-0.26.0.txt)。
+- [0.25.5 宿主锁相琶音器与内置 Clip](VALIDATION-0.25.5.md)
 - [0.25.0 可重排效果机架与效果总线](VALIDATION-0.25.0.md)、[效果机架合同](FX_RACK.md)、[实机回调](REALTIME-0.25.0.md)、[pluginval 日志](pluginval-0.25.0.txt)。
-- [云端 CI（0.25.5，head `ec12251370d0`）](GITHUB-CI-0.25.5.md)、[0.25.5 验证报告](VALIDATION-0.25.5.md)。
+- [0.25.5 验证报告](VALIDATION-0.25.5.md) 与[云端 CI（head `ec12251370d0`）](GITHUB-CI-0.25.5.md)。
 - [0.24.0 频谱声源](VALIDATION-0.24.0.md)、[频谱声源说明](SPECTRAL.md)、[实机回调](REALTIME-0.24.0.md)、[pluginval 日志](pluginval-0.24.0.txt)、[云端 CI](GITHUB-CI-0.24.0.md)。
 - [0.23.5 多采样与 SFZ 键区](VALIDATION-0.23.5.md)、[SFZ 子集](SFZ_SUBSET.md)、[pluginval 日志](pluginval-0.23.5.txt)、[云端 CI](GITHUB-CI-0.23.5.md)。
 - [0.23.0 音质与波表编辑升级](VALIDATION-0.23.0.md)、[插值质量说明](AUDIO_QUALITY.md)、[混叠量化报告](aliasing-report-0.23.0.json)、[pluginval 日志](pluginval-0.23.0.txt)、[云端 CI](GITHUB-CI-0.23.0.md)。

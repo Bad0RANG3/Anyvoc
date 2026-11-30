@@ -1618,7 +1618,7 @@ void testModulationSourceTransformsAndRanges()
     using anyvoc::transformModulationSource;
     for (int source = 1; source < static_cast<int> (anyvoc::modulationSourceCount); ++source)
     {
-        const bool bipolar = source <= 2 || (source >= 10 && source <= 17);
+        const bool bipolar = anyvoc::isNaturalBipolarSource (source);
         for (const float raw : { -1.0f, -.5f, 0.0f, .25f, .5f, 1.0f })
         {
             const float native = bipolar ? raw : std::max (0.0f, raw);
@@ -1655,7 +1655,7 @@ void testModulationSourceTransformsAndRanges()
     anyvoc::ModRoute bad { -1, 999, inf, false, -1, 999, 999, nan, inf };
     const auto safe = anyvoc::sanitiseModRoute (bad);
     require (safe.source == 0 && safe.destination == 67 && safe.amount == 0 && ! safe.enabled
-                 && safe.polarity == 0 && safe.auxSource == 24 && safe.auxPolarity == 2
+                 && safe.polarity == 0 && safe.auxSource == static_cast<int> (anyvoc::modulationSourceCount) - 1 && safe.auxPolarity == 2
                  && safe.curve == 0 && safe.auxCurve == 0,
              "Invalid route fields were not sanitised deterministically");
 
@@ -1868,7 +1868,7 @@ void testAdvancedModulationPartitionAndSmoothing()
 
 void testExpandedSourceMappingAndAudio()
 {
-    require (anyvoc::lfoCount == 10 && anyvoc::macroCount == 8 && anyvoc::modulationSourceCount == 25,
+    require (anyvoc::lfoCount == 10 && anyvoc::macroCount == 8 && anyvoc::modulationSourceCount == 28,
              "Expanded source counts do not match the published contract");
     const int lfoIds[] { 1, 2, 10, 11, 12, 13, 14, 15, 16, 17 };
     const int macroIds[] { 6, 7, 8, 9, 21, 22, 23, 24 };
@@ -5844,6 +5844,255 @@ void testGlobalFxModulationAggregationAndSmoothing()
     }
 }
 
+// Stage 4C. The contract is per member channel, not per engine: a bend must move
+// exactly the voice that owns the channel it named, a released slot must hand a
+// clean expression to its next note, and with MPE off the very same byte stream
+// must behave like plain MIDI 1.0. Every assertion below is either a
+// sample-accurate comparison or a measured pitch, never "the chord moved".
+void testMpePerNoteExpressionIsolation()
+{
+    auto base = cleanSettings();
+    base.osc[0].level = 0.6f;
+
+    // Members 2..5 in the lower zone. Channel 3 plays the note under test,
+    // channel 5 is a member that owns no note at all.
+    auto mpe = base;
+    mpe.mpeEnabled = true;
+    mpe.mpeZones = { 4, 0 };
+    mpe.mpeBendRange = 2; // 48 semitones
+
+    const std::vector<Event> chord { { 0, juce::MidiMessage::noteOn (2, 60, 0.7f) },
+                                     { 0, juce::MidiMessage::noteOn (3, 64, 0.7f) },
+                                     { 0, juce::MidiMessage::noteOn (4, 67, 0.7f) } };
+
+    // 1. A bend addressed to a member channel that is playing nothing changes no
+    //    sample at all. Had the engine applied the bend to "the voice" instead of
+    //    to the channel, this render could not be identical.
+    {
+        SynthEngine stray;
+        stray.prepare (48000.0, 512);
+        stray.setSettings (mpe);
+        auto messages = chord;
+        messages.push_back ({ 0, juce::MidiMessage::pitchWheel (5, 16383) });
+        const auto withStray = render (stray, 9600, 256, messages);
+
+        SynthEngine reference;
+        reference.prepare (48000.0, 512);
+        reference.setSettings (mpe);
+        const auto plain = render (reference, 9600, 256, chord);
+
+        require (inspect (plain).rms > 0.001, "The MPE chord fixture produced no sound");
+        require (audioDifference (withStray, plain) == 0.0,
+                 "A bend addressed to a silent member channel changed the audio: expression is not addressed by channel");
+    }
+
+    // 2. The same bend on a member channel that is playing must change the audio,
+    //    otherwise case 1 would pass on a dead code path.
+    {
+        SynthEngine bent;
+        bent.prepare (48000.0, 512);
+        bent.setSettings (mpe);
+        auto messages = chord;
+        messages.push_back ({ 0, juce::MidiMessage::pitchWheel (4, 16383) });
+        const auto moved = render (bent, 9600, 256, messages);
+
+        SynthEngine still;
+        still.prepare (48000.0, 512);
+        still.setSettings (mpe);
+        const auto unmoved = render (still, 9600, 256, chord);
+
+        require (audioDifference (moved, unmoved) > 0.01,
+                 "A member bend did not reach the voice playing that channel");
+    }
+
+    // 3. Half a bend on a member channel is exactly the same sound as playing the
+    //    note that many semitones higher. That is the whole definition of the
+    //    range control: 12, 24, 48 and 96 semitones at full deflection.
+    {
+        constexpr int halfBend = 8192 + 4096; // 0.5 of the fourteen-bit range
+        const double halfRangeSemitones[] = { 6.0, 12.0, 24.0, 48.0 };
+        for (int range = 0; range < 4; ++range)
+        {
+            auto settings = mpe;
+            settings.mpeBendRange = range;
+
+            SynthEngine bent;
+            bent.prepare (48000.0, 512);
+            bent.setSettings (settings);
+            const auto bentAudio = render (bent, 24000, 256, { { 0, juce::MidiMessage::noteOn (3, 33, 0.7f) },
+                                                               { 0, juce::MidiMessage::pitchWheel (3, halfBend) } });
+
+            SynthEngine straight;
+            straight.prepare (48000.0, 512);
+            straight.setSettings (settings);
+            const auto straightAudio = render (straight, 24000, 256, { { 0, juce::MidiMessage::noteOn (3, 33, 0.7f) } });
+
+            const auto ratio = estimateFrequency (bentAudio, 48000.0) / estimateFrequency (straightAudio, 48000.0);
+            const auto wanted = std::exp2 (halfRangeSemitones[range] / 12.0);
+            require (std::abs (ratio - wanted) < wanted * 0.02,
+                     "MPE bend range did not scale the per-note bend: choice " + std::to_string (range)
+                         + " measured ratio " + std::to_string (ratio) + " wanted " + std::to_string (wanted));
+        }
+    }
+
+    // 4. Slide (CC 74) and pressure exist on member channels and reach the matrix
+    //    as their own sources, not as the mod wheel.
+    {
+        auto pressureRoute = mpe;
+        pressureRoute.routes[0] = { anyvoc::mpePressureSource, 6, 1.0f }; // pressure -> level
+
+        SynthEngine quiet;
+        quiet.prepare (48000.0, 512);
+        quiet.setSettings (pressureRoute);
+        const auto silent = render (quiet, 12000, 256, { { 0, juce::MidiMessage::noteOn (3, 45, 0.5f) } });
+
+        SynthEngine pressed;
+        pressed.prepare (48000.0, 512);
+        pressed.setSettings (pressureRoute);
+        const auto loud = render (pressed, 12000, 256, { { 0, juce::MidiMessage::noteOn (3, 45, 0.5f) },
+                                                        { 0, juce::MidiMessage::channelPressureChange (3, 127) } });
+        require (inspect (loud).rms > inspect (silent).rms * 1.05,
+                 "Channel pressure on a member channel did not reach the mpePressure source");
+
+        auto slideRoute = mpe;
+        slideRoute.routes[0] = { anyvoc::mpeSlideSource, 6, 1.0f }; // slide -> level
+
+        SynthEngine flat;
+        flat.prepare (48000.0, 512);
+        flat.setSettings (slideRoute);
+        const auto unraised = render (flat, 12000, 256, { { 0, juce::MidiMessage::noteOn (3, 45, 0.5f) } });
+
+        SynthEngine raised;
+        raised.prepare (48000.0, 512);
+        raised.setSettings (slideRoute);
+        const auto slid = render (raised, 12000, 256, { { 0, juce::MidiMessage::noteOn (3, 45, 0.5f) },
+                                                        { 0, juce::MidiMessage::controllerEvent (3, 74, 127) } });
+        require (inspect (slid).rms > inspect (unraised).rms * 1.05,
+                 "CC 74 on a member channel did not reach the mpeSlide source");
+
+        // The same two messages on a channel outside both zones stay inert and are
+        // not swallowed into the mod wheel either.
+        auto outsideRoute = mpe;
+        outsideRoute.routes[0] = { anyvoc::mpePressureSource, 6, 1.0f };
+        outsideRoute.routes[1] = { anyvoc::mpeSlideSource, 6, 1.0f };
+        outsideRoute.routes[2] = { 5, 6, 1.0f }; // the legacy mod wheel source
+
+        SynthEngine untouched;
+        untouched.prepare (48000.0, 512);
+        untouched.setSettings (outsideRoute);
+        const auto nothing = render (untouched, 12000, 256, { { 0, juce::MidiMessage::noteOn (10, 45, 0.5f) } });
+
+        SynthEngine touched;
+        touched.prepare (48000.0, 512);
+        touched.setSettings (outsideRoute);
+        const auto ignored = render (touched, 12000, 256, { { 0, juce::MidiMessage::noteOn (10, 45, 0.5f) },
+                                                             { 0, juce::MidiMessage::channelPressureChange (10, 127) },
+                                                             { 0, juce::MidiMessage::controllerEvent (10, 74, 127) } });
+        require (audioDifference (ignored, nothing) == 0.0,
+                 "Pressure and slide were not confined to member channels");
+    }
+
+    // 5. A released member slot hands a clean expression to the note that reuses
+    //    it. Without the Voice{} reset the second note would still be bent.
+    {
+        SynthEngine reused;
+        reused.prepare (48000.0, 512);
+        reused.setSettings (mpe);
+        render (reused, 4800, 256, { { 0, juce::MidiMessage::noteOn (3, 64, 0.7f) },
+                                     { 0, juce::MidiMessage::pitchWheel (3, 16383) } });
+        render (reused, 12000, 256, { { 0, juce::MidiMessage::noteOff (3, 64) } });
+        const auto afterReuse = render (reused, 12000, 256, { { 0, juce::MidiMessage::noteOn (3, 64, 0.7f) } });
+
+        SynthEngine fresh;
+        fresh.prepare (48000.0, 512);
+        fresh.setSettings (mpe);
+        render (fresh, 4800, 256, { { 0, juce::MidiMessage::noteOn (3, 64, 0.7f) } });
+        render (fresh, 12000, 256, { { 0, juce::MidiMessage::noteOff (3, 64) } });
+        const auto afterFresh = render (fresh, 12000, 256, { { 0, juce::MidiMessage::noteOn (3, 64, 0.7f) } });
+
+        require (audioDifference (afterReuse, afterFresh) == 0.0,
+                 "A reused member voice kept the bend of the note that used to own it");
+    }
+
+    // 6. With MPE off the very same member channel number is plain MIDI 1.0: the
+    //    wheel bends the whole voice over the legacy two-semitone range, and
+    //    pressure and CC 74 are ignored exactly as they always were.
+    {
+        auto legacy = base;
+        legacy.mpeEnabled = false;
+
+        SynthEngine plain;
+        plain.prepare (48000.0, 512);
+        plain.setSettings (legacy);
+        const auto straight = render (plain, 16000, 256, { { 0, juce::MidiMessage::noteOn (2, 69, 0.8f) } });
+
+        SynthEngine wheeled;
+        wheeled.prepare (48000.0, 512);
+        wheeled.setSettings (legacy);
+        const auto wheel = render (wheeled, 16000, 256, { { 0, juce::MidiMessage::noteOn (2, 69, 0.8f) },
+                                                          { 0, juce::MidiMessage::pitchWheel (2, 16383) } });
+
+        const auto baseHz = estimateFrequency (straight, 48000.0);
+        const auto bentHz = estimateFrequency (wheel, 48000.0);
+        require (std::abs (baseHz - 440.0) < 3.0, "MIDI A4 is not tuned to 440 Hz");
+        require (bentHz > baseHz * 1.08 && bentHz < baseHz * 1.3,
+                 "With MPE off a member channel number stopped bending like MIDI 1.0");
+
+        SynthEngine extras;
+        extras.prepare (48000.0, 512);
+        extras.setSettings (legacy);
+        const auto withExtras = render (extras, 12000, 256, { { 0, juce::MidiMessage::noteOn (2, 69, 0.8f) },
+                                                              { 0, juce::MidiMessage::channelPressureChange (2, 127) },
+                                                              { 0, juce::MidiMessage::controllerEvent (2, 74, 127) } });
+
+        SynthEngine bare;
+        bare.prepare (48000.0, 512);
+        bare.setSettings (legacy);
+        const auto without = render (bare, 12000, 256, { { 0, juce::MidiMessage::noteOn (2, 69, 0.8f) } });
+        require (audioDifference (withExtras, without) == 0.0,
+                 "With MPE off, pressure or CC 74 changed the audio of a MIDI 1.0 channel");
+    }
+
+    // 7. Enabling MPE must not disturb a channel outside both zones: the same
+    //    stream on channel 10 has to render identically either way, which is the
+    //    100% MIDI 1.0 compatibility the stage asks for.
+    {
+        auto off = base;
+        off.mpeEnabled = false;
+
+        const std::vector<Event> messages { { 0, juce::MidiMessage::noteOn (10, 57, 0.7f) },
+                                            { 2400, juce::MidiMessage::pitchWheel (10, 12288) },
+                                            { 4800, juce::MidiMessage::channelPressureChange (10, 64) },
+                                            { 7200, juce::MidiMessage::controllerEvent (10, 74, 32) } };
+
+        SynthEngine disabled;
+        disabled.prepare (48000.0, 512);
+        disabled.setSettings (off);
+        const auto disabledAudio = render (disabled, 16000, 256, messages);
+
+        SynthEngine enabled;
+        enabled.prepare (48000.0, 512);
+        enabled.setSettings (mpe);
+        const auto enabledAudio = render (enabled, 16000, 256, messages);
+        require (audioDifference (enabledAudio, disabledAudio) == 0.0,
+                 "Turning MPE on changed a channel that belongs to neither zone");
+    }
+
+    // 8. Zone boundaries are what they claim: a member one channel past the lower
+    //    zone is ordinary, and the upper zone counts down from channel 16.
+    {
+        require (anyvoc::MpeZones { 4, 0 }.isMember (5), "The lower zone did not reach its last member");
+        require (! anyvoc::MpeZones { 4, 0 }.isMember (6), "The lower zone reached past its last member");
+        require (! anyvoc::MpeZones { 4, 0 }.isMember (1), "The lower zone swallowed the master channel");
+        require (anyvoc::MpeZones { 0, 3 }.isMember (15) && anyvoc::MpeZones { 0, 3 }.isMember (13),
+                 "The upper zone did not count down from its master channel");
+        require (! anyvoc::MpeZones { 0, 3 }.isMember (16), "The upper master channel was treated as a member");
+        require (! anyvoc::MpeZones { 0, 3 }.isMember (12), "The upper zone reached past its last member");
+        require (anyvoc::sanitiseMpeZones (anyvoc::MpeZones { 12, 12 }).memberCount() == 15,
+                 "An over-subscribed zone pair was not clamped to the fifteen member channels");
+    }
+}
+
 void testFxRackOrderBypassAndStages()
 {
     using namespace anyvoc;
@@ -6104,6 +6353,7 @@ int main (int argc, char* argv[])
         , { "Multisample key/velocity zones, zone tuning and loop windows", testMultisampleZones }
         , { "Multisample map replacement, empty maps and bounded zone lookup", testMultisampleMapReplacement }
         , { "FX rack order, empty-slot bypass, EQ/compressor/phaser stages and live reorder", testFxRackOrderBypassAndStages }
+        , { "MPE per-note expression isolation, reuse cleanup and MIDI 1.0 compatibility", testMpePerNoteExpressionIsolation }
     };
     int failures = 0;
     for (const auto& test : tests)

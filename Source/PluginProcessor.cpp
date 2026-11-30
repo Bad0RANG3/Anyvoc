@@ -88,6 +88,11 @@ bool isRackParameter(const juce::String& id)
     return id.startsWith("bus") || id.startsWith("fxSlot") || id.startsWith("eqLow") || id.startsWith("eqMid")
         || id.startsWith("eqHigh") || id.startsWith("comp") || id.startsWith("phaser");
 }
+bool isMpeParameter(const juce::String& id)
+{
+    return id=="mpeEnabled" || id=="mpeBendRange" || id=="mpeLowerMembers" || id=="mpeUpperMembers";
+}
+
 bool isArpTimelineParameter(const juce::String& id)
 {
     // The arp's host locking, pattern and swing were appended together at schema
@@ -1104,6 +1109,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout AnyvocAudioProcessor::makePa
         juce::AudioParameterFloatAttributes{}.withLabel("")));
     layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"clipEnabled",20},
         "Clip Playback",false));
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"mpeEnabled",21},
+        "MPE",false));
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"mpeBendRange",21},
+        "MPE Bend Range",juce::StringArray{"12 semitones","24 semitones","48 semitones","96 semitones"},
+        anyvoc::mpeDefaultBendRange));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"mpeLowerMembers",21},
+        "MPE Lower Members",0,anyvoc::mpeMaximumMemberChannels,
+        anyvoc::sanitiseMpeZones(anyvoc::MpeZones{anyvoc::mpeMaximumMemberChannels / 2,0}).lowerMembers));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"mpeUpperMembers",21},
+        "MPE Upper Members",0,anyvoc::mpeMaximumMemberChannels,0));
     return layout;
 }
 
@@ -1148,6 +1163,7 @@ AnyvocAudioProcessor::AnyvocAudioProcessor()
     {const char* levelIds[]{"busMainLevel","bus1Level","bus2Level"};const char* sendIds[]{"busMainSend","bus1Send","bus2Send"};for(size_t n=0;n<3;++n){busLevelParams[n]=p(levelIds[n]);busRackSendParams[n]=p(sendIds[n]);}}
     arpEnabled=p("arpEnabled");arpRate=p("arpRate");arpOctaves=p("arpOctaves");arpGate=p("arpGate");
     arpMode=p("arpMode");arpSync=p("arpSync");arpSwing=p("arpSwing");clipEnabled=p("clipEnabled");
+    mpeEnabled=p("mpeEnabled");mpeBendRange=p("mpeBendRange");mpeLowerMembers=p("mpeLowerMembers");mpeUpperMembers=p("mpeUpperMembers");
     tempo=p("tempo");swingAmount=p("swingAmount");swingDivision=p("swingDivision");
     voiceMode=p("voiceMode");glideTime=p("glideTime");glideAlways=p("glideAlways");
     for(size_t osc=0;osc<3;++osc){const auto prefix="osc"+juce::String(static_cast<int>(osc)+1);oscPhases[osc]=p(prefix+"Phase");oscPhaseRandom[osc]=p(prefix+"PhaseRandom");oscRandomUnison[osc]=p(prefix+"RandomUnison");}
@@ -1289,6 +1305,9 @@ anyvoc::SynthSettings AnyvocAudioProcessor::readSettings()
     s.phaserFeedback=v(phaserFeedback);s.phaserStages=static_cast<int>(v(phaserStages));
     for(size_t n=0;n<5;++n) s.busRoute[n]=static_cast<int>(v(busRouteParams[n]));
     for(size_t n=0;n<3;++n){s.busLevel[n]=v(busLevelParams[n]);s.busRackSend[n]=v(busRackSendParams[n]);}
+    s.mpeEnabled=v(mpeEnabled)>.5f;
+    s.mpeZones=anyvoc::sanitiseMpeZones(anyvoc::MpeZones{static_cast<int>(v(mpeLowerMembers)),static_cast<int>(v(mpeUpperMembers))});
+    s.mpeBendRange=static_cast<int>(v(mpeBendRange));
     return s;
 }
 
@@ -1852,7 +1871,7 @@ void AnyvocAudioProcessor::applyProgram(int index,bool userEdit)
 juce::ValueTree AnyvocAudioProcessor::createState() const
 {
     auto state=const_cast<juce::AudioProcessorValueTreeState&>(apvts).copyState();
-    state.setProperty("schemaVersion",20,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
+    state.setProperty("schemaVersion",21,nullptr);state.setProperty("program",currentProgram.load(),nullptr);
     const auto identity = std::atomic_load (&presetIdentity);
     const auto name = identity ? identity->name : juce::String (presets[static_cast<size_t> (juce::jlimit (0, static_cast<int> (presets.size()) - 1, currentProgram.load()))].name);
     state.setProperty ("presetName", name, nullptr);
@@ -1945,7 +1964,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     if(recordUserEdit && history->isPublishing())return false;
     const auto initialGeneration=history->generation();
     const int version=static_cast<int>(incoming.getProperty("schemaVersion",0));
-    if(!incoming.hasType("ANYVOC") || version<1 || version>20)return false;
+    if(!incoming.hasType("ANYVOC") || version<1 || version>21)return false;
     const int incomingProgram = juce::jlimit (0, getNumPrograms() - 1, static_cast<int> (incoming.getProperty ("program", 0)));
     const bool hasName = incoming.hasProperty ("presetName"), hasId = incoming.hasProperty ("presetId");
     if (hasName != hasId) return false;
@@ -2150,7 +2169,7 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     if(seenClip && newClip==nullptr)return false;
     for(auto* base:getParameters())if(auto* param=dynamic_cast<juce::RangedAudioParameter*>(base)){
         if(seenParameters.contains(param->paramID))continue;
-        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID)) || (version<18 && isSpectralParameter(param->paramID)) || (version<19 && isRackParameter(param->paramID)) || (version<20 && isArpTimelineParameter(param->paramID))))return false;
+        if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID)) || (version<18 && isSpectralParameter(param->paramID)) || (version<19 && isRackParameter(param->paramID)) || (version<20 && isArpTimelineParameter(param->paramID)) || (version<21 && isMpeParameter(param->paramID))))return false;
         cleaned.getChildWithProperty("id",param->paramID).setProperty("value",param->convertFrom0to1(param->getDefaultValue()),nullptr);
     }
     if(recordUserEdit && (history->isPublishing() || history->generation()!=initialGeneration))return false;

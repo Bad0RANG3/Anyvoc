@@ -282,6 +282,7 @@ private:
     std::atomic<float> *arpEnabled,*arpRate,*arpOctaves,*arpGate;
     std::atomic<float> *arpMode,*arpSync,*arpSwing;
     std::atomic<float> *clipEnabled;
+    std::atomic<float> *mpeEnabled,*mpeBendRange,*mpeLowerMembers,*mpeUpperMembers;
     anyvoc::SynthEngine engine;
     juce::AudioFormatManager formats;
     juce::MidiBuffer arpMidi;

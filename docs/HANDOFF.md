@@ -1,18 +1,18 @@
-# 开发交接（2026-11-30）
+# 开发交接（2026-12-01）
 
-日期：**2026-11-30 23:00（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.25.0 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）、Stage 3B（`0.23.5` / schema 17）、Stage 3C（`0.24.0` / schema 18）、Stage 4A（`0.25.0` / schema 19）、Stage 4B（`0.25.5` / schema 20）均已完成、通过全部门禁并已打包。** 上一份交接（0.24.0）保存在 Git 历史 `e8eaa42`；Stage 3C 的完成版交接保存在 `38204c4`。
+日期：**2026-12-01 02:10（Asia/Shanghai）**。本轮按 [分阶段开发计划](DEVELOPMENT_PLAN.md) 从 0.25.5 继续推进。**Stage 0、Stage 1（`0.21.0`）、Stage 2（`0.22.0` / schema 15）、Stage 3A（`0.23.0` / schema 16）、Stage 3B（`0.23.5` / schema 17）、Stage 3C（`0.24.0` / schema 18）、Stage 4A（`0.25.0` / schema 19）、Stage 4B（`0.25.5` / schema 20）、Stage 4C（`0.26.0` / schema 21）均已完成、通过全部门禁并已打包。** 上一份交接（0.25.5）保存在 Git 历史 `ec12251`；Stage 4B 的完成版交接保存在 `bf03e19`。
 
 > [!IMPORTANT]
-> 1. 0.25.5 在 `feat/stage4b-clip` 分支上完成（从 `main`=`cf3bb4c6` 分出，`cf3bb4c6` 即 0.25.0 合入后的 `main`）。**Stage 4B 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
-> 2. 0.25.5 的 9 个 PE 产物、97 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（97 张界面图）、`docs/CLIP.md`（Clip 与所有权合同）、`docs/ARPEGGIATOR.md`（琶音器约定）与 `docs/VALIDATION-0.25.5.md`**，其余只能在本机复现。
-> 3. 0.25.5 **本地门禁全绿**（278 组、pluginval seed `0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、97 张预览），**云端 CI 已在 head `ec12251370d0` 登记**（运行 `46445754396`，278 组 + 20／12／7／27 项自检；上一次是 0.25.0 在 `cf3bb4c6` 的运行 `46417383741`）；云端结论不覆盖 pluginval、预览图与声卡测量。**本版未新增声卡采集**，沿用 0.25.0 的 `rack-fx` 记录。
+> 1. 0.26.0 在 `main` 上直接完成（自 `aba1cf2` 起改 9 个文件 + 新增 `Source/MpeExpression.h`）。**Stage 4C 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
+> 2. 0.26.0 的 9 个 PE 产物、98 张预览、发行包全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（98 张界面图）、`docs/MPE.md`（MPE 合同）、`docs/VALIDATION-0.26.0.md` 与 `Source/MpeExpression.h`（纯头文件）**，其余只能在本机复现。
+> 3. 0.26.0 **本地门禁全绿**（281 组、pluginval `--random-seed 0x1cb5a5`、四演示与 27 份缓存回归逐字节一致、98 张预览），**云端 CI 待本轮推送后登记**（上一版是 0.25.5 在 `ec12251370d0` 的运行 `46445754396`）；云端结论不覆盖 pluginval、预览图与声卡测量。**本版未新增声卡采集**，沿用 0.25.0 的 `rack-fx` 记录。
 
 ## 一、仓库与环境
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 分支 | `feat/stage4b-clip`（从 `cf3bb4c6` 分出）；`main` = `cf3bb4c6`（0.25.0 合入） |
-| 版本 | `0.25.5` · schema **20** · 宿主参数 **1,375** · 调制目标 **68** · 每行路由 **21** 字段 · 效果槽位 **8** · 效果总线 **3** · 时间线参数 **4** |
+| 分支 | `main`（自 `aba1cf2` 分出工作树改动，未另开分支） |
+| 版本 | `0.26.0` · schema **21** · 宿主参数 **1,379** · 调制源 **28** · 调制目标 **68** · 每行路由 **21** 字段 · 效果槽位 **8** · 效果总线 **3** · 时间线参数 **4** · MPE 参数 **4** |
 | Git 作者 | 已在仓库本地配置 `Bad0RANG3 <110911829+Bad0RANG3@users.noreply.github.com>` |
 | JUCE | 子模块固定 `29396c22c93392d6738e021b83196283d6e4d850`（8.0.12），未改动 |
 | CMake | 不在默认 PATH。每条构建命令前先执行：`$env:PATH = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;$env:PATH"` |
@@ -175,7 +175,38 @@
 23. **JUCE 8 资源依赖补丁的循环目标清单要手工维护**：`CMakeLists.txt` 里 `foreach(resourceTarget IN ITEMS ...)` 漏掉某个测试 target 时，增量构建不会重跑 `Info.txt` 资源生成，该 EXE 的 PE 版本会永远停在上一个版本号。新增 target 必须同时加进这个循环。
 24. **`docs/快速开始.txt` 是 UTF-8 BOM + LF，其余 docs 是 UTF-8 无 BOM**：`[System.IO.File]::WriteAllText` 一定会丢掉 BOM，改完必须手工把 `EF BB BF` 拼回去（`$blob` 前插三字节再 `WriteAllBytes`），否则 `git diff` 会把整份文件算成改写；用 Latin-1 读 UTF-8 文档会让所有 `Contains` 判断 MISS。
 
-### Stage 4B：0.25.5 宿主锁相琶音器与内置 Clip（本轮完成）
+### Stage 4C：0.26.0 完整 MPE（本轮完成）
+
+| 项目 | 结果 |
+| --- | --- |
+| 合同头 | 新文件 `Source/MpeExpression.h`（130 行，纯头文件、无分配无时钟）：`mpeMaximumMemberChannels = 15`、`mpeLowerMasterChannel = 1`、`mpeUpperMasterChannel = 16`、`mpeBendRangeCount = 4`、`mpeDefaultBendRange = 2`；`mpeBendRangeSemitones(choice)` 0→12／1→24／3→96／default→48，`mpeBendRangeIndex()` 反向；`struct MpeZones { int lowerMembers, upperMembers; }` + `enabled()`／`isValid()`／`isLowerMember()`／`isUpperMember()`／`memberCount()` 与 `sanitiseMpeZones`（先各夹 0..15，和超 15 时 `upperMembers = 15 - lowerMembers`）；`struct MpeNoteExpression { float bend, slide, pressure; }` + `==`／`!=`／`sanitiseMpeExpression`；`mpeBendFromFourteenBit()`（`(clamp(v,0,16383) - 8192)/8191` 夹 ±1）与 `mpeUnitFromSevenBit()`（`clamp(v,0,127)/127`）。 |
+| 调制源 | `Source/ModulationRoute.h` 的 `modulationSourceCount` 25 → **28**，新增 `mpeBendSource = 25`／`mpeSlideSource = 26`／`mpePressureSource = 27`，**追加在末尾**（旧工程 source id 不变）。`isNaturalBipolarSource()` 原只认 LFO，改为 `lfoIndexForSource (source) >= 0 || source == mpeBendSource`（bend 以 0 为静息 → 双极；slide／pressure 单极）。 |
+| 引擎接线 | `Voice` 加 `MpeNoteExpression expression;`；`initialiseVoice` 里的 **`v = Voice {}` 就是抢音清理的全部契约**（复用 member 通道的旧值不可能残留），`releaseVoice()` **有意不清** expression，Release 尾巴保留弯音。`voiceBendSemitones (v)` 只在 `target.mpeEnabled` 时返回 `v.expression.bend × mpeBendRangeSemitones(mpeBendRange)`，叠加在 `pitchScale`（`Source/SynthEngine.cpp:2191`）与频谱 `semitones`（`:2627`）两处——频谱路径不读 `pitchScale`，少一处就只有波表跟着弯。三源写入 `synthSample` 的 `sources[]`（`sources[mpeBendSource]` 等三项，在 macro 循环之后、`macroReadValid` 之前）。 |
+| 通道号差一（最难的一处真缺陷） | `midi()` 的 `channel = data[0] & 15` 是 **0-based 内部通道**，而 `MpeZones::isMember()` 用 1..16 的 MIDI 通道号。第一版直接把 `channel` 传进去，**所有 member 通道都被当成普通 MIDI 1.0 通道，MPE 表达完全失效**。修法：`midi()` 里加一个 `const bool memberChannel = target.mpeEnabled && target.mpeZones.isMember (static_cast<int> (channel) + 1);`，`0xE0`／`0xD0`／CC 74 三处分支统一用它。 |
+| 消息分支 | `0xE0`：member 通道写 `v->expression.bend = mpeBendFromFourteenBit (a + (b << 7))`，否则仍写全局 `pitchbend[channel] = (float(a + (b<<7)) - 8192) * (2.0f/8192.0f)`。`0xD0`（**原来完全没有 aftertouch 分支**）：只有 member 通道写 `expression.pressure`。`0xB0` 的 CC 74：member 通道写 `expression.slide`，否则 `a == 1` 才写 `modwheel[channel]`。 |
+| 处理器参数 | `makeParameters()` **尾部**追加 4 个 version hint **21** 参数：`mpeEnabled`（Bool，false）、`mpeBendRange`（Choice `{12,24,48,96 semitones}`，默认 `mpeDefaultBendRange` = 48）、`mpeLowerMembers`（Int 0..15，默认 7）、`mpeUpperMembers`（Int 0..15，默认 0）。参数 **1,375 → 1,379**，schema **20 → 21**，backfill 链尾加 `|| (version<21 && isMpeParameter(param->paramID))`，未来 schema 拒绝测试用 22。`readSettings` 走 `sanitiseMpeZones` 夹取，所以界面能写出的非法组合不会进引擎。 |
+| 界面 | SYNTH 页新增 `MPE` 按钮（`setComponentID("openMpe")`，`buildSynth` 里用 `button(...)` 辅助函数建控件，**不能在 `paintSynth` 里 `addAndMakeVisible`**），右下角常驻 `MPE ON`／`MPE OFF` 角标；`class MpePanel`（`setComponentID("mpePanel")`，覆盖层 `{24,117,1076,461}`）画 **16 格通道条**（ch1／16 orange 描边、lower mint、upper blue）、`BEND RANGE` 下拉、`LOWER`／`UPPER` 两旋钮、三条表达维度说明与关闭时的补充行。MOD 页 `MOD SOURCES` 面板新增 `PERFORMANCE / MPE EXPRESSION` 一组三枚 chip（`MPE BEND`／`MPE SLIDE`／`MPE PRESSURE`），源选择器循环从写死的 `<= 24` 改成 `< modulationSourceCount`，否则界面上根本选不到这三个源。 |
+| 新增测试 | Engine 82 → **83**：`MPE per-note expression isolation, reuse cleanup and MIDI 1.0 compatibility`（八段：无音 member 通道收 bend 零影响／正在发声的 member 改变 > 0.01／四档弯音范围的半程比值／pressure 与 CC 74 各自可听且非 member 通道零影响／复用声部与全新引擎逐样本相等／MPE off 时 `0xE0` 仍按 legacy 抬 8–30% 且 `0xD0`／CC 74 零影响／**MPE 开关对 zone 之外的 ch10 逐样本恒等**／Zone 边界含 `sanitiseMpeZones({12,12}) → 15`）。Processor 157 → **159**：`MPE zones state, migration and clamping`、`MPE editor panel and per-note bend`。CTest **278 → 281 组**（83／159／12／8／6／13）。 |
+| 三条测试教训 | ①`isUpperMember` 上界是 **15**、16 是 upper master 不是 member，第一版断言写成「从 16 往下数」直接 `FAIL`。②`EngineTests.cpp:1621` 的双极判断写死了 `source <= 2 || (source >= 10 && source <= 17)`，不认识新的 `mpeBendSource = 25`，必须改用 `anyvoc::isNaturalBipolarSource`。③`ProcessorTests.cpp:5745` 拿 `25` 当「刚越界」的非法源 id，但 25 现在是合法的 `mpeBendSource`，改 28。 |
+| 逐字节保真 | 四份演示 SHA-256 与冻结 0.20.4 **完全一致**（`3140A289`／`29A826A0`／`4885D2A3`／`1D5E9AA5`）；27 份缓存回归 `audio_bytes_exact: true`（`3,250,368` 字节）。加 `0.0f` 在二进制浮点里是精确操作，关掉 MPE 的分支因此逐字不变。 |
+| pluginval | strictness 5 `SUCCESS`，**`--random-seed 0x1cb5a5`**（**注意：真实参数名是 `--random-seed`，历史文档里写的 `--seed` 是错的**），日志 [pluginval-0.26.0.txt](pluginval-0.26.0.txt) |
+| 预览图 | **98 张**全量重生成并替换 `docs/images/`（新增 `MPE.png`）。出图暴露的排版问题：`mpeButton` 一度写进 `paintSynth`（paint 期间增删子组件）。 |
+| 文档 | 新建 [MPE.md](MPE.md)（8 节合同）、[VALIDATION-0.26.0.md](VALIDATION-0.26.0.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／HANDOFF／DEVELOPMENT_PLAN 全链改口径。 |
+| 云端 CI | 待本轮推送后登记；上一版 0.25.5 在 `ec12251370d0` 的 [`46445754396`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46445754396) 已登记（[GITHUB-CI-0.25.5.md](GITHUB-CI-0.25.5.md)） |
+
+**与计划完成标准的差距，需如实保留：**
+
+- **MPE 证据全部来自合成 MIDI**：没有任何真实 MPE 控制器（LinnStrument、Osmose、Roli 等）或 DAW 的实测数据。这是本阶段判据「真实硬件/虚拟控制器实测」的未完全达成项。
+- **4B 遗留仍未补**：外部 MIDI 与屏幕键盘的引用计数（4B 判据的原未完全达成项）在本版没有改动。
+- **MPE 配置文件（PIC）没有导入导出**：Zone 只能通过四个宿主参数配置，没有解析 MPE 标准配置文件。
+- **主通道弯音范围不可单独配置**：只有 member 通道的四档 `mpeBendRange`。
+- **Slide 只认 CC 74，Pressure 只认 Channel Aftertouch**：没有 CC 1 以外的替代映射，也没有 Poly Aftertouch。
+- **Zone 计数不可重叠**：lower 与 upper 的成员数之和 ≤ 15（`sanitiseMpeZones` 强制），不能像部分硬件那样超出 15 通道。
+- **弯音走直通曲线**：没有每音符弯音曲线、没有微调音阶（microtuning）。
+- **本版未新增声卡采集**：MPE 表达无实时数据。
+
+
+### Stage 4B：0.25.5 宿主锁相琶音器与内置 Clip（上一轮完成）
 
 | 项目 | 结果 |
 | --- | --- |
@@ -240,7 +271,7 @@
 
 ## 四、后续阶段（未开始）
 
-`ampeg_*` 逐区域包络、频谱声源、可重排效果机架／效果总线与宿主锁相 ARP／内置 Clip 都已在 0.24.0、0.25.0 与 0.25.5 交付。Stage 4C 起是完整 MPE 支持（Lower／Upper Zone、每音符弯音范围、Master Channel 分配），其后是演奏工作流剩余项（外部输入纳入所有权表、图形化 Clip 编辑）、滤波过采样、完整元数据管理、DAW 集成、本地化与 1.0。**开工前先补**：外部 MIDI 与屏幕键盘的引用计数（4B 未完全达成项）。范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
+`ampeg_*` 逐区域包络、频谱声源、可重排效果机架／效果总线、宿主锁相 ARP／内置 Clip 与完整 MPE 都已在 0.24.0、0.25.0、0.25.5 与 0.26.0 交付。**Stage 5 起是音质精炼与多采样率稳定性**，其后是演奏工作流剩余项（外部输入纳入所有权表、图形化 Clip 编辑）、滤波过采样、完整元数据管理、DAW 集成、本地化与 1.0。**开工前先补**：外部 MIDI 与屏幕键盘的引用计数（4B 未完全达成项）与真实 MPE 控制器验收（4C 未完全达成项）。范围与完成标准见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。
 
 以下几类验证都需要人工参与，不能用自动化替代：真人听音、外接 MIDI/MPE 硬件、FL Studio 中的交互验收、独立版退出重启流程（含导入 `.sfz` 与拖放）。
 
@@ -248,9 +279,9 @@
 
 - `AnyvocRealtimeProbe --output` 必须使用**绝对路径**，且每次使用新的目录名，不会覆盖已有输出。
 - `run_realtime_probe.py` 会在每次采集前后校验探针 EXE 的哈希。采集期间不要重新构建，也不要运行高 CPU 负载任务；也不要改 `Tests/RealtimeProbe.cpp`。
-- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。0.25.5 的条目紧跟 0.25.0 条目之后，`headers` 里必须出现 `Source/ClipTimeline.h`、`docs/CLIP.md`、`docs/ARPEGGIATOR.md`、`docs/VALIDATION-0.25.5.md`。
-- 每次新增尾部参数，都要同步 `Tests/ProcessorTests.cpp` 的尾部计数常量（现为 `highQualityParameterCount = 3` + `multisampleParameterCount = 3` + `spectralParameterCount = 12` + `rackParameterCount = 22` + `busParameterCount = 11` + `arpTimelineParameterCount = 4`，链式公式写作 `(rackParameterCount + busParameterCount + arpTimelineParameterCount)`，**括号不能省**，否则减号链会算错）、总数断言（现为 **1375**）与 `"must append N parameters"` 文案、所有 `schemaVersion` 断言、以及 `scripts/analyze_realtime_probe.py:29` 的 `PARAMETER_COUNT`（现为 **1371**）与 `scripts/verify-preset-roundtrip.py` 的 `SCHEMA_PARAMETER_COUNTS`（现 `{14:1256,15:1320,16:1323,17:1326,18:1338,19:1371}`）。**链式公式里 `(rackParameterCount + busParameterCount)` 的括号不能省**——无括号时减号链会算成「减 rack 加 bus」，曾一次打挂 6 个测试。
-- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`dist/Anyvoc-0.23.0-*`、`dist/Anyvoc-0.23.5-*`、`dist/Anyvoc-0.24.0-*`、`dist/Anyvoc-0.25.0-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`、`build/g3-0.22.0*`、`build/cache-regression-0.2[234]*`、`build/g3-0.24.0`、`build/preview-0.24.0`、`build/realtime-0.24.0`、`build/g3-4a-final2`、`build/cache-4a-final`、`build/realtime-0.25.0`。
+- 每次版本号变更，都必须在 `scripts/verify-release.py` 的 `FEATURE_POLICIES` 中加入对应条目。0.26.0 的条目紧跟 0.25.5 条目之后，`headers` 里必须出现 `Source/MpeExpression.h`、`docs/MPE.md`、`docs/VALIDATION-0.26.0.md`。
+- 每次新增尾部参数，都要同步 `Tests/ProcessorTests.cpp` 的尾部计数常量（现为 `highQualityParameterCount = 3` + `multisampleParameterCount = 3` + `spectralParameterCount = 12` + `rackParameterCount = 22` + `busParameterCount = 11` + `arpTimelineParameterCount = 4` + `mpeParameterCount = 4`，链式公式写作 `(rackParameterCount + busParameterCount + arpTimelineParameterCount + mpeParameterCount)`，**括号不能省**，否则减号链会算错）、总数断言（现为 **1379**）与 `"must append N parameters"` 文案、所有 `schemaVersion` 断言、以及 `scripts/analyze_realtime_probe.py:29` 的 `PARAMETER_COUNT`（现为 **1371**，只覆盖 0.25.0 的采集口径）与 `scripts/verify-preset-roundtrip.py` 的 `SCHEMA_PARAMETER_COUNTS`（现 `{14:1256,15:1320,16:1323,17:1326,18:1338,19:1371,20:1375}`）。**新增调制源时还要同步 `Tests/EngineTests.cpp:1621` 的双极判断（用 `anyvoc::isNaturalBipolarSource`）与任何「刚越界」的源 id 断言**——`25` 现在是合法的 `mpeBendSource`。
+- 不要覆盖 `dist/Anyvoc-0.20.4-*`、`dist/Anyvoc-0.21.0-*`、`dist/Anyvoc-0.22.0-*`、`dist/Anyvoc-0.23.0-*`、`dist/Anyvoc-0.23.5-*`、`dist/Anyvoc-0.24.0-*`、`dist/Anyvoc-0.25.0-*`、`build/frozen-0.20.4-*`、`build/realtime-probe-0.20.4`、`build/realtime-probe-0.21.0*`、`build/realtime-probe-0.22.0`、`build/g3-0.22.0*`、`build/cache-regression-0.2[234]*`、`build/g3-0.24.0`、`build/preview-0.24.0`、`build/realtime-0.24.0`、`build/g3-4a-final2`、`build/cache-4a-final`、`build/realtime-0.25.0`。、`build/g3-0.26.0`、`build/preview-0.26.0`
 - 正常构建必须保持 `ANYVOC_BUILD_MIDI_ALLOCATION_PROBE=OFF`，不要分发带插桩的诊断二进制。
 - PowerShell 5 中，Python 子进程把内容写到 stderr 时，`Tee-Object` 会被当作错误；用 `> file 2>&1` 重定向即可。
 - 需要推送和查看云端 CI 时，先征得用户同意再 `git push`，然后按完整 HEAD SHA 核对 Actions 运行。
