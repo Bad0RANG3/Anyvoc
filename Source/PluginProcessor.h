@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "SynthEngine.h"
 #include "SfzInstrument.h"
+#include "ClipTimeline.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -112,6 +113,23 @@ public:
     double getSpectralDurationSeconds(int) const;
     std::uint64_t getSpectralRevision(int oscillator) const { return oscillator>=0 && oscillator<3 ? spectralRevisions[static_cast<size_t>(oscillator)].load() : 0; }
     std::shared_ptr<const anyvoc::SpectralFrameCache> getSpectralCache(int) const;
+    // Clip sequencer (Stage 4B). A clip is an immutable snapshot of notes on a
+    // quarter-note timeline, so playing it needs only the host PPQ position and
+    // whatever tempo the host is running at. Editing publishes a new snapshot
+    // and puts the old one on the undo stack, which is why the audio thread can
+    // read a clip without a lock.
+    bool setClip(std::vector<anyvoc::ClipNote> notes, double lengthPpq, const juce::String& name = {});
+    bool clearClip();
+    std::shared_ptr<const anyvoc::ClipTimeline> getClip() const;
+    int getClipNoteCount() const;
+    double getClipLengthPpq() const;
+    juce::String getClipName() const;
+    std::uint64_t getClipRevision(int) const { return clipRevision.load(); }
+    // The generated gates for the block that just ran, for the same reason the
+    // arp exposes its output: the validation suite compares them sample by
+    // sample against a reference table.
+    const juce::MidiBuffer& getClipOutput() const noexcept { return clipMidi; }
+    int getSoundingOwnedNotes() const noexcept { return ownership.soundingCount(); }
     // The mode choice keeps its three released entries so old projects and host
     // automation maps stay identical. Choosing a mode therefore writes the SFZ
     // switch, the spectral switch and the classic choice as one undoable step.
@@ -167,6 +185,8 @@ private:
                              const std::vector<float>* requiredBefore = nullptr);
     void applyProgram(int index, bool userEdit);
     class SoundHistory;
+    void installClip(std::shared_ptr<const anyvoc::ClipTimeline>);
+    void renderClip(int samples, double bpm, double ppq, bool hasPpq, bool playing);
     std::unique_ptr<SoundHistory> history;
     struct PresetIdentity { juce::String name, id; };
     std::shared_ptr<const PresetIdentity> presetIdentity;
@@ -261,9 +281,23 @@ private:
     std::array<std::atomic<float>*,3> busLevelParams,busRackSendParams;
     std::atomic<float> *arpEnabled,*arpRate,*arpOctaves,*arpGate;
     std::atomic<float> *arpMode,*arpSync,*arpSwing;
+    std::atomic<float> *clipEnabled;
     anyvoc::SynthEngine engine;
     juce::AudioFormatManager formats;
     juce::MidiBuffer arpMidi;
+    // Generated gates only. Host events keep their original buffer, so a claim
+    // table can never swallow a key the player is holding in the DAW.
+    juce::MidiBuffer arpGenerated;
+    juce::MidiBuffer clipMidi;
+    juce::MidiBuffer ownedMidi;
+    std::shared_ptr<const anyvoc::ClipTimeline> clip;
+    std::atomic<std::uint64_t> clipRevision{0};
+    anyvoc::ClipScheduler clipScheduler;
+    anyvoc::NoteOwnership ownership;
+    const anyvoc::ClipTimeline* clipRendered=nullptr;
+    bool clipWasEnabled=false;
+    double clipLastPpq=0.0;
+    int clipLastBlock=0;
 public:
     // The arp's own output for the block that just ran. processArp replaces the
     // host buffer, so this is the only way to observe the generated gates; the

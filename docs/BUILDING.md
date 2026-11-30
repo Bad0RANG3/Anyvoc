@@ -1,6 +1,6 @@
 # 构建、仓库结构与贡献
 
-适用版本：**Anyvoc 0.25.0，Windows x64**。本版把原来写死的 Drive→Chorus→Delay→Reverb 顺序升级成**八个可重排效果槽位**（新增三段参数 EQ、压缩器与 Phaser），加入 **Main／Bus 1／Bus 2 三条效果总线**（每个声源与滤波输出可选路由、各自电平与机架发送量、可串可并），槽位改序走 **5 ms 交叉淡化**因而仍是零额外延迟。宿主参数由 1,338 增至 **1,371**、状态 schema 升至 **19**，前 1,338 个参数、默认槽位顺序与 28 个工厂音色保持冻结，`oscNMode` 仍是三项。算法与已知限制见 [效果机架合同](FX_RACK.md)，验证见 [0.25.0 记录](VALIDATION-0.25.0.md)。
+适用版本：**Anyvoc 0.25.5，Windows x64**。本版把琶音器从自由样本计数器换成**宿主 PPQ 网格**（Swing 推迟奇数置位、暂停／Seek／Loop 折返先收再排），补齐 Up／Down／Up-Down／Random／Order 五种取音模式，新增按拍计时的内置 Clip（`<CLIP>` 持久化 + 撤销历史）与 ARP／Clip 音符所有权表；宿主参数 1,375、状态 schema 20。
 
 [真实隔离诊断](MIDI_ALLOCATION_PROFILING.md) before／after 已通过：五个有界 fixture 私有 HeapBlock 调用 43→0、请求字节 4,096→0，12 个原始音频文件及 fixture manifest 逐字节一致。两侧诊断 CMake 都是 0.20.3，不能充当正式 0.20.4 的构建或发布验收。0.25.0 的正式无插桩 Release、完整 **274 组**（含新增机架顺序 1 组、总线／状态／尾巴／界面 4 组）、pluginval strictness 5（seed `0x1cb5a5`）、四演示与 27 份缓存回归字节对比、**96 张**界面预览均已通过；本版另有真实声卡 60 秒满载机架回调采集（11,250 次回调、`process` p99 0.9077 ms／预算 5.333 ms、超预算 0 次，见[实机记录](REALTIME-0.25.0.md)），多采样规模沿用 0.23.5 的离线实测（--multisample-scale：64 键区／58.6 MB 源库、导入 1.20 秒、峰值工作集增量 27.8 MB、16 复音 wall/audio = 0.0718），权威包校验结果为包外 `dist/Anyvoc-0.25.0-PackageVerification.json`。
 
@@ -222,7 +222,7 @@ Git 默认忽略 `build/`、`dist/`、`tools/`。分发二进制时应提供对�
 ## 5. 修改与提交约定
 
 1. 从明确的提交开始，创建功能分支。一次变更同时描述用户可见行为、状态兼容影响和验证结果。
-2. 当前版本宿主参数共 **1,371 个、状态 schema 19**。前 **1,338 个**参数（下标 `0..1337`）的定义、ID、顺序、范围、选项、默认值和版本提示自 0.24.0 起零变动；0.25.0 只在尾部追加 33 个 `VersionHint 19` 参数（8 个 `fxSlot1..8` 槽位选择、`eqLow`／`eqMid`／`eqHigh`／`eqMidFreq`、5 个 `comp*`、5 个 `phaser*`、5 个 `busA..busNoise` 路由、3 个 `busMainLevel`／`bus1Level`／`bus2Level`、3 个 `busMainSend`／`bus1Send`／`bus2Send`）。再往前，0.24.0 在 1,326 之后追加 12 个 `VersionHint 18` 参数（`osc1..3Spectral` bool 默认 `false`、`SpectralSpeed` 0–4 默认 1、`SpectralFormant` ±24 半音默认 0、`SpectralTilt` ±1 默认 0）；0.23.5 在 1,323 之后追加 3 个 `VersionHint 17` 参数（`osc1Multisample`／`osc2Multisample`／`osc3Multisample`，bool，默认 `false`）；0.23.0 在 1,320 之后追加 3 个 `VersionHint 16` 参数（`oscNHighQuality`），0.22.0 在 1,256 之后追加 64 个 `VersionHint 15` 参数（每条路由的 `modNExtEnabled` 与 `modNExtTarget`），0.19 的前 1,192 个参数仍对应 0.18。**`oscNMode` 保持三项**：第四态 Multisample 由 `oscNMultisample`、第五态 Spectral 由 `oscNSpectral` 承载。
+2. 当前版本宿主参数共 **1,375 个、状态 schema 20**。前 **1,371 个**参数（下标 `0..1370`）的定义、ID、顺序、范围、选项、默认值和版本提示自 0.25.0 起零变动；0.25.5 只在尾部追加 4 个 `VersionHint 20` 参数（`arpMode`、`arpSync`、`arpSwing`、`clipEnabled`）。
 3. 工厂预设 **28 个**，0.20.4 不增加、删除或重排 0.20.3 的预设。已修复错误不必恢复错误音频，但必须解释差异并留下可复现前后证据。
 4. 音频回调中不要做文件 IO、界面操作、阻塞锁或临时堆分配。新增声音算法应有独立参考、边界测试及资源开销记录。
 5. UI 改动需检查正常/最小尺寸、隐藏控件、撤销粒度、宿主自动化回调重入、编辑器关闭后回调安全。曲线 Paste/Load 是整条资产替换，须选 Custom；已 Custom 且参数量化后同值才是无历史的重复导入。Flip/SET/APPLY 身份操作不改形状。测试平台服务只模拟系统剪贴板和原生选择器，真实按钮、事务、codec、磁盘 IO 仍执行；它不代表原生平台交互已验证。详见[专项合同](LFO_CURVE_TOOLS.md)。
@@ -236,7 +236,7 @@ Git 默认忽略 `build/`、`dist/`、`tools/`。分发二进制时应提供对�
 
 [Windows workflow](../.github/workflows/windows.yml)检出固定 JUCE，构建 Release、四套 CTest 和可选探针，执行探针 `--help`、分析器、缓存比较器及无设备运行器检查；它不打开声卡，不运行 pluginval、原生演奏或 DAW，也不自动执行新的隔离 MIDI 分配比较。
 
-0.25.0 本地验收已通过（274 组 = 82／153／12／8／6／13，pluginval seed `0x1cb5a5`，96 张预览，真实声卡 60 秒满载机架采集 0 次超预算）。**云端 CI 已在 `cf3bb4c6` 为 0.25.0 登记**：运行 `46417383741` success（274 组 + 20／12／7／27 项工具自检），逐字节归档为 `docs/github-ci-0.25.0-*`，见 [GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)；上一版 0.24.0 的 `38204c43` 运行 `46375884843` 见 [GITHUB-CI-0.24.0.md](GITHUB-CI-0.24.0.md)。此前 0.23.5 的四次运行见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)；[0.23.0](GITHUB-CI-0.23.0.md) 对应 `f4ebac1`（运行 `46310022758`，236 组 79／139／12／6），[0.22.0](GITHUB-CI-0.22.0.md) 对应 `7f6d8da`（运行 `46295228019`，230 组 78／136／10／6）。
+0.25.5 本地验收已通过（277 组 = 82／157／12／8／6／13，pluginval seed `0x1cb5a5`，97 张预览，四份演示与 27 份缓存回归逐字节一致）。**云端 CI 待推送后登记**；已登记的历史是 0.25.0 在 `cf3bb4c6` 的运行 `46417383741`（274 组 + 20／12／7／27 项自检，见 [GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）与 0.24.0 在 `38204c43` 的运行 `46375884843`。
 
 ## 7. 报告问题时提供什么
 

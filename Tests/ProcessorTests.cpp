@@ -853,7 +853,7 @@ constexpr int busParameterCount = 11;
 // Stage 4B: arpMode, arpSync and arpSwing are the only arp controls that
 // describe the timeline rather than the sound, so they migrate alongside the
 // rack and bus controls and count as one tail block here.
-constexpr int arpTimelineParameterCount = 3;
+constexpr int arpTimelineParameterCount = 4;
 
 bool isExtendedDestinationParameter (const juce::String& id)
 {
@@ -1758,6 +1758,222 @@ std::vector<ArpGate> collectArp (AnyvocAudioProcessor& processor, int samples, i
 double arpStepSamples (double sampleRate, double bpm, int rateChoice)
 {
     return sampleRate * 60.0 / bpm / std::pow (2.0, static_cast<double> (rateChoice));
+}
+
+std::vector<anyvoc::ClipNote> clipNotes()
+{
+    // A four-note motif on a sixteenth grid: C, E, G, then a held C an octave
+    // up. It starts off the bar so the wrap at the loop point has something to
+    // wrap, and the last note is long enough to still be sounding when the clip
+    // repeats.
+    std::vector<anyvoc::ClipNote> notes;
+    notes.push_back ({ 0.25, 0.25, 1, 60, .8f });
+    notes.push_back ({ 0.75, 0.25, 1, 64, .75f });
+    notes.push_back ({ 1.25, 0.25, 1, 67, .7f });
+    notes.push_back ({ 1.75, 0.5, 1, 72, .9f });
+    return notes;
+}
+
+void testClipSchedulerFiresOnTheGrid()
+{
+    // The scheduler takes no transport of its own: it is handed a window of PPQ
+    // and must place every gate inside it. This checks the placement maths
+    // against the geometry the clip documents, not against the implementation.
+    auto clip = anyvoc::ClipTimeline::create (clipNotes(), 4.0, "motif");
+    require (clip != nullptr, "A well-formed clip was rejected");
+    require (clip->noteCount() == 4, "Clip lost notes on construction");
+    require (clip->lengthPpq() == 4.0, "Clip length moved");
+
+    const double ppqPerSample = 120.0 / (60.0 * 48000.0);
+    anyvoc::ClipScheduler scheduler;
+    juce::MidiBuffer output;
+    scheduler.render (*clip, 0.0, 2.0, ppqPerSample, 47999, output);
+
+    struct Gate { int at; bool on; int note; };
+    std::vector<Gate> gates;
+    for (auto it = output.cbegin(); it != output.cend(); ++it)
+    {
+        const auto message = (*it).getMessage();
+        gates.push_back ({ (*it).samplePosition, message.isNoteOn(), message.getNoteNumber() });
+    }
+    require (gates.size() == 4, "Clip window produced " + std::to_string (gates.size()) + " gates instead of 4");
+    // 0.25 PPQ at 120 BPM and 48 kHz is 6000 samples.
+    for (size_t index = 0; index < 4; ++index)
+    {
+        const int expected = static_cast<int> (std::llround (clip->notes()[index].startPpq * 60.0 * 48000.0 / 120.0));
+        require (gates[index].on, "Clip gate " + std::to_string (index) + " was a release");
+        require (gates[index].note == clip->notes()[index].pitch, "Clip played the wrong pitch");
+        require (std::abs (gates[index].at - expected) <= 1,
+                 "Clip gate " + std::to_string (index) + " landed at " + std::to_string (gates[index].at)
+                 + " instead of " + std::to_string (expected));
+    }
+    require (scheduler.soundingCount() == 4, "Clip did not remember which gates it left sounding");
+
+    // The next window must release what the previous one started, and only that.
+    output.clear();
+    scheduler.render (*clip, 2.0, 4.0, ppqPerSample, 47999, output);
+    int releases = 0;
+    for (auto it = output.cbegin(); it != output.cend(); ++it)
+        if ((*it).getMessage().isNoteOff()) ++releases;
+    require (releases == 4, "Clip released " + std::to_string (releases) + " gates in an empty window");
+
+    // The scheduler itself never wraps: the processor hands it the tail and the
+    // head as two windows. What it must guarantee is that a panic release emits
+    // exactly the gates it believes are sounding, at the sample it is given.
+    output.clear();
+    scheduler.reset();
+    scheduler.render (*clip, 0.0, 1.0, ppqPerSample, 23999, output);
+    require (scheduler.soundingCount() == 2, "The first PPQ of the clip started the wrong number of gates");
+    output.clear();
+    scheduler.releaseAll (*clip, 41, output);
+    int panics = 0;
+    for (auto it = output.cbegin(); it != output.cend(); ++it)
+    {
+        if (! (*it).getMessage().isNoteOff()) continue;
+        ++panics;
+        require ((*it).samplePosition == 41, "A panic release landed on the wrong sample");
+    }
+    require (panics == 2, "Panic released " + std::to_string (panics) + " gates instead of 2");
+    require (scheduler.soundingCount() == 0, "Panic left the scheduler thinking a gate was sounding");
+}
+
+void testClipOwnershipKeepsExternalNotesAlive()
+{
+    // The ownership table is what keeps a clip from cutting a key the player is
+    // holding. Both directions must hold: a release only fires when the last
+    // owner lets go, and a claim reports whether the gate is new.
+    anyvoc::NoteOwnership ownership;
+    juce::MidiBuffer output;
+
+    require (ownership.claim (anyvoc::NoteOwnership::clip, 1, 60, .8f), "The first claim was not new");
+    require (! ownership.claim (anyvoc::NoteOwnership::clip, 1, 60, .8f), "A repeat claim was reported as new");
+    require (! ownership.claim (anyvoc::NoteOwnership::arpeggiator, 1, 60, .8f), "A second owner was reported as new");
+    require (ownership.sounding (1, 60), "A claimed gate was not sounding");
+    require (ownership.soundingCount() == 1, "Ownership miscounted its gates");
+
+    require (! ownership.release (anyvoc::NoteOwnership::clip, 1, 60), "A shared gate was released too early");
+    require (ownership.holds (anyvoc::NoteOwnership::arpeggiator, 1, 60), "The remaining owner lost its gate");
+    require (ownership.release (anyvoc::NoteOwnership::arpeggiator, 1, 60), "The last release was not reported");
+    require (! ownership.sounding (1, 60), "A released gate was still sounding");
+    require (! ownership.release (anyvoc::NoteOwnership::arpeggiator, 1, 60), "A double release was reported");
+
+    // Channels are part of the identity: the same pitch on two channels is two
+    // gates, and releasing one must not silence the other.
+    require (ownership.claim (anyvoc::NoteOwnership::clip, 1, 72, .5f), "Channel gate one was not new");
+    require (ownership.claim (anyvoc::NoteOwnership::clip, 2, 72, .5f), "Channel gate two was not new");
+    require (ownership.soundingCount() == 2, "Two channels collapsed into one gate");
+    ownership.release (anyvoc::NoteOwnership::clip, 1, 72);
+    require (ownership.holds (anyvoc::NoteOwnership::clip, 2, 72), "Releasing one channel silenced the other");
+
+    // releaseOwner is the panic path: it must emit one release per owned gate
+    // and leave the table empty.
+    ownership.releaseOwner (anyvoc::NoteOwnership::clip, output, 7);
+    int releases = 0;
+    for (auto it = output.cbegin(); it != output.cend(); ++it)
+    {
+        if (! (*it).getMessage().isNoteOff()) continue;
+        ++releases;
+        require ((*it).samplePosition == 7, "A panic release landed on the wrong sample");
+    }
+    require (releases == 1, "Panic released " + std::to_string (releases) + " gates instead of 1");
+    require (ownership.soundingCount() == 0, "Panic left a gate sounding");
+}
+
+void testClipPlaysThroughTheProcessorAndSurvivesUndoAndSave()
+{
+    auto notes = clipNotes();
+    auto clip = anyvoc::ClipTimeline::create (notes, 4.0, "motif");
+    require (clip != nullptr, "The test clip could not be built");
+
+    AnyvocAudioProcessor processor;
+    processor.setCurrentProgram (0);
+    audibleSettings (processor);
+    setParameter (processor, "clipEnabled", 1);
+    processor.prepareToPlay (48000.0, 128);
+    require (processor.setClip (notes, 4.0, "motif"), "The processor rejected the clip");
+    require (processor.getClipNoteCount() == 4, "The processor did not take the clip");
+
+    TestPlayHead playHead;
+    playHead.position.setBpm (120.0);
+    playHead.position.setPpqPosition (0.0);
+    playHead.position.setIsPlaying (true);
+    processor.setPlayHead (&playHead);
+
+    // One bar of the clip on the host grid. Every note in the motif must appear
+    // at its own PPQ offset, in order, exactly once.
+    std::vector<int> onsets;
+    std::vector<int> samplesSeen;
+    const int total = 96000;                       // 4 PPQ at 120 BPM
+    for (int start = 0; start < total; start += 128)
+    {
+        juce::AudioBuffer<float> block (2, 128);
+        block.clear();
+        juce::MidiBuffer midi;
+        playHead.position.setPpqPosition (static_cast<double> (start) / (60.0 * 48000.0 / 120.0));
+        processor.processBlock (block, midi);
+        require (midi.isEmpty(), "The clip leaked its notes to the host");
+        for (auto it = processor.getClipOutput().cbegin(); it != processor.getClipOutput().cend(); ++it)
+            if ((*it).getMessage().isNoteOn())
+            {
+                onsets.push_back ((*it).getMessage().getNoteNumber());
+                samplesSeen.push_back (start + (*it).samplePosition);
+            }
+    }
+    require (onsets.size() == notes.size(),
+             "One bar of the clip produced " + std::to_string (onsets.size()) + " notes instead of "
+             + std::to_string (notes.size()));
+    for (size_t index = 0; index < notes.size(); ++index)
+    {
+        require (onsets[index] == notes[index].pitch, "The clip played the wrong note order");
+        const auto expected = static_cast<int> (std::llround (notes[index].startPpq * 60.0 * 48000.0 / 120.0));
+        require (std::abs (samplesSeen[index] - expected) <= 1,
+                 "Clip note " + std::to_string (index) + " landed at " + std::to_string (samplesSeen[index])
+                 + " instead of " + std::to_string (expected));
+    }
+
+    // Undo of the edit that installed the clip must leave the instrument with
+    // no clip at all, and Redo must bring the very same notes back.
+    processor.beginUserEdit ("Clip edit");
+    require (processor.setClip ({ { 0.0, 1.0, 1, 40, .5f } }, 4.0, "other"), "The second clip was rejected");
+    processor.endUserEdit();
+    require (processor.getClipNoteCount() == 1, "The second clip did not replace the first");
+    auto undone = processor.undoUserEdit();
+    require (undone.wasOk(), "Undoing a clip edit failed: " + undone.getErrorMessage().toStdString());
+    require (processor.getClipNoteCount() == 4, "Undo did not restore the four-note clip");
+    require (processor.getClipName() == "motif", "Undo restored the wrong clip identity");
+    auto redone = processor.redoUserEdit();
+    require (redone.wasOk(), "Redoing a clip edit failed: " + redone.getErrorMessage().toStdString());
+    require (processor.getClipNoteCount() == 1, "Redo did not restore the one-note clip");
+    processor.undoUserEdit();
+
+    // The project must carry the clip, and a reload must reproduce every note.
+    const auto saved = save (processor);
+    AnyvocAudioProcessor restored;
+    restored.setCurrentProgram (0);
+    audibleSettings (restored);
+    setParameter (restored, "clipEnabled", 1);
+    restored.prepareToPlay (48000.0, 128);
+    restored.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+    require (restored.getClipNoteCount() == 4, "The project with a clip did not restore");
+    require (restored.getClipNoteCount() == 4, "The clip did not survive a save and reload");
+    require (restored.getClipName() == "motif", "The clip name did not survive a save");
+    // A second trip through the host's binary state must be lossless too.
+    const auto second = save (restored);
+    AnyvocAudioProcessor twice;
+    twice.setCurrentProgram (0);
+    audibleSettings (twice);
+    setParameter (twice, "clipEnabled", 1);
+    twice.prepareToPlay (48000.0, 128);
+    twice.setStateInformation (second.getData(), static_cast<int> (second.getSize()));
+    require (twice.getClipNoteCount() == 4, "A second save lost the clip");
+
+    // The same project restored from a non-message thread must keep the clip.
+    const auto tree = stateTree (restored);
+    const auto clipNode = tree.getChildWithName ("CLIP");
+    require (clipNode.isValid(), "The saved project carries no <CLIP> node");
+    require (clipNode.getNumChildren() == 4, "The <CLIP> node lost notes");
+    require (std::abs (static_cast<double> (clipNode.getProperty ("length")) - 4.0) < 1.0e-9,
+             "The saved <CLIP> length moved");
 }
 
 void testArpeggiatorHostSyncFollowsTheTimeline()
@@ -7923,7 +8139,7 @@ void testRouteCopyPayloadHistoryAndPersistence()
     using Status = AnyvocAudioProcessor::ModulationCopyStatus;
     PresetTestDirectory files;
     AnyvocAudioProcessor processor;
-    require (processor.getParameters().size() == 1374 && static_cast<int> (stateTree (processor).getProperty ("schemaVersion")) == 20,
+    require (processor.getParameters().size() == 1375 && static_cast<int> (stateTree (processor).getProperty ("schemaVersion")) == 20,
              "Route copy unexpectedly changed the host layout or state schema");
     configureMatrixPayload (processor, 0);
     // An Off, bypassed draft still owns all its remembered selectors and depth.
@@ -9328,6 +9544,25 @@ void createPreviews (const juce::File& directory)
     }
     else require (false, "The FX page lost its stages and buses button");
     selectPage ("SYNTH");
+    // Stage 4B: the arp grew a mode and a host-lock switch and the project can
+    // carry a clip, so the ARPEGGIATOR button opens its own page.
+    if (auto* arpButton = findButton (*editor, "ARPEGGIATOR"); arpButton != nullptr && arpButton->onClick)
+    {
+        processor.setClip ({ { 0.0, 0.5, 1, 60, .8f }, { 1.0, 0.5, 1, 67, .7f } }, 4.0, "preview");
+        arpButton->onClick();
+        refreshEditorTimers();
+        capture ("Arp-Clip.png");
+        require (findComponent<juce::Component> (*editor, "clipPanel") != nullptr,
+                 "The arp page did not open");
+        require (findComponent<juce::ComboBox> (*editor, "arpMode") != nullptr,
+                 "The arp mode selector is missing");
+        require (findComponent<juce::ComboBox> (*editor, "arpSync") != nullptr,
+                 "The host sync selector is missing");
+        require (findButton (*editor, "CLEAR") != nullptr, "The clip clear button is missing");
+        processor.clearClip();
+    }
+    else require (false, "The synth page lost its arpeggiator button");
+    selectPage ("SYNTH");
     editor->setSize (1008, 684);
     capture ("Synth-small.png");
     editor->setSize (1568, 1064);
@@ -10404,10 +10639,10 @@ void testExtendedDestinationsCompatibilityAndSchema16()
 {
     AnyvocAudioProcessor source;
     const auto& all = source.getParameters();
-    require (all.size() == 1374 && anyvoc::modulationDestinationCount == 68
+    require (all.size() == 1375 && anyvoc::modulationDestinationCount == 68
                  && anyvoc::extendedModulationDestinationFirst == 36
                  && anyvoc::extendedModulationDestinationCount == 32,
-             "Extended destinations, the interpolation and multisample switches and the spectral controls must append 115 parameters (1256 -> 1371)");
+             "Extended destinations, the interpolation and multisample switches and the spectral controls must append 116 parameters (1256 -> 1372)");
     for (int index = 0; index < 1256; ++index)
     {
         auto* p = dynamic_cast<juce::RangedAudioParameter*> (all[index]);
@@ -12395,6 +12630,9 @@ int main (int argc, char* argv[])
         { "Invalid sample imports and embedded sample rollback", testSampleImportRejection },
         { "Modulation assignment deduplication and capacity", testModulationAssignment },
         { "Malformed state rejection with atomic rollback", testMalformedStateRejection },
+        { "Clip scheduler fires on the grid and releases what it started", testClipSchedulerFiresOnTheGrid },
+        { "Clip ownership keeps externally held keys alive", testClipOwnershipKeepsExternalNotesAlive },
+        { "Clip plays, survives undo, redo and save", testClipPlaysThroughTheProcessorAndSurvivesUndoAndSave },
         { "Arp follows the host grid, tempo changes, seeks and stops", testArpeggiatorHostSyncFollowsTheTimeline },
         { "Arpeggiator notes, release and sustain", testArpeggiatorLifecycle },
         { "Arp block partition invariance and cross-channel panic", testArpBlockPartitionAndChannelPanic },

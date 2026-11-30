@@ -5462,6 +5462,144 @@ private:
     std::unique_ptr<Knob> busOneLevel, busTwoLevel, busOneSend, busTwoSend;
 };
 
+// Stage 4B: the arpeggiator grew five modes and a host-lock switch, and the
+// project can now carry a clip. Both live behind the ARPEGGIATOR button so the
+// synth page keeps its layout: the page is a plain overlay with the same card
+// geometry as the stage editor.
+class ClipPanel final : public juce::Component
+{
+public:
+    explicit ClipPanel (AnyvocAudioProcessor& p)
+        : processor (p),
+          arpMode (p, "arpMode", "MODE", juce::StringArray { "Up", "Down", "Up-Down", "Random", "Order" },
+                   "Note order while more than one key is held."),
+          arpSync (p, "arpSync", "HOST SYNC", juce::StringArray { "Free", "Host" },
+                   "Host follows the DAW's bar grid, so a seek or a tempo change lands on the beat.")
+    {
+        setBounds (0, 0, designWidth, designHeight);
+        setComponentID ("clipPanel");
+        setTitle ("Arpeggiator and clip");
+
+        done.setButtonText ("DONE"); done.setComponentID ("clipDone"); done.setBounds (990, 132, 92, 29);
+        done.setTooltip ("Close the arpeggiator editor.");
+        done.onClick = [this] { setVisible (false); };
+        done.setWantsKeyboardFocus (false);
+        addAndMakeVisible (done);
+
+        addAndMakeVisible (arpMode);
+        arpMode.setBounds (60, 196, 152, 46);
+        arpMode.box.setTitle ("Arpeggiator mode");
+        addAndMakeVisible (arpSync);
+        arpSync.setBounds (232, 196, 132, 46);
+        arpSync.box.setTitle ("Arpeggiator host sync");
+
+        addKnob (arpSwing, "arpSwing", "SWING", "Delay every second step. Zero is straight.",
+                 Unit::percent, mint, { 60, 320, 98, 98 });
+        addKnob (arpGate, "arpGate", "GATE", "How much of each step the note actually sounds.",
+                 Unit::percent, mint, { 178, 320, 98, 98 });
+        addKnob (arpOctaves, "arpOctaves", "OCTAVES", "How many octaves the pattern climbs.",
+                 Unit::integer, mint, { 296, 320, 98, 98 });
+
+        clipEnable.setButtonText ("CLIP"); clipEnable.setComponentID ("clipEnabled");
+        clipEnable.setBounds (432, 196, 100, 25);
+        clipEnable.setTooltip ("Play the clip stored in this project alongside the arpeggiator.");
+        clipAttachment = std::make_unique<SoundButtonAttachment> (processor, "clipEnabled", clipEnable);
+        addAndMakeVisible (clipEnable);
+
+        clear.setButtonText ("CLEAR"); clear.setComponentID ("clipClear");
+        clear.setBounds (546, 196, 92, 25);
+        clear.setTooltip ("Remove the clip from this project. Undo brings it back.");
+        clear.onClick = [this]
+        {
+            ScopedSoundEdit edit (processor, "Clear clip");
+            processor.clearClip();
+            refresh();
+        };
+        clear.setWantsKeyboardFocus (false);
+        addAndMakeVisible (clear);
+
+        for (int i = 0; i < 8; ++i)
+        {
+            auto entry = std::make_unique<juce::Label>();
+            entry->setComponentID ("clipNote" + juce::String (i + 1));
+            entry->setFont (font (11.0f, false));
+            entry->setColour (juce::Label::textColourId, secondaryText);
+            entry->setJustificationType (juce::Justification::centredLeft);
+            addAndMakeVisible (*entry);
+            entry->setBounds (432 + (i % 2) * 322, 268 + (i / 2) * 26, 314, 20);
+            noteRows[(size_t) i] = std::move (entry);
+        }
+
+        refresh();
+    }
+
+    void open() { refresh(); setVisible (true); toFront (false); }
+
+    void refresh()
+    {
+        const auto count = processor.getClipNoteCount();
+        const auto current = processor.getClip();
+        const auto size = static_cast<int> (noteRows.size());
+        summary = count == 0
+            ? juce::String ("No clip in this project. CLEAR removes one; Undo brings it back.")
+            : "Clip \"" + processor.getClipName() + "\": " + juce::String (count)
+              + (count == 1 ? " note" : " notes") + " over " + juce::String (processor.getClipLengthPpq(), 2) + " beats.";
+        for (int i = 0; i < size; ++i)
+        {
+            // A short clip is shown note by note so the page says what will play,
+            // not just how many notes there are.
+            if (current == nullptr || i >= juce::jmin (count, size))
+            {
+                noteRows[(size_t) i]->setText ({}, juce::dontSendNotification);
+                continue;
+            }
+            const auto& note = current->notes()[static_cast<size_t> (i)];
+            noteRows[(size_t) i]->setText ("beat " + juce::String (note.startPpq, 2)
+                                           + "   " + juce::MidiMessage::getMidiNoteName (note.pitch, true, true, 3)
+                                           + "   for " + juce::String (note.lengthPpq, 2),
+                                           juce::dontSendNotification);
+        }
+        clear.setEnabled (count > 0);
+        repaint();
+    }
+
+    bool hitTest (int x, int y) override { return juce::Rectangle<int> (24, 117, 1076, 461).contains (x, y); }
+
+    void paint (juce::Graphics& g) override
+    {
+        drawCard (g, { 24, 117, 1076, 461 }, "ARPEGGIATOR & CLIP", "", blue);
+        drawText (g, "ARPEGGIATOR", { 60, 180, 320, 16 }, 9.5f, mint, true, juce::Justification::centredLeft);
+        drawText (g, "CLIP", { 432, 180, 320, 16 }, 9.5f, orange, true, juce::Justification::centredLeft);
+        drawText (g, "HOST SYNC follows the DAW's bar grid: a tempo change, a seek or a loop wrap fires on the beat.",
+                  { 60, 434, 344, 32 }, 10, secondaryText);
+        drawText (g, "MODE picks the note order for the held keys. SWING delays every second step; GATE sets how "
+                     "much of a step sounds. Both survive a tempo change because they are measured in beats.",
+                  { 60, 474, 344, 48 }, 10, secondaryText);
+        drawText (g, summary, { 432, 240, 644, 18 }, 11, primaryText);
+        if (std::abs (value (processor, "arpSync")) < 0.5f)
+            drawText (g, "Host sync is off: the arp still uses its free-running clock.",
+                      { 60, 250, 342, 18 }, 10, secondaryText);
+    }
+
+private:
+    void addKnob (std::unique_ptr<Knob>& slot, const char* id, juce::String caption, juce::String tip,
+                  Unit unit, juce::Colour accent, juce::Rectangle<int> bounds)
+    {
+        slot = std::make_unique<Knob> (processor, id, std::move (caption), std::move (tip), unit, accent);
+        addAndMakeVisible (*slot);
+        slot->setBounds (bounds);
+        slot->slider.setComponentID (id);
+    }
+
+    AnyvocAudioProcessor& processor;
+    juce::TextButton done, clipEnable, clear;
+    Choice arpMode, arpSync;
+    std::unique_ptr<Knob> arpSwing, arpGate, arpOctaves;
+    std::array<std::unique_ptr<juce::Label>, 8> noteRows;
+    juce::String summary;
+    std::unique_ptr<SoundButtonAttachment> clipAttachment;
+};
+
 class AnyvocAudioProcessorEditor::Interface final : public juce::Component,
                                                   public juce::DragAndDropContainer,
                                                   private juce::Timer
@@ -5501,6 +5639,8 @@ public:
         addChildComponent (*voicingPanel);
         rackPanel = std::make_unique<RackPanel> (processor);
         addChildComponent (*rackPanel);
+        clipPanel = std::make_unique<ClipPanel> (processor);
+        addChildComponent (*clipPanel);
         browser = std::make_unique<PresetBrowser> (processor, presetLibrary, [this] (const anyvoc::PresetEntry& entry) { return loadLibraryEntry (entry); });
         addChildComponent (*browser);
         refreshLfoCards();
@@ -5913,8 +6053,13 @@ private:
         voicingButton.setComponentID ("openVoicing");
         synthPage.addAndMakeVisible (arp);
         arp.setButtonText ("ARPEGGIATOR"); arp.setBounds (924, 442, 153, 25);
-        arp.setTooltip ("Turn held notes into a rhythmic pattern. The rate follows your DAW tempo.");
-        arpAttachment = std::make_unique<SoundButtonAttachment> (processor, "arpEnabled", arp);
+        arp.setTooltip ("Turn held notes into a rhythmic pattern. The rate followed your DAW tempo.");
+        arp.onClick = [this] { openClip(); };
+        arp.setClickingTogglesState (false);
+        arp.setComponentID ("openArp");
+        // The lamp still shows whether the arp is running; the panel owns the
+        // switch, the mode and the clip.
+        arp.setColour (juce::TextButton::buttonOnColourId, blue);
         choice (synthPage, "arpRate", "RATE", { "1/4", "1/8", "1/16", "1/32" },
                 "Arpeggiator speed, synchronized to your DAW tempo.", { 931, 477, 140, 44 });
         for (int i = 0; i < 2; ++i)
@@ -6824,6 +6969,7 @@ private:
         if (index != 1 && modulationMatrix != nullptr) modulationMatrix->dismissDetail();
         if (voicingPanel != nullptr) voicingPanel->setVisible (false);
         if (rackPanel != nullptr) rackPanel->setVisible (false);
+        if (clipPanel != nullptr) clipPanel->setVisible (false);
         if (browser != nullptr) browser->setVisible (false);
         help.setVisible (false);
         currentPage = index;
@@ -6855,6 +7001,14 @@ private:
         if (! dismissLfoDetails()) return;
         browser->open();
         status = "Browse and select freely. LOAD SOUND, double-click or Return loads your selection; the keyboard plays the loaded sound.";
+    }
+
+    void openClip()
+    {
+        if (clipPanel == nullptr) return;
+        clipPanel->open();
+        status = "The clip plays alongside the arpeggiator and shares its note ownership table.";
+        repaint();
     }
 
     void openRack()
@@ -7019,6 +7173,7 @@ private:
         if (browser != nullptr) browser->refresh();
         if (voicingPanel != nullptr && voicingPanel->isVisible()) voicingPanel->refresh();
         if (rackPanel != nullptr && rackPanel->isVisible()) rackPanel->refresh();
+        if (clipPanel != nullptr && clipPanel->isVisible()) clipPanel->refresh();
         if (! refreshLfoCards() || ! refreshEnvelopeControls()) return;
         if (envelopeLab != nullptr && envelopeLab->isVisible() && ! envelopeLab->refresh()) return;
         if (modulationMatrix != nullptr) modulationMatrix->refresh();
@@ -7091,6 +7246,7 @@ private:
     std::unique_ptr<PresetBrowser> browser;
     std::unique_ptr<VoicingPanel> voicingPanel;
     std::unique_ptr<RackPanel> rackPanel;
+    std::unique_ptr<ClipPanel> clipPanel;
     std::unique_ptr<ModulationSourcePalette> sourcePalette;
     juce::TextButton sourcePaletteButton;
     std::array<juce::Component, 2> macroPages;

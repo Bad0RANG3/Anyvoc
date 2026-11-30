@@ -5,7 +5,7 @@
 
   <p>
     <a href="https://github.com/Bad0RANG3/Anyvoc/actions/workflows/windows.yml"><img src="https://github.com/Bad0RANG3/Anyvoc/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows build and tests"></a>
-    <a href="docs/VALIDATION-0.25.0.md"><img src="https://img.shields.io/badge/version-0.25.0-5ad8a6?style=flat-square&labelColor=1b2130" alt="源码版本 0.25.0"></a>
+    <a href="docs/VALIDATION-0.25.5.md"><img src="https://img.shields.io/badge/version-0.25.5-5ad8a6?style=flat-square&labelColor=1b2130" alt="源码版本 0.25.5"></a>
     <img src="https://img.shields.io/badge/platform-Windows_x64-75baff?style=flat-square&labelColor=1b2130" alt="Windows x64">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-b59bff?style=flat-square&labelColor=1b2130" alt="AGPL-3.0 license"></a>
   </p>
@@ -27,7 +27,7 @@
 3. 按住底部钢琴键，用 **TONE / NOTE SHAPE / SPACE** 调整明暗、起音和空间感。
 4. 点 **SAVE** 保存为 `.anyvoc`，用 **UNDO / REDO** 撤销或恢复修改。
 
-**当前源码版本为 0.25.0（Stage 4A 效果机架与总线）。** 本版把原来写死的 Drive→Chorus→Delay→Reverb 顺序换成**八个可重排槽位**：每个槽位可以放 Drive、Chorus、Delay、Reverb、参数三段 EQ、压缩器或 Phaser，空槽直接跳过；拖动槽位时新旧两条链各跑一份并在 **5 ms** 内交叉淡化，所以改顺序不会爆音。新增 **Bus 1 / Bus 2** 两条总线：每个声源与滤波器输出可路由到 Main、Bus 1 或 Bus 2，每条总线有自己的电平与“过机架”发送量，既能全串行、也能全并行或任意混合。旧工程的默认槽位仍是 Drive→Chorus→Delay→Reverb，四份演示与 27 份缓存回归对 0.20.4 依然**逐字节相同**。
+**当前源码版本为 0.25.5（Stage 4B 宿主锁相琶音器与内置 Clip）。** 本版把琶音器从自由样本计数器换成**宿主 PPQ 网格**：每一步由小节网格决定，Swing 推迟奇数置位，宿主暂停／Seek／Loop 折返一律先收掉当前音符再按新位置重排；补齐 Up／Down／Up-Down／Random／Order 五种取音模式，并新增**内置 Clip 音序器**（上限 64 小节／512 音符，随 `.anyvoc` 与宿主工程保存，进撤销历史）。ARP、Clip 与外部输入之间的**音符所有权表**保证同一通道＋音高只发一次 note-on、只由最后一位持有者发 note-off。
 
 > **关于下载**：GitHub 仓库目前提供源码、文档与验证记录，尚未上传可直接运行的 Release 附件。“Download ZIP” 下载的是源码。自行构建见[构建指南](docs/BUILDING.md)。
 
@@ -59,15 +59,15 @@ PLAY 集中常用控制，深入时再进入 **SYNTH / FILTER / MOD / FX**。所
 
 ## 🧪 当前进度
 
-**当前源码版本为 0.25.0：默认音色与默认顺序都不变，效果链可以重排。** 本版在保持前 1,338 个参数、全部历史调制目标与逐字节浮点输出不变的条件下，把固定效果顺序升级成八槽机架（新增三段参数 EQ、压缩器与 Phaser），加入三条效果总线与各自的电平／机架发送量，切换顺序走 5 ms 交叉淡化，状态 schema 升到 19。[效果机架合同](docs/FX_RACK.md) 说明槽位语义、算法与已知限制，[本版验证](docs/VALIDATION-0.25.0.md) 记录门禁与诚实披露。
+**当前源码版本为 0.25.5：琶音与 Clip 服从宿主时间线，默认音色与默认顺序都不变。** 本版在保持前 1,371 个参数、全部历史调制目标与逐字节浮点输出不变的条件下，把琶音时钟换成宿主网格、加入五种取音模式与 Swing、加入按拍计时的 Clip 与所有权表，状态 schema 升到 20。旧工程与 28 个工厂音色开箱仍走 0.20.2 的自由采样时钟（`arpSync` 默认关闭）、`arpMode` 默认 `Up`、没有 Clip。
 
 | 验证项目 | 当前结果 |
 | :--- | :--- |
 | 逐字节音频回归 | 4 份核心 24-bit 演示 WAV 与 27 份同时长 raw float32 缓存回归音频和冻结 `0.20.4` **100% 逐字节相同**（`3,250,368` 字节，`audio_bytes_exact: true`）。多采样走独立路径，默认工程不含 `.sfz`。 |
-| 参数与状态兼容 | **1,371 个宿主参数 · schema 19 · 28 个工厂音色**；前 1,326 个参数下标、36 个历史目标、68 个调制目标与 25 个调制源零重排，`oscNMode` 仍为三项；schema 17／18 旧预设按默认值补齐新增参数，旧工程自动映射到固定串联 Drive→Chorus→Delay→Reverb。 |
-| 正式构建与测试 | 无插桩 Release、**274 组（82／153／12／8／6／13）全部通过**（221.68 秒）；pluginval strictness 5（seed `0x1cb5a5`）及 **96 张**界面预览图通过。 |
+| 参数与状态兼容 | **1,375 个宿主参数 · schema 20 · 28 个工厂音色**；前 1,371 个参数下标、36 个历史目标、68 个调制目标与 25 个调制源零重排，`oscNMode` 仍为三项；schema 17／18／19 旧预设按默认值补齐新增参数，旧工程自动映射到固定串联 Drive→Chorus→Delay→Reverb 与自由琶音时钟；新增的 4 个时间线参数（`arpMode`／`arpSync`／`arpSwing`／`clipEnabled`）只在尾部。 |
+| 正式构建与测试 | 无插桩 Release、**277 组（82／157／12／8／6／13）全部通过**（236.68 秒）；pluginval strictness 5（seed `0x1cb5a5`）及 **97 张**界面预览图通过；四份核心演示与 27 份缓存 fixture 对冻结 0.20.4 逐字节一致。 |
 | 多采样与 SFZ | 22 个 opcode、4 个 header 与 30 个显式忽略项冻结在 [SFZ 子集](docs/SFZ_SUBSET.md)；17 条拒绝路径（含 `../`、盘符、600 region、16 MB 单乐器与 32 MB 整工程预算）全部安全拒绝且不污染音色；删掉采样目录后工程仍能还原并发声；64 键区／58.6 MB 源库的离线规模测试为导入 1.20 秒、16 复音 `wall/audio = 0.0718`。 |
-| 发行包 | 包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.25.0-PackageVerification.json` 为准。 |
+| 发行包 | 包完整性校验 **PASS**；最终结果以包外 `dist/Anyvoc-0.25.5-PackageVerification.json` 为准。 |
 | 人工与硬件边界 | **仍未验收**：独立版里手工走导入 `.sfz`／拖放／Undo-Redo／SAVE→退出→重启→LOAD，以及真人听音、外接 MIDI／MPE 硬件、FL Studio 工程操作与 ASIO 独占，均未由自动化、离屏快照或静音探针冒充。 |
 
 **还在路上：**锁相 ARP、Clip、MPE 和其他平台，以及效果机架在多采样与声卡回调下的长期实时数据。FL Studio 等 DAW、外接 MIDI、真人听音及高负载下的长期稳定性仍待分别验收。完整缺口和完成条件见[项目现状](docs/STATUS.md)与[路线图](docs/ROADMAP.md)。
@@ -93,7 +93,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1
 | :--- | :--- |
 | [构建指南](docs/BUILDING.md) | 环境、编译、演示渲染与打包。 |
 | [测试与验收](docs/TESTING.md) | 操作步骤、通过标准、自动测试与人工验收边界。 |
-| [0.25.0 验证报告](docs/VALIDATION-0.25.0.md) | 本版八槽可重排机架、5 ms 交叉淡化、三条效果总线、按槽位计算的尾巴与零延迟上报的合同、门禁结果与十二条诚实披露；[效果机架](docs/FX_RACK.md) 说明槽位语义、逐级算法与九条已知限制；[声卡回调记录](docs/REALTIME-0.25.0.md) 保留满载机架 60 秒采集原始分位；[云端 CI](docs/GITHUB-CI-0.25.0.md) 登记 `cf3bb4c6` 的运行 `46417383741`。 |
+| [0.25.5 验证报告](docs/VALIDATION-0.25.5.md) | 本版宿主锁相琶音器、五种取音模式、Swing、内置 Clip、ARP／Clip 所有权表的合同、门禁结果与八条诚实披露；[Clip 与所有权](docs/CLIP.md) 说明网格调度、引用计数与已知限制；[琶音器约定](docs/ARPEGGIATOR.md) 已销账「宿主小节定位、seek 和循环边界锁相仍未实现」。 |
+| [0.25.0 验证报告](docs/VALIDATION-0.25.0.md) | 上一版八槽可重排机架、5 ms 交叉淡化、三条效果总线、按槽位计算的尾巴与零延迟上报；[效果机架](docs/FX_RACK.md) 说明槽位语义与九条已知限制。 |
 | [0.24.0 验证报告](docs/VALIDATION-0.24.0.md) | 0.24.0 的频谱分析缓存、相位声码器重合成、零延迟设计、`ampeg_*` 逐区域包络；[频谱声源](docs/SPECTRAL.md)；[云端 CI](docs/GITHUB-CI-0.24.0.md) 对应 `38204c43` 的运行 `46375884843`（269 组）。 |
 | [0.23.5 验证报告](docs/VALIDATION-0.23.5.md) | 0.23.5 的 SFZ 读取器、键区多采样、工程自包含与撤销的合同、门禁结果与证据边界；[SFZ 子集](docs/SFZ_SUBSET.md) 冻结支持范围。 |
 | [历史记录](docs/VALIDATION.md) | 各版本本机验证、指定提交 CI 与原生操作证据。 |

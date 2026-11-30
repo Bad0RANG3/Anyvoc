@@ -1,10 +1,10 @@
-# Anyvoc 0.25.0 使用手册
+# Anyvoc 0.25.5 使用手册
 
 这是一个原创 Windows 64 位合成器，提供 VST3 插件和可独立运行的程序。它不兼容 Serum 预设，也不承诺声音或功能完全等价。当前优先完善独立版体验，FL Studio 等 DAW 须另行实测。
 
-本版让**效果链的顺序可以改**。FX 页顶部现在是 **EFFECT RACK**：八个槽位，每个可以选 Off、Drive、Chorus、Delay、Reverb、EQ、Compressor 或 Phaser；槽位 1 先跑、槽位 8 最后，**空槽直接跳过**。拖动（改下拉值）顺序时插件把新旧两条链各跑一份并在 5 ms 内交叉淡化，所以改顺序不会爆音，也不会引入延迟。新增的三段参数 EQ（LOW／MID／HIGH，各 −18…+18 dB，0 dB 时逐位直通）、单段压缩器（THRESHOLD／RATIO／ATTACK／RELEASE／MAKEUP）与近似 Phaser 都可以放进任意槽位。点 FX 页的 **STAGES & BUSES** 打开覆盖层：左边是 EQ／压缩器／Phaser 的旋钮（**槽位里没有对应效果时旋钮是灰的**），右边是 **SIGNAL BUSES**——Osc A／B／C、Sub、Noise 各自可以选 Main、Bus 1 或 Bus 2，Bus 1／Bus 2 各有自己的 LEVEL（0…200%）与 SEND（0…100%，即有多少信号串行过机架，剩下多少并行绕过）。详见 [效果机架合同](FX_RACK.md) 与 [0.25.0 验证报告](VALIDATION-0.25.0.md)。
+本版让**琶音与 Clip 服从宿主的时间线**。SYNTH 页的 `ARPEGGIATOR` 按钮现在打开 **ARPEGGIATOR & CLIP** 覆盖层：`arpMode` 选择 Up／Down／Up-Down／Random／Order 五种取音顺序，`arpSync` 切 Free／Host（Host 时每一步落在 DAW 的小节网格上，变速、Seek、Loop 折返都不需要重算），`arpSwing` 把奇数步整体推迟，`arpGate` 决定每一步实际响多久。右侧是**内置 Clip**：一串按拍计时的音符（上限 64 小节、512 音符），能看、能清、进撤销历史，随 `.anyvoc` 与宿主工程保存；ARP 与 Clip 共用一张音符所有权表，所以两者同时按住一个键时不会被任何一方提前切断。
 
-**当前已是 0.25.0 正式版。正式无插桩 Release、完整 274 组（82／153／12／8／6／13，221.68 秒）、pluginval strictness 5（seed `0x1cb5a5`）已通过；四份演示与冻结 0.20.4 基线逐字节相同，27 份缓存回归逐字节一致；96 张界面预览与 Windows／完整源码发行包校验 PASS；本版还做了一次真实声卡 60 秒满载机架回调采集（八槽满 + 三总线，11,250 次回调、p99 0.9077 ms／预算 5.333 ms、超预算 0 次，见 [实机回调记录](REALTIME-0.25.0.md)）。云端 CI 已在 `cf3bb4c6` 为 0.25.0 登记（运行 `46417383741`，274 组 + 20／12／7／27 项自检，见 [GITHUB-CI-0.25.0.md](GITHUB-CI-0.25.0.md)）。** 本轮仍然没有真人听音、外接 MIDI／MPE、ASIO 独占或 DAW 工程的通过结论。
+**当前已是 0.25.5 正式版。正式无插桩 Release、完整 277 组（82／157／12／8／6／13，236.68 秒）、pluginval strictness 5（seed `0x1cb5a5`）已通过；四份演示与冻结 0.20.4 基线逐字节相同，27 份缓存回归逐字节一致；97 张界面预览与 Windows／完整源码包校验均已通过。原生实机手工验收（拖动槽位、弹奏 ARP 与 Clip、SAVE→重启→LOAD）仍是各版共同的缺口，未据自动测试宣布通过。**
 
 **已知限制**：效果槽位用下拉框选择，**没有拖拽手柄**；EQ 只有三段、没有动态频段；压缩器没有膝（knee）、没有侧链，OTT 未实现；Phaser 是近似全通串级（不是经典陷波），Flanger 没有单独实现；总线固定三条，不能新增；重排瞬间两条链各跑一份（理论上 CPU 翻倍），持续发声中反复重排的长期行为尚未测量；多采样与满载机架叠加没有实机数据。频谱源上限 20 秒且强制单声道；SFZ 的 `ampeg_*` 自 0.24.0 起逐区域生效；`loop_start`／`loop_end` 是源文件帧号，不随重采样缩放；单份乐器编码后上限 16 MB、三个振荡器合计 32 MB。
 
@@ -12,7 +12,7 @@
 
 ## 先听到声音
 
-1. 本机发行版位于 **`dist/Anyvoc-0.25.0-Windows/Anyvoc.exe`**。Windows ZIP 须完整解压，再运行根目录 `Anyvoc.exe`。包完整性校验 PASS，最终结果以包外 `dist/Anyvoc-0.25.0-PackageVerification.json` 为准。
+1. 本机发行版位于 **`dist/Anyvoc-0.25.5-Windows/Anyvoc.exe`**。Windows ZIP 须完整解压，再运行根目录 `Anyvoc.exe`。包完整性校验 PASS，最终结果以包外 `dist/Anyvoc-0.25.5-PackageVerification.json` 为准。
 2. 默认打开 **PLAY**。点 **CHOOSE A SOUND** 或顶部音色名称，搜索 `Northern Lights` 或 `Neon Skyline`，双击结果加载。
 3. 用鼠标按底部钢琴键。独立版的 Options / Audio settings 可选择输出设备，推荐 44.1 或 48 kHz、256 或 512 samples。
 4. 没声音时先检查电脑音量、输出设备、MASTER 和振荡器 LEVEL。PANIC 可以停止卡住的音符和效果尾音。
@@ -52,7 +52,7 @@
 
 如果当前用户目录没有自动出现在扫描路径中，用 Plugin search paths 左侧的文件夹加号添加该目录，再扫描。这是 [VST3 官方定义的用户目录](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/Locations%2BFormat/Plugin%2BLocations.html)。
 
-插件向宿主提供的工程状态包含参数、导入／编辑的波表、采样、**SFZ 多采样乐器（含嵌入的音频）**、**频谱分析标记**、**效果机架槽位与效果总线映射**、自绘 LFO、调制路由、演奏设置和音色名称。点顶部 SAVE 生成 `.anyvoc`，用 LOAD 读取。0.25.0 使用 schema 19 与全部 1,371 参数，可读取 schema 1–18 的旧状态并按明确默认值补齐新增字段（schema 18 的 1,338 参数全部保留原值；新增 33 个机架／总线参数取默认，而默认槽位恰好就是旧串联顺序 Drive→Chorus→Delay→Reverb，所以旧工程**听起来完全不变**）；28 个工厂音色不增加或重排。多采样乐器保存时会把每个采样以 24-bit WAV 嵌入状态，所以 `.anyvoc` 会明显变大（单份乐器编码后上限 16 MB，三份合计 32 MB）；**频谱缓存本身不写入状态**，只写一个 `<SPECTRAL osc frames rate>` 标记，重新打开时从嵌入的录音确定性地重建分析结果，标记与音频缺一即整份状态被拒绝；损坏或越界的 `<SAMPLEMAP>`／`<SPECTRAL>` 会使整份状态被拒绝，而不是部分覆盖当前声音。琶音器正在按住的键、
+插件向宿主提供的工程状态包含参数、导入／编辑的波表、采样、**SFZ 多采样乐器（含嵌入的音频）**、**频谱分析标记**、**效果机架槽位与效果总线映射**、**内置 Clip 的音符序列**、自绘 LFO、调制路由、演奏设置和音色名称。点顶部 SAVE 生成 `.anyvoc`，用 LOAD 读取。0.25.5 使用 schema 20 与全部 1,375 参数，可读取 0.25.0／0.24.0／0.23.5 及更早的工程（缺失的 Clip 与时间线参数按默认值补齐）。
 
 完整音色的历史原生 SAVE→INIT→LOAD 证据见 [0.19 原生记录](native-0.19.json)，该次在同一进程内完成。另有 [0.20 真实退出／重启／采样恢复](NATIVE_RESTART-0.20.md)：移走原 WAV、重新启动并 INIT 后手动 LOAD，1256 参数与内嵌采样比较通过；不包含 FL Studio 工程恢复。独立 `.anycurve` 的历史文件操作见 [0.18 验收](VALIDATION-0.18.md)。各记录只适用于当时二进制及明确步骤。
 
@@ -455,7 +455,7 @@ DAW 自动化不进入这个历史。如果自动化已改过某条记录涉及�
 
 当前已有三振荡器波表／采样／颗粒／**多采样**／**频谱**（含**逐振荡器高质量插值开关**）、波形与谐波编辑（含**公式生成器**与相位对齐／谱域低通／帧交叉淡化）、双层 Warp、跨声源 FM／PM／AM／RM、Unison、16 复音与单音／连奏／滑音、双滤波器、四条图形包络、十个 LFO、Chaos、曲线 TOOLS 与 `.anycurve`、32 行调制矩阵与 68 个目标、八宏来源／目标、**八槽可重排效果机架（Drive／Chorus／Delay／Reverb／EQ／压缩器／Phaser）与 Main／Bus 1／Bus 2 三条效果总线**、琶音器、28 个工厂音色、浏览／搜索／收藏、64 步全局撤销、WAV 与 **SFZ** 导入（带原因与重采样回报）、波表导出、基础 MIDI 和工程状态保存。
 
-0.25.0 在保持前 1,338 个宿主参数、全部历史调制目标与默认音频逐字节不变的前提下，把固定效果顺序升级成八槽可重排机架（新增三段参数 EQ、压缩器与 Phaser）、加入三条效果总线与各自的电平／机架发送量、改序走 5 ms 交叉淡化并因此仍是零额外延迟、尾巴改为按当前槽位里真正存在的 Delay／Reverb 计算，状态 schema 升到 19；本机完整自动测试（274 组）、pluginval、四份演示与 27 份缓存回归、96 张界面预览、真实声卡 60 秒满载机架回调与 Windows／完整源码包逐文件校验均已通过。这是本版范围，见[0.25.0 记录](VALIDATION-0.25.0.md)与 [效果机架合同](FX_RACK.md)。这不表示路线图 P3 的所有计划完成。功能语义见[琶音器约定](ARPEGGIATOR.md)、[界面工作流](UI_WORKFLOW.md)、[路由约定](ROUTE_PUBLICATION.md)、[宏目标约定](MACRO_TARGETS.md)、[扩展调制目标](MODULATION_TARGETS_V2.md)和[路线图](ROADMAP.md)。
+0.25.5 在保持前 1,371 个宿主参数、全部历史调制目标与默认音频逐字节不变的前提下，把琶音器接到宿主 PPQ 网格上（Swing、暂停、Seek、Loop 折返全部先收再排）、补齐五种取音模式、加入按拍计时的内置 Clip 与 `<CLIP>` 持久化、并让 ARP 与 Clip 共用一张音符所有权引用计数表，状态 schema 19→20。**尚未实现**：外部 MIDI 与屏幕键盘的引用计数、图形化音符编辑（钢琴卷帘）、一条以上的 Clip 库、量化吸附与力度曲线、MPE 与 DAW 工程验收。
 
 尚未实现：MPE、Clip、Serum 预设互通、AU/AAX、完整的可访问性/中文界面。效果机架用下拉而不拖拽，缺 OTT、压缩器膝与侧链、经典陷波 Phaser 与独立 Flanger，总线固定三条，重排峰值 CPU 与持续发声中反复重排未测；详见 [效果机架合同](FX_RACK.md)。SFZ 只支持 [子集](SFZ_SUBSET.md) 声明的那一部分，`ampeg_*` 自 0.24.0 起逐区域生效，`loop_start`／`loop_end` 不随重采样缩放，也没有「引用外部目录」与缺素材重新定位入口。波表仍使用固定 2048 点帧长、最多 32 帧。频谱声源本身有 20 秒单声道上限、变速与变调时单分音电平不守恒、只读 Unison 索引 0（详见 [频谱声源](SPECTRAL.md)）。琶音器跟随 BPM，但不做宿主小节相位锁定。插值只提供两档内核（两点线性与四点 Catmull-Rom），**没有**按变调比自动切换的带限 Sinc 重采样；HQ 也不能消除 Sync／Fold 自身生成的谐波混叠。高密度颗粒、高复音与大型 SFZ 库可能增加 CPU 与内存；请保留工程备份。
 

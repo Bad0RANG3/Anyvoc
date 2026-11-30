@@ -92,7 +92,7 @@ bool isArpTimelineParameter(const juce::String& id)
 {
     // The arp's host locking, pattern and swing were appended together at schema
     // 20. The original four arp ids belong to schema 1 and must not be reset.
-    return id=="arpMode" || id=="arpSync" || id=="arpSwing";
+    return id=="arpMode" || id=="arpSync" || id=="arpSwing" || id=="clipEnabled";
 }
 bool isLfoParameter(const juce::String& id)
 {
@@ -287,7 +287,11 @@ public:
         std::shared_ptr<const SampleMapAsset> map;
     };
     struct Identity { juce::String name, id; int program = 0; };
-    struct Snapshot { std::array<AssetState, 9> assets; Identity identity; };
+    // The clip is not an asset slot: it has no prepared or encoded copy, and a
+    // single pointer is the whole state. It rides along in every snapshot so an
+    // Undo or Redo of a clip edit lands with the same guarantee as one of audio.
+    struct Snapshot { std::array<AssetState, 9> assets; Identity identity;
+                      std::shared_ptr<const anyvoc::ClipTimeline> clip; };
     struct ParameterDelta { int index; float before, after; std::uint64_t epoch; };
     struct AssetDelta { size_t index; AssetState before, after; };
     struct Entry
@@ -297,6 +301,8 @@ public:
         std::vector<AssetDelta> assets;
         Identity beforeIdentity, afterIdentity;
         bool identityChanged = false, resetSound = false;
+        bool clipChanged = false;
+        std::shared_ptr<const anyvoc::ClipTimeline> clipBefore, clipAfter;
     };
     struct Pending { Entry entry; Snapshot before; std::uint64_t token = 0; };
     struct Scope
@@ -404,13 +410,19 @@ public:
         for (size_t i = 0; i < after.assets.size(); ++i)
             if (! sameAsset (finished->before.assets[i], after.assets[i]))
                 entry.assets.push_back ({ i, finished->before.assets[i], after.assets[i] });
+        if (! sameClip (finished->before.clip, after.clip))
+        {
+            entry.clipChanged = true;
+            entry.clipBefore = finished->before.clip;
+            entry.clipAfter = after.clip;
+        }
         if (entry.resetSound && ! sameIdentity (finished->before.identity, after.identity))
         {
             entry.identityChanged = true;
             entry.beforeIdentity = finished->before.identity;
             entry.afterIdentity = after.identity;
         }
-        if (entry.parameters.empty() && entry.assets.empty() && ! entry.identityChanged) return;
+        if (entry.parameters.empty() && entry.assets.empty() && ! entry.identityChanged && ! entry.clipChanged) return;
         redo.clear();
         undo.push_back (std::make_unique<Entry> (std::move (entry)));
         trim();
@@ -479,6 +491,11 @@ public:
                 return juce::Result::fail ("A parameter in this edit changed outside the editor. Stale sound history was cleared.");
             }
         const auto current = snapshot();
+        if (entry.clipChanged && ! sameClip (current.clip, forward ? entry.clipBefore : entry.clipAfter))
+        {
+            clear();
+            return juce::Result::fail ("The clip in this edit changed outside the editor. Stale sound history was cleared.");
+        }
         for (const auto& delta : entry.assets)
             if (! sameAsset (current.assets[delta.index], forward ? delta.before : delta.after))
             {
@@ -515,6 +532,7 @@ public:
         }
         if (isPublishing() || boundary.load() != replayBoundary) return interrupted();
         for (const auto& delta : entry.assets) publish (delta.index, forward ? delta.after : delta.before);
+        if (entry.clipChanged) owner.installClip (forward ? entry.clipAfter : entry.clipBefore);
         if (entry.identityChanged)
         {
             const auto& expected = forward ? entry.beforeIdentity : entry.afterIdentity;
@@ -574,10 +592,20 @@ private:
             result.assets[i + 6] = { {}, {}, {}, std::atomic_load (&owner.sampleMapAssets[i]) };
         }
         result.identity = { owner.getLoadedPresetName(), owner.getLoadedPresetId(), owner.currentProgram.load() };
+        result.clip = std::atomic_load (&owner.clip);
         return result;
     }
     static bool sameIdentity (const Identity& a, const Identity& b)
         { return a.program == b.program && a.name == b.name && a.id == b.id; }
+    static bool sameClip (const std::shared_ptr<const anyvoc::ClipTimeline>& a,
+                          const std::shared_ptr<const anyvoc::ClipTimeline>& b)
+    {
+        // Two edits that produce the same notes are the same clip, even when one
+        // of them allocated a fresh snapshot: the note list is the identity.
+        if (a == b) return true;
+        if (a == nullptr || b == nullptr) return false;
+        return a->sameContent (*b);
+    }
     static bool sameAsset (const AssetState& a, const AssetState& b)
     {
         // Slots 0..5 keep the original identity rule: the encoded copy decides,
@@ -663,7 +691,11 @@ private:
             bytes += sizeof (Entry) + entry->parameters.capacity() * sizeof (ParameterDelta)
                 + entry->assets.capacity() * sizeof (AssetDelta) + entry->name.getNumBytesAsUTF8()
                 + entry->beforeIdentity.name.getNumBytesAsUTF8() + entry->beforeIdentity.id.getNumBytesAsUTF8()
-                + entry->afterIdentity.name.getNumBytesAsUTF8() + entry->afterIdentity.id.getNumBytesAsUTF8();
+                + entry->afterIdentity.name.getNumBytesAsUTF8() + entry->afterIdentity.id.getNumBytesAsUTF8()
+                + (entry->clipBefore ? entry->clipBefore->storedBytes() : 0)
+                + (entry->clipAfter ? entry->clipAfter->storedBytes() : 0);
+            // Only one of the pair is retained in the worst case, but the undo
+            // stack keeps whichever direction it needs, so count both.
             for (const auto& asset : entry->assets) { add (asset.before); add (asset.after); }
         }
         return bytes;
@@ -1070,6 +1102,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout AnyvocAudioProcessor::makePa
     layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"arpSwing",20},
         "Arp Swing",juce::NormalisableRange<float>(0.0f,0.75f,0.001f),0.0f,
         juce::AudioParameterFloatAttributes{}.withLabel("")));
+    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"clipEnabled",20},
+        "Clip Playback",false));
     return layout;
 }
 
@@ -1113,7 +1147,7 @@ AnyvocAudioProcessor::AnyvocAudioProcessor()
     for(size_t n=0;n<5;++n) busRouteParams[n]=p(busSources[n]);
     {const char* levelIds[]{"busMainLevel","bus1Level","bus2Level"};const char* sendIds[]{"busMainSend","bus1Send","bus2Send"};for(size_t n=0;n<3;++n){busLevelParams[n]=p(levelIds[n]);busRackSendParams[n]=p(sendIds[n]);}}
     arpEnabled=p("arpEnabled");arpRate=p("arpRate");arpOctaves=p("arpOctaves");arpGate=p("arpGate");
-    arpMode=p("arpMode");arpSync=p("arpSync");arpSwing=p("arpSwing");
+    arpMode=p("arpMode");arpSync=p("arpSync");arpSwing=p("arpSwing");clipEnabled=p("clipEnabled");
     tempo=p("tempo");swingAmount=p("swingAmount");swingDivision=p("swingDivision");
     voiceMode=p("voiceMode");glideTime=p("glideTime");glideAlways=p("glideAlways");
     for(size_t osc=0;osc<3;++osc){const auto prefix="osc"+juce::String(static_cast<int>(osc)+1);oscPhases[osc]=p(prefix+"Phase");oscPhaseRandom[osc]=p(prefix+"PhaseRandom");oscRandomUnison[osc]=p(prefix+"RandomUnison");}
@@ -1273,6 +1307,123 @@ void AnyvocAudioProcessor::prepareToPlay(double sr,int maxBlock)
     wasPlaying=false;
     outputLevel.store(0);
 }
+// Stage 4B: the clip sequencer.
+//
+// A clip is an immutable snapshot of notes on a quarter-note timeline and the
+// scheduler below keeps one bit per note saying whether it is sounding. Each
+// block asks the clip what belongs in the window the transport just gave us, so
+// a tempo change, a seek, a loop wrap and a stop are all handled by the same
+// comparison: a note whose start lies in the window starts, a note whose end
+// passed releases. Nothing here counts samples across blocks, which is what
+// makes a jump harmless.
+void AnyvocAudioProcessor::renderClip(int samples,double bpm,double ppq,bool hasPpq,bool playing)
+{
+    clipMidi.clear();
+    const auto current=std::atomic_load(&clip);
+    if(current==nullptr){
+        if(clipRendered!=nullptr){ownership.releaseOwner(anyvoc::NoteOwnership::clip,clipMidi,0);
+            clipScheduler.reset();clipRendered=nullptr;}
+        clipWasEnabled=false;
+        return;
+    }
+    if(current.get()!=clipRendered){
+        // A new snapshot was published. Whatever the previous one owned is
+        // released at the top of this block rather than trusted to a list that no
+        // longer exists.
+        ownership.releaseOwner(anyvoc::NoteOwnership::clip,clipMidi,0);
+        clipScheduler.reset();
+        clipRendered=current.get();
+        clipLastPpq=anyvoc::ClipTimeline::wrappedPpq(ppq,current->lengthPpq());
+        clipLastBlock=samples;
+        clipWasEnabled=false;
+    }
+    clipWasEnabled=true;
+    if(!(hasPpq && playing && std::isfinite(ppq))){
+        // No running timeline means no grid to place a note on: hold nothing.
+        ownership.releaseOwner(anyvoc::NoteOwnership::clip,clipMidi,0);
+        clipScheduler.reset();
+        clipLastPpq=anyvoc::ClipTimeline::wrappedPpq(ppq,current->lengthPpq());
+        clipLastBlock=0;
+        return;
+    }
+    const double tempo=juce::jlimit(20.0,400.0,bpm);
+    const double ppqPerSample=tempo/(60.0*sampleRate);
+    const double length=current->lengthPpq();
+    const double fromPpq=anyvoc::ClipTimeline::wrappedPpq(ppq,length);
+    // A seek or a loop wrap is a window that does not continue the last one.
+    const double expected=clipLastPpq+static_cast<double>(clipLastBlock)*ppqPerSample;
+    const double tolerance=1.0e-6;
+    if(std::abs(fromPpq-expected)>tolerance
+       && std::abs(fromPpq-(expected-length))>tolerance
+       && std::abs(fromPpq-(expected+length))>tolerance){
+        ownership.releaseOwner(anyvoc::NoteOwnership::clip,clipMidi,0);
+        clipScheduler.reset();
+    }
+    const double window=static_cast<double>(samples)*ppqPerSample;
+    const double toPpq=fromPpq+window;
+    if(toPpq>=length){
+        // The tail of this pass and the head of the next both belong to this block.
+        clipScheduler.render(*current,fromPpq,length,ppqPerSample,samples-1,clipMidi);
+        clipScheduler.render(*current,0.0,toPpq-length,ppqPerSample,samples-1,clipMidi);
+        clipLastPpq=toPpq-length;
+    }
+    else{
+        clipScheduler.render(*current,fromPpq,toPpq,ppqPerSample,samples-1,clipMidi);
+        clipLastPpq=toPpq;
+    }
+    clipLastBlock=samples;
+   }
+
+void AnyvocAudioProcessor::installClip(std::shared_ptr<const anyvoc::ClipTimeline> next)
+{
+    // Message thread only. The audio thread notices the new pointer on its next
+    // block and releases whatever the old snapshot owned.
+    std::atomic_store(&clip,std::move(next));
+    clipRevision.fetch_add(1,std::memory_order_relaxed);
+}
+
+std::shared_ptr<const anyvoc::ClipTimeline> AnyvocAudioProcessor::getClip() const
+{
+    return std::atomic_load(&clip);
+}
+
+bool AnyvocAudioProcessor::setClip(std::vector<anyvoc::ClipNote> notes,double lengthPpq,const juce::String& name)
+{
+    if(!SoundHistory::onMessageThread())return false;
+    auto next=anyvoc::ClipTimeline::create(std::move(notes),lengthPpq,name);
+    if(next==nullptr)return false;
+    SoundHistory::Scope edit(history.get(),"Edit clip");
+    installClip(std::move(next));
+    return true;
+}
+
+bool AnyvocAudioProcessor::clearClip()
+{
+    if(!SoundHistory::onMessageThread())return false;
+    if(getClip()==nullptr)return true;
+    SoundHistory::Scope edit(history.get(),"Clear clip");
+    installClip(nullptr);
+    return true;
+}
+
+int AnyvocAudioProcessor::getClipNoteCount() const
+{
+    const auto current=getClip();
+    return current!=nullptr?current->noteCount():0;
+}
+
+double AnyvocAudioProcessor::getClipLengthPpq() const
+{
+    const auto current=getClip();
+    return current!=nullptr?current->lengthPpq():0.0;
+}
+
+juce::String AnyvocAudioProcessor::getClipName() const
+{
+    const auto current=getClip();
+    return current!=nullptr?current->name():juce::String{};
+}
+
 void AnyvocAudioProcessor::resetEngine()
 {
     MacroResetScope reset(macroResetEpoch);
@@ -1317,6 +1468,9 @@ void AnyvocAudioProcessor::clearArp()
     arpKeys.fill(ArpKey{});arpSustain.fill(false);arpCandidateCount=0;arpStampOrderCount=0;
     arpNote=-1;arpChannel=1;arpIndex=0;stepRemaining=0;gateRemaining=0;
     arpLastSlot=-1;arpHostStep=std::numeric_limits<int>::min();arpHostGateEnd=0;
+    // Anything the arp started belongs to it. Dropping its claims here means a
+    // reset can never leave a key sounding that another owner also holds.
+    ownership.releaseOwner(anyvoc::NoteOwnership::arpeggiator,arpMidi,0);
 }
 
 // Stage 4B: host locking.
@@ -1378,8 +1532,36 @@ juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int sa
 {
     const bool enabled=v(arpEnabled)>.5f;
     if(enabled!=arpWasEnabled){resetEngine();clearArp();arpWasEnabled=enabled;}
-    if(!enabled)return midi;
-    arpMidi.clear();
+    if(!enabled){
+        // The arp being off says nothing about the clip: they are two generators
+        // that share a timeline and an ownership table, not one switch. Skipping
+        // the clip here would make a project with the arp disabled play silently.
+        arpMidi.clear();
+        // With the arp off the host's own notes are passed straight through, as
+        // they always were. Only the clip is added on top of them.
+        for(const auto metadata:midi)arpMidi.addEvent(metadata.getMessage(),metadata.samplePosition);
+        if(v(clipEnabled)>.5f)renderClip(samples,bpm,arpHostPpq,arpHostHasPpq,arpHostPlaying);
+        else if(clipWasEnabled){
+            ownership.releaseOwner(anyvoc::NoteOwnership::clip,arpMidi,0);
+            clipRendered=nullptr;clipWasEnabled=false;
+        }
+        for(const auto metadata:clipMidi){
+            const auto message=metadata.getMessage();
+            if(message.isNoteOn()){
+                if(ownership.claim(anyvoc::NoteOwnership::clip,message.getChannel(),
+                                   message.getNoteNumber(),message.getFloatVelocity()))
+                    arpMidi.addEvent(message,metadata.samplePosition);
+            }
+            else if(message.isNoteOff()){
+                if(ownership.release(anyvoc::NoteOwnership::clip,message.getChannel(),
+                                     message.getNoteNumber()))
+                    arpMidi.addEvent(message,metadata.samplePosition);
+            }
+            else arpMidi.addEvent(message,metadata.samplePosition);
+        }
+        return arpMidi;
+    }
+    arpGenerated.clear();
     auto it=midi.cbegin(),end=midi.cend();
     const double arpTempo=juce::jlimit(20.0,400.0,bpm);
     const int rateChoice=static_cast<int>(v(arpRate));
@@ -1391,7 +1573,7 @@ juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int sa
     // play, but it releases its gate and fires nothing until the host runs.
     const bool hostPaused=hostLocked && !arpHostPlaying;
     if(hostPaused && arpNote>=0){
-        arpMidi.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),0);arpNote=-1;
+        arpGenerated.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),0);arpNote=-1;
     }
     if(hostPaused){gateRemaining=0.0;arpLastSlot=-1;}
     const double freeStep=sampleRate*60.0/arpTempo/std::pow(2.0,static_cast<double>(rateChoice));
@@ -1405,7 +1587,7 @@ juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int sa
         const double elapsedPpq=static_cast<double>(samples)/samplesPerPpq;
         const double anchor=static_cast<double>(arpHostStep)*stepPpq;
         if(arpHostPpq<anchor-elapsedPpq-1.0e-9){
-            if(arpNote>=0){arpMidi.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),0);arpNote=-1;}
+            if(arpNote>=0){arpGenerated.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),0);arpNote=-1;}
             gateRemaining=0.0;arpLastSlot=-1;
         }
     }
@@ -1442,7 +1624,7 @@ juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int sa
                 // Channel panic clears its keys, not its controller state or other channels.
                 // The forwarded message releases (123) or kills (120) that channel's voices.
                 if(arpNote>=0 && arpChannel==m.getChannel()){arpNote=-1;gateRemaining=0;}
-                arpMidi.addEvent(m,pos);
+                arpGenerated.addEvent(m,pos);
             }
             else if(m.isController() && (m.getControllerNumber()==64 || m.getControllerNumber()==121)){
                 const auto channel=static_cast<size_t>(m.getChannel()-1);
@@ -1455,9 +1637,9 @@ juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int sa
                 }
                 // CC64 holds source keys only; passing it on would sustain each generated gate.
                 // RP-015 also resets the voice engine's pitch/modulation controllers.
-                if(resetControllers)arpMidi.addEvent(m,pos);
+                if(resetControllers)arpGenerated.addEvent(m,pos);
             }
-            else arpMidi.addEvent(m,pos);
+            else arpGenerated.addEvent(m,pos);
         }
         if(candidatesDirty){
             arpCandidateCount=0;
@@ -1488,7 +1670,7 @@ juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int sa
             slot=hostNow>=fireTime?base:base-1;
         }
         if(arpNote>=0 && (gateRemaining<=0 || count==0)){
-            arpMidi.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),pos);arpNote=-1;
+            arpGenerated.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),pos);arpNote=-1;
         }
         const bool fire=!hostPaused && count>0 && (hostSync ? slot!=arpLastSlot : stepRemaining<=0);
         if(fire){
@@ -1500,9 +1682,9 @@ juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int sa
             const int key=(mode==4 && index<arpStampOrderCount)
                 ?arpStampOrder[static_cast<size_t>(index)]
                 :arpCandidates[static_cast<size_t>(index)];
-            if(arpNote>=0)arpMidi.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),pos);
+            if(arpNote>=0)arpGenerated.addEvent(juce::MidiMessage::noteOff(arpChannel,arpNote),pos);
             arpChannel=key/128+1;arpNote=juce::jmin(127,key%128+12*octave);
-            arpMidi.addEvent(juce::MidiMessage::noteOn(arpChannel,arpNote,arpKeys[static_cast<size_t>(key)].velocity),pos);
+            arpGenerated.addEvent(juce::MidiMessage::noteOn(arpChannel,arpNote,arpKeys[static_cast<size_t>(key)].velocity),pos);
             if(hostSync){
                 arpLastSlot=slot;arpHostStep=slot;
                 const double gatePpq=stepPpq*v(arpGate);
@@ -1518,7 +1700,48 @@ juce::MidiBuffer& AnyvocAudioProcessor::processArp(juce::MidiBuffer& midi,int sa
         }
         --gateRemaining;
     }
-    // Render directly so the processor retains its reserved MIDI storage across callbacks.
+    // Stage 4B: the clip and the arp both generate notes and either may hold the
+    // same key. The ownership table decides which note-on actually sounds and
+    // which note-off actually releases it, so a key they both hold is never
+    // started twice and never left hanging by the first one to let go.
+    arpMidi.clear();
+    for(const auto metadata:arpGenerated){
+        const auto message=metadata.getMessage();
+        if(message.isNoteOn()){
+            if(ownership.claim(anyvoc::NoteOwnership::arpeggiator,message.getChannel(),
+                               message.getNoteNumber(),message.getFloatVelocity()))
+                arpMidi.addEvent(message,metadata.samplePosition);
+        }
+        else if(message.isNoteOff()){
+            if(ownership.release(anyvoc::NoteOwnership::arpeggiator,message.getChannel(),
+                                 message.getNoteNumber()))
+                arpMidi.addEvent(message,metadata.samplePosition);
+        }
+        else arpMidi.addEvent(message,metadata.samplePosition);
+    }
+    if(v(clipEnabled)>.5f)renderClip(samples,bpm,arpHostPpq,arpHostHasPpq,arpHostPlaying);
+    else if(clipWasEnabled){
+        // Switching playback off mid-clip must not leave its notes sounding.
+        ownership.releaseOwner(anyvoc::NoteOwnership::clip,clipMidi,0);
+        for(const auto metadata:clipMidi)arpMidi.addEvent(metadata.getMessage(),metadata.samplePosition);
+        clipRendered=nullptr;clipWasEnabled=false;
+    }
+    // The clip's gates go through the same table. A key the arp is already
+    // holding is claimed by both, so the arp's release no longer stops it and
+    // the clip's release is the one that finally does.
+    for(const auto metadata:clipMidi){
+        const auto message=metadata.getMessage();
+        if(message.isNoteOn()){
+            if(ownership.claim(anyvoc::NoteOwnership::clip,message.getChannel(),
+                               message.getNoteNumber(),message.getFloatVelocity()))
+                arpMidi.addEvent(message,metadata.samplePosition);
+        }
+        else if(message.isNoteOff()){
+            if(ownership.release(anyvoc::NoteOwnership::clip,message.getChannel(),
+                                 message.getNoteNumber()))
+                arpMidi.addEvent(message,metadata.samplePosition);
+        }
+    }
     return arpMidi;
 }
 
@@ -1695,6 +1918,24 @@ juce::ValueTree AnyvocAudioProcessor::createState() const
         child.setProperty("rate",cache->sampleRate,nullptr);
         state.addChild(child,-1,nullptr);
     }
+    // Stage 4B: the clip is notes, not audio, so it costs a few hundred bytes
+    // and can live in the project directly. One <CLIP> with one <NOTE> per
+    // event keeps the file readable and the restore a plain loop.
+    if(auto current=std::atomic_load(&clip)){
+        juce::ValueTree child("CLIP");
+        child.setProperty("name",current->name(),nullptr);
+        child.setProperty("length",current->lengthPpq(),nullptr);
+        for(const auto& note:current->notes()){
+            juce::ValueTree node("NOTE");
+            node.setProperty("start",note.startPpq,nullptr);
+            node.setProperty("length",note.lengthPpq,nullptr);
+            node.setProperty("channel",note.channel,nullptr);
+            node.setProperty("pitch",note.pitch,nullptr);
+            node.setProperty("velocity",note.velocity,nullptr);
+            child.addChild(node,-1,nullptr);
+        }
+        state.addChild(child,-1,nullptr);
+    }
     return state;
 }
 
@@ -1729,6 +1970,8 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     std::array<bool,3> seenSamples{};
     std::array<bool,3> seenMaps{};
     std::array<bool,3> seenSpectra{};
+    bool seenClip=false;
+    std::shared_ptr<const anyvoc::ClipTimeline> newClip;
     for(int n=0;n<incoming.getNumChildren();++n){auto child=incoming.getChild(n);
         if(child.hasType("PARAM")){
             if(!child.hasProperty("id") || !child.hasProperty("value"))return false;
@@ -1861,6 +2104,30 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
             }
             if(map->zones.empty())return false;
             asset->map=map;newMapAssets[static_cast<size_t>(osc)]=asset;
+        } else if(child.hasType("CLIP") && version>=20){
+            // One clip per project. A second node is a corrupt file, not a merge.
+            if(seenClip)return false;
+            seenClip=true;
+            const int noteCount=child.getNumChildren();
+            if(noteCount>anyvoc::clipMaximumNotes)return false;
+            std::vector<anyvoc::ClipNote> notes;
+            notes.reserve(static_cast<size_t>(noteCount));
+            for(const auto& node:child){
+                if(!node.hasType("NOTE"))return false;
+                anyvoc::ClipNote note;
+                note.startPpq=static_cast<double>(node.getProperty("start",-1.0));
+                note.lengthPpq=static_cast<double>(node.getProperty("length",-1.0));
+                note.channel=static_cast<int>(node.getProperty("channel",0));
+                note.pitch=static_cast<int>(node.getProperty("pitch",-1));
+                note.velocity=static_cast<float>(static_cast<double>(node.getProperty("velocity",0.0)));
+                if(!std::isfinite(note.startPpq) || !std::isfinite(note.lengthPpq)
+                   || note.channel<1 || note.channel>16 || note.pitch<0 || note.pitch>127
+                   || !std::isfinite(note.velocity) || note.velocity<=0.0f || note.velocity>1.0f)return false;
+                notes.push_back(note);
+            }
+            newClip=anyvoc::ClipTimeline::create(std::move(notes),
+                static_cast<double>(child.getProperty("length",0.0)),
+                child.getProperty("name").toString());
         } else if(child.hasType("SPECTRAL") && version>=18){
             // Only the promise that an analysis existed is stored. The audio it
             // describes arrives as the oscillator's <SAMPLE>, and the analysis
@@ -1878,6 +2145,9 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
     // restoring the marker alone would advertise a source that plays nothing.
     for(int n=0;n<3;++n)
         if(seenSpectra[static_cast<size_t>(n)] && newSamples[static_cast<size_t>(n)]==nullptr)return false;
+    // A <CLIP> node that could not be built is a corrupt clip, and playing the
+    // rest of the project without saying so would silently drop the sequence.
+    if(seenClip && newClip==nullptr)return false;
     for(auto* base:getParameters())if(auto* param=dynamic_cast<juce::RangedAudioParameter*>(base)){
         if(seenParameters.contains(param->paramID))continue;
         if(!((version==1 && isSampleParameter(param->paramID)) || (version<3 && isLfoParameter(param->paramID)) || (version<5 && isDualFilterParameter(param->paramID)) || (version<6 && isWarpParameter(param->paramID)) || (version<7 && isVoicingParameter(param->paramID)) || (version<8 && isCrossModulationParameter(param->paramID)) || (version<9 && isAdvancedModulationParameter(param->paramID)) || (version<10 && isExpandedSourceParameter(param->paramID)) || (version<11 && isExtendedEnvelopeParameter(param->paramID)) || (version<12 && isLfoMotionParameter(param->paramID)) || (version<13 && isChaosLfoParameter(param->paramID)) || (version<14 && isMacroDestinationParameter(param->paramID)) || (version<15 && isExtendedDestinationParameter(param->paramID)) || (version<16 && isHighQualityParameter(param->paramID)) || (version<17 && isMultisampleParameter(param->paramID)) || (version<18 && isSpectralParameter(param->paramID)) || (version<19 && isRackParameter(param->paramID)) || (version<20 && isArpTimelineParameter(param->paramID))))return false;
@@ -1909,6 +2179,8 @@ bool AnyvocAudioProcessor::restoreState(const juce::ValueTree& incoming,bool use
             if(history->generation()!=generation)return false;
         }
     }
+    std::atomic_store(&clip,newClip);
+    clipRevision.fetch_add(1,std::memory_order_relaxed);
     for(int n=0;n<3;++n){const auto osc=static_cast<size_t>(n);
         std::atomic_store(&assets[osc],newAssets[osc]);std::atomic_store(&preparedTables[osc],newTables[osc]);engine.setUserWavetable(n,newTables[osc]);++wavetableRevisions[osc];
         std::atomic_store(&sampleAssets[osc],newSampleAssets[osc]);std::atomic_store(&preparedSamples[osc],newSamples[osc]);engine.setUserSample(n,newSamples[osc]);++sampleRevisions[osc];
