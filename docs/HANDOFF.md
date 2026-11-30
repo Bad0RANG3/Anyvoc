@@ -107,7 +107,7 @@
 | 预览图 | 92 张全量重生成并替换 `docs/images/`。**首轮出图暴露真缺陷**：`SourceModeChoice` 缺 `resized()`，内嵌 `ComboBox` 一直 0×0、SYNTH 页看不到模式控件——补 `resized()` 后重建 |
 | 文档 | [VALIDATION-0.23.5.md](VALIDATION-0.23.5.md)、[SFZ_SUBSET.md](SFZ_SUBSET.md)、[GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／DEVELOPMENT_PLAN／快速开始 改为 0.23.5 口径 |
 | 发行包 | `dist/Anyvoc-0.23.5-Windows`、`-Windows-x64.zip`、`-Source.zip` 与包外 `-PackageVerification.json`；四项一致性标志全 `true`、两份 ZIP 的 CRC／safe_unique_paths／exact_file_set 全 PASS。**逐字节数与 SHA-256 不写进本文档**——文档本身就是包内文件，写下哈希会随下一次文档改动立刻失效；权威数字只取 `dist/Anyvoc-0.23.5-PackageVerification.json` |
-| 云端 CI | 三次 success：`main` = `85edf363`（运行 `46332312413`，18 分 41 秒）、归档提交 `68cbd723`（运行 `46334896965`，14 分 45 秒）与打包修复提交 `606b7c6`（运行 `46337469804`，19 分 39 秒），各 251 组（81／144／12／8／6，当时规模；本轮修复后为 252 组）+ 20／12／7／27 项自检，三次用例名集合逐行相同；24 个成员逐字节归档为 `docs/github-ci-0.23.5-*`／`-run2-*`／`-run3-*`，见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md) |
+| 云端 CI | 四次 success：`main` = `85edf363`（运行 `46332312413`，18 分 41 秒）、归档提交 `68cbd723`（运行 `46334896965`，14 分 45 秒）与打包修复提交 `606b7c6`（运行 `46337469804`，19 分 39 秒）各 251 组（当时规模），音频预算修复提交 `b586b81`（运行 `46345075854`，17 分 55 秒）为 **252 组**；四次均含 20／12／7／27 项自检，前三次用例名集合逐行相同，第四次多出 `Multisample audio budgets`；32 个成员逐字节归档为 `docs/github-ci-0.23.5-*`／`-run2-*`／`-run3-*`／`-run4-*`，见 [GITHUB-CI-0.23.5.md](GITHUB-CI-0.23.5.md) |
 
 **与计划完成标准的差距，需如实保留：**
 
