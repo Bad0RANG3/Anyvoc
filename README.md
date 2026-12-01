@@ -96,7 +96,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1
 | :--- | :--- |
 | [构建指南](docs/BUILDING.md) | 环境、编译、演示渲染与打包。 |
 | [测试与验收](docs/TESTING.md) | 操作步骤、通过标准、自动测试与人工验收边界。 |
-| [0.27.0 验证报告](docs/VALIDATION-0.27.0.md) | 本版 7 种滤波模型、三档质量与 4× 过采样、采样率时序开关的合同、G1–G7 结果与十条诚实披露；[滤波合同](docs/FILTERS.md) 说明每种模型的拓扑与限制；[音质档位合同](docs/QUALITY.md) 说明 Draft／Normal／High 的真实收益与代价。 |
+| [0.27.0 验证报告](docs/VALIDATION-0.27.0.md) | 本版 7 种滤波模型、三档质量与 4× 过采样、采样率时序开关的合同、G1–G7 结果与十条诚实披露；[滤波合同](docs/FILTERS.md) 说明每种模型的拓扑与限制；[音质档位合同](docs/QUALITY.md) 说明 Draft／Normal／High 的真实收益与代价；[pluginval](docs/pluginval-0.27.0.txt)；[云端 CI](docs/GITHUB-CI-0.27.0.md) 对应 `e367ae8d` 的运行 `46552977188`（290 组）。 |
 | [0.26.0 验证报告](docs/VALIDATION-0.26.0.md) | 上一版 MPE Zone、四档弯音范围、三个每音符调制源、抢音清理与关闭 MPE 全兼容的合同、门禁结果与十条诚实披露；[MPE 合同](docs/MPE.md) 说明通道划分、表达值与关闭时的逐字节行为；[Clip 与所有权](docs/CLIP.md) 与 [琶音器约定](docs/ARPEGGIATOR.md) 记录 4B 的既有合同。 |
 | [0.25.5 验证报告](docs/VALIDATION-0.25.5.md) | 0.25.5 的宿主锁相琶音器、五种取音模式、Swing、内置 Clip 与 ARP／Clip 所有权表的合同、门禁结果与八条诚实披露。 |
 | [0.25.0 验证报告](docs/VALIDATION-0.25.0.md) | 上一版八槽可重排机架、5 ms 交叉淡化、三条效果总线、按槽位计算的尾巴与零延迟上报；[效果机架](docs/FX_RACK.md) 说明槽位语义与九条已知限制。 |

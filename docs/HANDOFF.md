@@ -5,7 +5,7 @@
 > [!IMPORTANT]
 > 1. 0.27.0 在 `main` 上直接完成（自 `c2a9dc3` 起改 `Source/StateVariableFilter.h`、`Source/SynthEngine.h/.cpp`、`Source/PluginProcessor.cpp`、`Source/PluginEditor.cpp`、`CMakeLists.txt`、`Tests/EngineTests.cpp`、`Tests/ProcessorTests.cpp` 并新增 `docs/FILTERS.md`、`docs/QUALITY.md`、`docs/reports/`、`scripts/run_quality_matrix.py`）。**Stage 5 的合入与推送状态以本轮最后的 `git log`／Actions 核对为准**。
 > 2. 0.27.0 的 9 个 PE 产物、98 张预览、发行包、四份定量报告全部落在 `build/`、`dist/` 下，这两个目录被 Git 忽略；**可回溯的部分是 `docs/images/`（98 张界面图）、`docs/FILTERS.md`、`docs/QUALITY.md`、`docs/VALIDATION-0.27.0.md`、`docs/reports/*.json` 与 `scripts/run_quality_matrix.py`**，其余只能在本机复现。
-> 3. 0.27.0 **本地门禁全绿**（290 组、pluginval **strictness 10** `--random-seed 0x1cb5a5 --validate-in-process`、四演示与 27 份缓存回归逐字节一致、98 张预览、56+12 个定量 case），**云端 CI 尚未登记**：head 未推送，运行号待补；对照是 0.26.0 在 `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905)。云端结论不覆盖 pluginval、预览图与声卡测量。**本版未新增声卡采集**，沿用 0.25.0 的 `rack-fx` 记录。
+> 3. 0.27.0 **本地门禁全绿**（290 组、pluginval **strictness 10** `--random-seed 0x1cb5a5 --validate-in-process`、四演示与 27 份缓存回归逐字节一致、98 张预览、56+12 个定量 case），**云端 CI 已登记**（运行 [`46552977188`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46552977188) `success`，21 分 16 秒，290 组，见 [GITHUB-CI-0.27.0.md](GITHUB-CI-0.27.0.md)）；对照是 0.26.0 在 `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905)。云端结论不覆盖 pluginval、预览图与声卡测量。**本版未新增声卡采集**，沿用 0.25.0 的 `rack-fx` 记录。
 
 ## 一、仓库与环境
 
@@ -199,7 +199,7 @@
 | pluginval | **`--strictness-level 10 --random-seed 0x1cb5a5 --validate-in-process` `SUCCESS`**（151 行 0 `FAILED`），日志 [pluginval-0.27.0.txt](pluginval-0.27.0.txt)（16066 B）。 |
 | 预览图 | **98 张**全量重生成并替换 `docs/images/`（新增 `Quality.png`；Chaos 与 LFO-Motion-Chaos 的 6 张每次渲染外观不同——`evolveChaosPreview` 有实时时钟驱动——但**与归档图逐像素对比 `pixels>4 == 0 / 851,200`**，差异是抗锯齿亚像素抖动）。 |
 | 文档 | 新建 [FILTERS.md](FILTERS.md)（七模型合同）、[QUALITY.md](QUALITY.md)（三档合同）、[VALIDATION-0.27.0.md](VALIDATION-0.27.0.md)；STATUS／README／VALIDATION／ROADMAP／BUILDING／TESTING／USER_GUIDE／快速开始／DEVELOPMENT_PLAN／AUDIO_QUALITY 全链改口径。`scripts/verify-release.py` 加 `"0.27.0"` 条目（`headers` 含 `Source/*`、`docs/FILTERS.md`、`docs/QUALITY.md`、四份 `docs/reports/*-0.27.0.json`、`docs/VALIDATION-0.27.0.md`），`CMakeLists.txt:2` → `0.27.0`。 |
-| 云端 CI | **尚未登记**：head 未推送，运行号待补。对照是 0.26.0 在 `43175e057d67` 的运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905)（`success`，281 组 + 20／12／7／27 项自检）。 |
+| 云端 CI | **运行 [`46552977188`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46552977188)**（`success`，21 分 16 秒，290 组 + 20／12／7／27 项自检，[归档](GITHUB-CI-0.27.0.md)）。对照是 0.26.0 在 `43175e057d67` 的运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905)（`success`，281 组 + 20／12／7／27 项自检）。 |
 
 **与计划完成标准的差距，需如实保留：**
 

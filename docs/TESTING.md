@@ -18,7 +18,7 @@
 | 正式 pluginval／界面 | **PASS**：strictness **10**，`--random-seed 0x1cb5a5`，日志 [pluginval-0.27.0.txt](pluginval-0.27.0.txt)；**98 张** PNG 预览生成并替换 `docs/images/`，`1120×760` 与 `1008×684` 下 FILTER 页两个 `MODEL` 选择器、模型感知频响曲线、SYNTH 页模型后缀与 FX 页 `QUALITY` 覆盖层无裁切重叠。 |
 | 多采样规模 | **PASS（离线）**。`--multisample-scale` 用 8 个 192 kHz／5 秒／立体声源文件（58.6 MB）铺成 64 个键区／力度层的乐器：导入 1.20 秒、保存 0.10 秒、恢复 0.09 秒，存储后音频 14.6 MB、状态块 14.7 MB，进程峰值工作集增量 27.8 MB；16 复音渲染 2 个音频秒耗时 0.1436 秒（`wall/audio = 0.0718`）。这是离线渲染，不是声卡回调。 |
 | 实机回调 | **沿用 0.25.0 的采集，本版未新增**：`--case rack-fx` 八槽满载 + 三总线在 `扬声器 (NICEHCK HiFi Audio)` 上 48 kHz／256 样本采集 60 秒，11,250 次计入回调／2,880,000 帧，`process` 均值 0.5574 ms、p99 0.9077 ms、max 1.5895 ms，预算 5.333 ms，超预算 0 次，非有限样本 0 个；原始分位见 [REALTIME-0.25.0.md](REALTIME-0.25.0.md)。**本版的多采样率矩阵只测到 2/16 组合**：本机 WASAPI 共享端点只协商 48 kHz，其余 14 个组合被设备明文拒绝（[quality-matrix-0.27.0.json](reports/quality-matrix-0.27.0.json)）。 |
-| 云端 CI | Stage 5 的 head 尚未推送，运行号待补；对照是 0.26.0 的 head `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`（281 组 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.26.0.md](GITHUB-CI-0.26.0.md)）。云端不跑 pluginval、不生成预览、不比较演示 WAV、不接触声卡，也不跑四份定量报告。 |
+| 云端 CI | 0.27.0 的 head `e367ae8d` 运行 [`46552977188`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46552977188) `success`（290 组 + 20／12／7／27 项工具自检，21 分 16 秒，见 [GITHUB-CI-0.27.0.md](GITHUB-CI-0.27.0.md)）；对照是 0.26.0 的 head `43175e057d67` 运行 [`46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`（281 组 + 20／12／7／27 项工具自检，见 [GITHUB-CI-0.26.0.md](GITHUB-CI-0.26.0.md)）。云端不跑 pluginval、不生成预览、不比较演示 WAV、不接触声卡，也不跑四份定量报告。 |
 
 初次 C 强制包含失败、二次 Defs.txt 配置失败、辅助身份核验器错误和工具启动器环境失败均保留，见版本报告。后续结论需分别绑定正式输入及 EXE；离线分配计数不替代实时测量。
 

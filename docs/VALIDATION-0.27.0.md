@@ -105,4 +105,4 @@ pluginval 记录在 [pluginval-0.27.0.txt](pluginval-0.27.0.txt)：`--strictness
 
 ## 五、云端 CI
 
-Stage 5 的 head 尚未推送，云端运行号待补。此前的对照是 0.26.0 的 head `43175e057d67`（[运行 `46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`，281 组 + 20／12／7／27 项自检）。云端**不跑** pluginval、预览图、演示 WAV 比对与声卡采集，因此本报告第三节的本机产物身份与之无关；Stage 5 推送后的运行将归档为 [GITHUB-CI-0.27.0.md](GITHUB-CI-0.27.0.md)。
+Stage 5 的 head `e367ae8d` 已在云端成功完成（运行 [`46552977188`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46552977188)，run number 36，`success`，21 分 16 秒，290 组测试 + 20／12／7／27 项无设备自检，归档见 [GITHUB-CI-0.27.0.md](GITHUB-CI-0.27.0.md)）。此前的对照是 0.26.0 的 head `43175e057d67`（[运行 `46483501905`](https://github.com/Bad0RANG3/Anyvoc/actions/runs/46483501905) `success`，281 组 + 20／12／7／27 项自检）。云端**不跑** pluginval、预览图、演示 WAV 比对与声卡采集，因此本报告第三节的本机产物身份与之无关；Stage 5 的这次运行已按同样方式归档为 [GITHUB-CI-0.27.0.md](GITHUB-CI-0.27.0.md)。
